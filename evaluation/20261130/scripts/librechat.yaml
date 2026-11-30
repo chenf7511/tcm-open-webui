@@ -1,0 +1,36 @@
+version: 1.3.19
+cache: true
+interface:
+  customWelcome: Hospital Platform Evaluation
+  fileSearch: true
+  memories: true
+  agents: true
+  mcpServers:
+    use: true
+    create: true
+    share: true
+endpoints:
+  custom:
+    - name: Hospital-Eval
+      apiKey: '${EVAL_PROXY_KEY}'
+      baseURL: http://host.docker.internal:28100/v1
+      models:
+        default: [deepseek-v4.1-flash-1017, qwen3-vl-plus, eval-tool-model, eval-slow-model, eval-failure-model, eval-long-model]
+        fetch: false
+      titleConvo: false
+      modelDisplayLabel: Hospital Evaluation
+  agents:
+    capabilities: [file_search, context, actions, tools, artifacts, memory]
+memory:
+  disabled: false
+  personalize: true
+  tokenLimit: 2000
+mcpSettings:
+  allowedAddresses: ['host.docker.internal:28100']
+mcpServers:
+  synthetic-resident:
+    type: streamable-http
+    url: http://host.docker.internal:28100/mcp
+    headers:
+      Authorization: 'Bearer ${EVAL_MCP_KEY}'
+    timeout: 20000

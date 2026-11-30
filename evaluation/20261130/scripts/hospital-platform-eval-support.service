@@ -1,0 +1,17 @@
+[Unit]
+Description=Synthetic platform evaluation model proxy and MCP fixture
+After=network.target docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/root/chat-platform-evaluation-20261130
+EnvironmentFile=/root/chat-platform-evaluation-20261130/private/support.env
+ExecStart=/usr/bin/python3.11 /root/chat-platform-evaluation-20261130/scripts/support.py
+Restart=on-failure
+RestartSec=3
+MemoryMax=192M
+CPUQuota=30%
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

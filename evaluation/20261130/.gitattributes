@@ -1,0 +1,10 @@
+*.md text eol=lf
+*.py text eol=lf
+*.json text eol=lf
+*.yaml text eol=lf
+*.sh text eol=lf
+*.service text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+fixtures/* -text -diff
+screenshots/* -text -diff

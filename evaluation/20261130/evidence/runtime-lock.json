@@ -1,0 +1,181 @@
+{
+  "generated_at": "2026-11-30T07:45:00.207958+00:00",
+  "containers": {
+    "open-webui": {
+      "image": "ghcr.io/open-webui/open-webui:v0.13.5-slim@sha256:f5c36d2d6c39fa6dac100ef6907d741b9571ab3d7be2368a06fa6fc13c35e25f",
+      "image_id": "sha256:ac84352b677ab62ebcd82b0c514eb285020c68389b1cd81f9672de10dd87cec6",
+      "repo_digests": [
+        "ghcr.io/open-webui/open-webui@sha256:f5c36d2d6c39fa6dac100ef6907d741b9571ab3d7be2368a06fa6fc13c35e25f"
+      ],
+      "running": true,
+      "health": "healthy",
+      "memory_limit_bytes": 805306368,
+      "published_ports": {
+        "8080/tcp": [
+          {
+            "HostIp": "127.0.0.1",
+            "HostPort": "28081"
+          }
+        ]
+      },
+      "restart_policy": {
+        "Name": "unless-stopped",
+        "MaximumRetryCount": 0
+      }
+    },
+    "librechat": {
+      "image": "ghcr.io/librechat-ai/librechat-dev-api:4700c44eb77c142b4f9f8b87476924f22890eb39",
+      "image_id": "sha256:71a331065b56ecb6525fd1dc206fdbd04f44b5e17583a772b8e2e8b9aa1aabb0",
+      "repo_digests": [],
+      "running": true,
+      "health": null,
+      "memory_limit_bytes": 671088640,
+      "published_ports": {
+        "3080/tcp": [
+          {
+            "HostIp": "127.0.0.1",
+            "HostPort": "28082"
+          }
+        ]
+      },
+      "restart_policy": {
+        "Name": "unless-stopped",
+        "MaximumRetryCount": 0
+      }
+    },
+    "rag": {
+      "image": "registry.librechat.ai/librechat-ai/librechat-rag-api-dev-lite@sha256:31944d50e1e4dc5ad8ff38efcfadc022bac8e3dbd108c802db646a534f5236e9",
+      "image_id": "sha256:0842752c4efb36eadc7e5b35cc2765c25e370f7fa2dda532f1d5246d3d3013ba",
+      "repo_digests": [
+        "registry.librechat.ai/librechat-ai/librechat-rag-api-dev-lite@sha256:31944d50e1e4dc5ad8ff38efcfadc022bac8e3dbd108c802db646a534f5236e9"
+      ],
+      "running": true,
+      "health": null,
+      "memory_limit_bytes": 402653184,
+      "published_ports": {},
+      "restart_policy": {
+        "Name": "unless-stopped",
+        "MaximumRetryCount": 0
+      }
+    },
+    "mongo": {
+      "image": "docker.m.daocloud.io/library/mongo:8.0.20",
+      "image_id": "sha256:73f09bc85313df6d3dac816349da171a858031322b81d1d2098409b8a62d786e",
+      "repo_digests": [
+        "docker.m.daocloud.io/library/mongo@sha256:098862b1339f031900ca66cf8fef799e616d6324fa41b9a263f2ec899552c1ef"
+      ],
+      "running": true,
+      "health": null,
+      "memory_limit_bytes": 536870912,
+      "published_ports": {},
+      "restart_policy": {
+        "Name": "unless-stopped",
+        "MaximumRetryCount": 0
+      }
+    },
+    "meili": {
+      "image": "docker.m.daocloud.io/getmeili/meilisearch:v1.35.1",
+      "image_id": "sha256:2df74ee0447228030608a1ceb4d77987f5f83d9e56a0714c92b7e5423993efc4",
+      "repo_digests": [
+        "docker.m.daocloud.io/getmeili/meilisearch@sha256:8b57fc3c7f46535ddef3828df1538465ac19d892eb57c9a10da6df0880bd5856"
+      ],
+      "running": true,
+      "health": null,
+      "memory_limit_bytes": 201326592,
+      "published_ports": {},
+      "restart_policy": {
+        "Name": "unless-stopped",
+        "MaximumRetryCount": 0
+      }
+    },
+    "pgvector": {
+      "image": "docker.m.daocloud.io/pgvector/pgvector:0.8.0-pg15-trixie",
+      "image_id": "sha256:1493afd6cc99c05d611913cd5731aa0a081aefd9ff0b805552e66dc150b17ccc",
+      "repo_digests": [
+        "docker.m.daocloud.io/pgvector/pgvector@sha256:8809cfffff0082cf260c9ac752f1dd1afc77f6f0a55c4e6411321e78efc3d9a5"
+      ],
+      "running": true,
+      "health": null,
+      "memory_limit_bytes": 201326592,
+      "published_ports": {},
+      "restart_policy": {
+        "Name": "unless-stopped",
+        "MaximumRetryCount": 0
+      }
+    },
+    "tika": {
+      "image": "docker.m.daocloud.io/apache/tika:3.3.0.0",
+      "image_id": "sha256:afff8d8f863ef43d399af8a90e95cac4f5f462a199f70111dba1ed88efcdc707",
+      "repo_digests": [
+        "docker.m.daocloud.io/apache/tika@sha256:2a565f1ea1290bdcb74a7d35957d16a989ed44ef98790dcdcc28121d728fa583"
+      ],
+      "running": true,
+      "health": null,
+      "memory_limit_bytes": 402653184,
+      "published_ports": {},
+      "restart_policy": {
+        "Name": "unless-stopped",
+        "MaximumRetryCount": 0
+      }
+    }
+  },
+  "public_sites": {
+    "openwebui": {
+      "url": "https://openwebui-eval.39.96.116.122.nip.io/",
+      "status": 200,
+      "tls_hostname_verified": true,
+      "robots_header": "noindex, nofollow, noarchive"
+    },
+    "librechat": {
+      "url": "https://librechat-eval.39.96.116.122.nip.io/",
+      "status": 200,
+      "tls_hostname_verified": true,
+      "robots_header": "noindex, nofollow, noarchive"
+    }
+  },
+  "librechat_transport_source_digests": [
+    "ghcr.io/librechat-ai/librechat-dev-api@sha256:7eafc25d43108230295b600927d4d0f352afde6b7b9b7b42a9cbf8e194d8e18a"
+  ],
+  "source_checks": {
+    "open-webui": {
+      "baseline": "926f826eaef6179c092a936eede6c7363e425975",
+      "files": {
+        "backend/open_webui/main.py": {
+          "baseline_exact_match": true,
+          "sha256": "41c74fcd6bfd82a6323fb226030101ebbbf2be539426da199a740761d77b3fa9"
+        },
+        "backend/open_webui/routers/folders.py": {
+          "baseline_exact_match": true,
+          "sha256": "9a99e3400feef99fb4d903fea05137bf2c27e5976606577db3b1f424115496ef"
+        },
+        "backend/open_webui/models/chats.py": {
+          "baseline_exact_match": true,
+          "sha256": "857d9205616720c52a1f7c7f32fe14ad19b1c1d0e376d6b1039e7236a87379a9"
+        }
+      }
+    },
+    "librechat": {
+      "baseline": "4700c44eb77c142b4f9f8b87476924f22890eb39",
+      "files": {
+        "api/server/index.js": {
+          "baseline_exact_match": true,
+          "sha256": "7f8a3ca86e841a0d12e84a7fa5bc9cf6eb60b8dad227994bf81b19f62777940b"
+        },
+        "api/server/routes/projects.js": {
+          "baseline_exact_match": true,
+          "sha256": "f4e9d5ffe891ae560141947ee9540142b277404ec6d6a0fadc95cbc3f9f7a056"
+        },
+        "api/server/routes/agents/chat.js": {
+          "baseline_exact_match": true,
+          "sha256": "24771d66e3e2f6794946f57a0bfdf2f34f9fda7d967600e082cf033108579125"
+        }
+      }
+    }
+  },
+  "source_application_changes": "none; evaluation tooling and documentation are separate from frozen upstream source",
+  "existing_business_check": {
+    "health": "ok",
+    "application_commit_unchanged": true,
+    "details": "Private operational metadata omitted from public artifact"
+  }
+}

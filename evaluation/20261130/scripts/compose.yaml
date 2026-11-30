@@ -1,0 +1,133 @@
+name: hospital-platform-evaluation
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: 5m
+      max-file: '2'
+
+services:
+  open-webui:
+    <<: *service
+    image: ghcr.io/open-webui/open-webui:v0.13.5-slim@sha256:f5c36d2d6c39fa6dac100ef6907d741b9571ab3d7be2368a06fa6fc13c35e25f
+    container_name: hospital-eval-open-webui
+    ports: ['127.0.0.1:28081:8080']
+    extra_hosts: ['host.docker.internal:host-gateway']
+    mem_limit: 768m
+    memswap_limit: 1536m
+    cpus: 0.75
+    environment:
+      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY}
+      WEBUI_ADMIN_EMAIL: ${WEBUI_ADMIN_EMAIL}
+      WEBUI_ADMIN_PASSWORD: ${WEBUI_ADMIN_PASSWORD}
+      WEBUI_ADMIN_NAME: Evaluation Administrator
+      ENABLE_SIGNUP: 'false'
+      DEFAULT_USER_ROLE: user
+      WEBUI_URL: https://openwebui-eval.39.96.116.122.nip.io
+      CORS_ALLOW_ORIGIN: https://openwebui-eval.39.96.116.122.nip.io;http://127.0.0.1:28081
+      ENABLE_OLLAMA_API: 'false'
+      OPENAI_API_BASE_URL: http://host.docker.internal:28100/v1
+      OPENAI_API_KEY: ${EVAL_PROXY_KEY}
+      DEFAULT_MODELS: deepseek-v4.1-flash-1017
+      ENABLE_MEMORIES: 'true'
+      ENABLE_MEMORY_BACKGROUND_REVIEW: 'false'
+      ENABLE_FOLDERS: 'true'
+      ENABLE_COMMUNITY_SHARING: 'false'
+      RAG_EMBEDDING_ENGINE: openai
+      CONTENT_EXTRACTION_ENGINE: tika
+      TIKA_SERVER_URL: http://tika:9998
+      VECTOR_DB: pgvector
+      PGVECTOR_DB_URL: postgresql://evaluation:${POSTGRES_PASSWORD}@vectordb:5432/openwebui
+      RAG_EMBEDDING_MODEL: text-embedding-v4
+      RAG_OPENAI_API_BASE_URL: http://host.docker.internal:28100/v1
+      RAG_OPENAI_API_KEY: ${EVAL_PROXY_KEY}
+      RAG_EMBEDDING_MODEL_AUTO_UPDATE: 'false'
+      RAG_RERANKING_MODEL_AUTO_UPDATE: 'false'
+      SCARF_NO_ANALYTICS: 'true'
+      DO_NOT_TRACK: 'true'
+      ANONYMIZED_TELEMETRY: 'false'
+      ENABLE_VERSION_UPDATE_CHECK: 'false'
+      UVICORN_WORKERS: '1'
+    volumes: ['../private/open-webui:/app/backend/data']
+    depends_on: [vectordb]
+
+  librechat:
+    <<: *service
+    image: ghcr.io/librechat-ai/librechat-dev-api:4700c44eb77c142b4f9f8b87476924f22890eb39
+    pull_policy: never
+    container_name: hospital-eval-librechat
+    ports: ['127.0.0.1:28082:3080']
+    extra_hosts: ['host.docker.internal:host-gateway']
+    mem_limit: 640m
+    memswap_limit: 1024m
+    cpus: 0.75
+    env_file: ../private/librechat.env
+    user: '0:0'
+    volumes:
+      - ./librechat.yaml:/app/librechat.yaml:ro
+      - ../private/librechat.env:/app/.env:ro
+      - ../private/librechat:/app/data
+      - ../private/lc-uploads:/app/uploads
+      - ../private/lc-images:/app/client/public/images
+      - ../private/lc-logs:/app/logs
+    depends_on: [mongodb, meilisearch, rag-api]
+
+  mongodb:
+    <<: *service
+    image: docker.m.daocloud.io/library/mongo:8.0.20
+    container_name: hospital-eval-mongo
+    command: ['mongod', '--wiredTigerCacheSizeGB', '0.25', '--bind_ip_all', '--noauth']
+    mem_limit: 512m
+    cpus: 0.4
+    volumes: ['../private/mongo:/data/db']
+
+  tika:
+    <<: *service
+    image: docker.m.daocloud.io/apache/tika:3.3.0.0
+    container_name: hospital-eval-tika
+    environment:
+      JAVA_TOOL_OPTIONS: -Xms64m -Xmx256m
+    mem_limit: 384m
+    memswap_limit: 768m
+    cpus: 0.4
+
+  meilisearch:
+    <<: *service
+    image: docker.m.daocloud.io/getmeili/meilisearch:v1.35.1
+    container_name: hospital-eval-meili
+    environment:
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
+      MEILI_NO_ANALYTICS: 'true'
+      MEILI_MAX_INDEXING_MEMORY: 96Mb
+      MEILI_MAX_INDEXING_THREADS: '1'
+    mem_limit: 192m
+    cpus: 0.25
+    volumes: ['../private/meili:/meili_data']
+
+  vectordb:
+    <<: *service
+    image: docker.m.daocloud.io/pgvector/pgvector:0.8.0-pg15-trixie
+    container_name: hospital-eval-pgvector
+    environment:
+      POSTGRES_DB: evaluation
+      POSTGRES_USER: evaluation
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    mem_limit: 192m
+    cpus: 0.25
+    volumes: ['../private/pgvector:/var/lib/postgresql/data']
+
+  rag-api:
+    <<: *service
+    image: registry.librechat.ai/librechat-ai/librechat-rag-api-dev-lite@sha256:31944d50e1e4dc5ad8ff38efcfadc022bac8e3dbd108c802db646a534f5236e9
+    container_name: hospital-eval-rag
+    extra_hosts: ['host.docker.internal:host-gateway']
+    env_file: ../private/librechat.env
+    environment:
+      # DashScope embeddings accept text input rather than OpenAI token arrays.
+      RAG_CHECK_EMBEDDING_CTX_LENGTH: 'false'
+    mem_limit: 384m
+    memswap_limit: 768m
+    cpus: 0.4
+    depends_on: [vectordb]

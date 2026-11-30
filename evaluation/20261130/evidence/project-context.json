@@ -1,0 +1,26 @@
+{
+  "results": [
+    {
+      "name": "Open WebUI shared folder source reused by nurse in a fresh chat",
+      "status": "pass",
+      "details": {
+        "fresh_chat_inherits_folder_source": true,
+        "recipient": "nurse",
+        "files_not_resent_in_chat_request": true,
+        "answer_excerpt": "From the project folder file `E2E_A001_report_20261126.txt` (marked \"SYNTHETIC ONLY\"):\n\n- **Report date:** 2026-11-26\n- **Verification code:** CEDAR-742 [1]"
+      },
+      "seconds": 4.843
+    },
+    {
+      "name": "LibreChat project source reused in a fresh chat",
+      "status": "pass",
+      "details": {
+        "fresh_chat_inherits_project_source": true,
+        "files_not_resent_in_chat_request": true,
+        "answer": "I'll search the attached document for the report date.The report date in the synthetic source is **2026-11-26** (Report: E2E_A001; verification code: CEDAR-742; marked \"SYNTHETIC TEST ONLY\").",
+        "scope": "owner only; sharing limitation remains"
+      },
+      "seconds": 2.697
+    }
+  ]
+}

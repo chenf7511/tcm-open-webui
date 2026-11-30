@@ -1,0 +1,72 @@
+{
+  "generated_at": "2026-11-30T07:00:11.740672+00:00",
+  "results": [
+    {
+      "name": "PDF DOCX CSV extraction",
+      "status": "pass",
+      "details": {
+        "resident.pdf": "extracted with verification code",
+        "resident.docx": "extracted with verification code",
+        "monitoring.csv": "extracted with verification code"
+      },
+      "seconds": 9.936
+    },
+    {
+      "name": "Real model image reading",
+      "status": "pass",
+      "details": {
+        "real_model": "qwen3-vl-plus",
+        "answer": "Report date: 2026-11-26  \nVerification code: CEDAR-742"
+      },
+      "seconds": 1.882
+    },
+    {
+      "name": "Native authenticated MCP tool call (controlled model)",
+      "status": "pass",
+      "details": {
+        "native_discovery": true,
+        "native_tool_invoked": true,
+        "model": "controlled fixture, not real-model benchmark"
+      },
+      "seconds": 0.283
+    },
+    {
+      "name": "Persist and reopen 200-message history",
+      "status": "pass",
+      "details": {
+        "messages_persisted": 200,
+        "shared_read": true,
+        "model_context_quality": "not inferred from storage test"
+      },
+      "seconds": 0.12
+    },
+    {
+      "name": "Two concurrent staff turns (controlled model)",
+      "status": "pass",
+      "details": {
+        "both_turns_retained": true,
+        "branch_semantics": "chat branches still require workflow review"
+      },
+      "seconds": 0.373
+    },
+    {
+      "name": "Controlled provider failure",
+      "status": "pass",
+      "details": {
+        "http_status": 429,
+        "controlled_error_propagated": true
+      },
+      "seconds": 0.051
+    },
+    {
+      "name": "Permission revocation semantics",
+      "status": "pass",
+      "details": {
+        "doctor_owned_chat_revoked": 401,
+        "recipient_created_chat_after_revocation": 200,
+        "limitation": "Revoking a folder does not revoke chats owned by its previous participant"
+      },
+      "seconds": 0.144
+    }
+  ]
+}

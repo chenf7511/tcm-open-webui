@@ -1,0 +1,6 @@
+{
+  "production_health": "ok",
+  "isolated_sites_added": 2,
+  "public_registration_closed": true,
+  "original_caddy_sha256": "e560502b794fd5dea336d4725ec20bdb00005d7e519f66b564db4a96d4c07cea"
+}
