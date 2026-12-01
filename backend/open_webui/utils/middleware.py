@@ -2138,6 +2138,11 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     user_message_id = metadata.get('user_message_id')
     pending_assistant_message = None
     chat = await Chats.get_chat_metadata_by_id(chat_id) if is_saved_chat_id(chat_id) else None
+    from open_webui.models.hospital import get_resident_context
+
+    resident_context = await get_resident_context(chat_id, user.id) if chat else None
+    if resident_context:
+        metadata['hospital_resident_chat'] = True
     is_note_chat = bool(chat and (chat.meta or {}).get('internal') is True and (chat.meta or {}).get('type') == 'note')
     use_builtin_tools = is_note_chat or (
         bool(metadata.get('session_id'))
@@ -2145,7 +2150,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
         and (model.get('info', {}).get('meta', {}).get('capabilities') or {}).get('builtin_tools', True)
     )
     metadata['include_file_context'] = bool(
-        chat and chat.user_id == user.id and payload_tools is None and use_builtin_tools
+        chat and (chat.user_id == user.id or resident_context) and payload_tools is None and use_builtin_tools
     )
 
     if is_saved_chat_id(chat_id) and user_message_id:
@@ -2370,6 +2375,9 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                     # will read folder knowledge from metadata.
                     metadata['folder_knowledge'] = await get_owner_accessible_folder_files(folder)
 
+    if resident_context:
+        form_data['messages'] = add_or_update_system_message(resident_context, form_data['messages'], append=True)
+
     # Model "Knowledge" handling
     user_message = get_last_user_message(form_data['messages'])
     model_knowledge = model.get('info', {}).get('meta', {}).get('knowledge', False)
@@ -2435,6 +2443,8 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             raise Exception(f'{e}')
 
     features = form_data.pop('features', None) or {}
+    if metadata.get('hospital_resident_chat'):
+        features['memory'] = False
     extra_params['__features__'] = features
     if features:
         if 'voice' in features and features['voice']:

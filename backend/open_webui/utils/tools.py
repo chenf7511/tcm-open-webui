@@ -685,6 +685,10 @@ async def get_builtin_tools(
     # Helper to check if a builtin tool category is enabled via meta.builtinTools
     # Defaults to True if not specified (backward compatible)
     def is_builtin_tool_enabled(category: str, default: bool = True) -> bool:
+        if (extra_params.get('__metadata__') or {}).get('hospital_resident_chat') and category in {
+            'chats', 'memory', 'notes'
+        }:
+            return False
         builtin_tools = model.get('info', {}).get('meta', {}).get('builtinTools', {})
         return builtin_tools.get(category, default)
 

@@ -467,6 +467,7 @@ type Config = {
 	default_prompt_suggestions: PromptSuggestion[] | null;
 	default_prompt_suggestions_i18n?: Record<string, { suggestion_prompts: PromptSuggestion[] }>;
 	features: {
+		enable_hospital_workspace?: boolean;
 		enable_encrypted_channels?: boolean;
 		slim?: boolean;
 		auth: boolean;

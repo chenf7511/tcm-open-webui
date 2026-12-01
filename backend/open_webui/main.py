@@ -221,7 +221,9 @@ from open_webui.tasks import (
 )  # Import from tasks.py
 from open_webui.utils import logger
 from open_webui.utils.access_control import has_permission
-from open_webui.utils.access_control.folders import has_folder_write_access
+from open_webui.models.hospital import is_workspace_member
+from open_webui.routers import hospital
+from open_webui.utils.access_control.folders import can_file_chat_in_folder
 from open_webui.utils.actions import chat_action as chat_action_handler
 from open_webui.utils.asgi_middleware import AppHTTPMiddleware, BrowserCORSMiddleware
 from open_webui.utils.audit import AuditLevel, AuditLoggingMiddleware, set_audit_model
@@ -860,6 +862,7 @@ app.include_router(skills.router, prefix='/api/v1/skills', tags=['skills'])
 
 app.include_router(memories.router, prefix='/api/v1/memories', tags=['memories'])
 app.include_router(folders.router, prefix='/api/v1/folders', tags=['folders'])
+app.include_router(hospital.router, prefix='/api/v1/hospital', tags=['hospital'])
 app.include_router(groups.router, prefix='/api/v1/groups', tags=['groups'])
 app.include_router(files.router, prefix='/api/v1/files', tags=['files'])
 app.include_router(functions.router, prefix='/api/v1/functions', tags=['functions'])
@@ -1443,7 +1446,7 @@ async def chat_completion(
                 if is_new_chat:
                     # The chat created below is persisted with this folder_id.
                     folder_id = metadata['folder_id']
-                    if folder_id is not None and not await has_folder_write_access(user.id, folder_id):
+                    if folder_id is not None and not await can_file_chat_in_folder(user.id, folder_id):
                         raise HTTPException(
                             status_code=status.HTTP_404_NOT_FOUND,
                             detail=ERROR_MESSAGES.NOT_FOUND,
@@ -2547,6 +2550,7 @@ async def get_app_config(request: Request):
                     'enable_machines': ENABLE_TOOL_SERVERS
                     and any(connection.get('enabled', True) for connection in config.get('machines.connections') or []),
                     'enable_folders': config.get('folders.enable'),
+                    'enable_hospital_workspace': await is_workspace_member(user.id),
                     'folder_max_file_count': config.get('folders.max_file_count'),
                     'enable_channels': config.get('channels.enable'),
                     'enable_encrypted_channels': config.get('channels.encryption.enable'),

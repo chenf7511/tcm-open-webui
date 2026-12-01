@@ -1,0 +1,938 @@
+<script lang="ts">
+	import { browser } from '$app/environment';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/stores';
+	import { onDestroy, onMount, tick } from 'svelte';
+	import Chat from '$lib/components/chat/Chat.svelte';
+	import Modal from '$lib/components/common/Modal.svelte';
+	import { models, user } from '$lib/stores';
+	import {
+		searchResidents,
+		readResident,
+		openOrCreateResident,
+		saveResidentSummary,
+		saveResidentFeedback,
+		type Resident,
+		type ResidentDetail
+	} from '$lib/apis/hospital';
+
+	let residents: Resident[] = [];
+	let selected: ResidentDetail | null = null;
+	let query = '';
+	let listError = '';
+	let detailError = '';
+	let notice = '';
+	let loadingDirectory = true;
+	let loadingDetail = false;
+	let directoryEpoch = 0;
+	let detailEpoch = 0;
+	let searchTimer: ReturnType<typeof setTimeout>;
+	let selectionLoaded = '';
+	let mobileDirectory = false;
+	let showCreate = false;
+	let showRecord = false;
+	let name = '';
+	let number = '';
+	let candidates: Resident[] = [];
+	let createError = '';
+	let recordError = '';
+	let creating = false;
+	let saving = false;
+	let summary = '';
+	let feedback = '';
+	let recordView: 'summary' | 'feedback' = 'summary';
+	let searchInput: HTMLInputElement;
+	let nameInput: HTMLInputElement;
+	const dateFormatter = new Intl.DateTimeFormat('zh-CN', {
+		dateStyle: 'medium',
+		timeStyle: 'short'
+	});
+
+	$: selectedId = $page.url.searchParams.get('resident') ?? '';
+	$: if (browser && selectedId !== selectionLoaded) {
+		selectionLoaded = selectedId;
+		void loadResident(selectedId);
+	}
+
+	onMount(() => void refreshDirectory(''));
+	onDestroy(() => {
+		clearTimeout(searchTimer);
+		directoryEpoch++;
+		detailEpoch++;
+	});
+
+	function errorText(error: unknown) {
+		return error instanceof Error ? error.message : '操作失败，请重试';
+	}
+
+	async function refreshDirectory(value: string, epoch = ++directoryEpoch) {
+		try {
+			const results = await searchResidents(value);
+			if (epoch !== directoryEpoch) return;
+			residents = results;
+			listError = '';
+		} catch (error) {
+			if (epoch === directoryEpoch) listError = errorText(error);
+		} finally {
+			if (epoch === directoryEpoch) loadingDirectory = false;
+		}
+	}
+
+	function scheduleSearch(event: Event) {
+		query = (event.currentTarget as HTMLInputElement).value;
+		const epoch = ++directoryEpoch;
+		const value = query;
+		clearTimeout(searchTimer);
+		loadingDirectory = true;
+		searchTimer = setTimeout(() => void refreshDirectory(value, epoch), 180);
+	}
+
+	async function loadResident(id: string, retainDraft = false) {
+		const epoch = ++detailEpoch;
+		detailError = '';
+		if (!retainDraft) {
+			selected = null;
+			showRecord = false;
+			recordError = '';
+			summary = '';
+			feedback = '';
+		}
+		loadingDetail = !!id && !retainDraft;
+		if (!id) return;
+		try {
+			const result = await readResident(id);
+			if (epoch !== detailEpoch) return;
+			selected = result;
+			if (!retainDraft) summary = result.summary;
+		} catch (error) {
+			if (epoch === detailEpoch) detailError = errorText(error);
+		} finally {
+			if (epoch === detailEpoch) loadingDetail = false;
+		}
+	}
+
+	async function openResident(row: Resident, message = '') {
+		mobileDirectory = false;
+		showCreate = false;
+		notice = message;
+		await goto(`/care?resident=${encodeURIComponent(row.id)}`, { noScroll: true });
+	}
+
+	async function beginCreate() {
+		name = '';
+		number = '';
+		candidates = [];
+		createError = '';
+		showCreate = true;
+		await tick();
+		nameInput?.focus();
+	}
+
+	async function create(confirmDistinct = false) {
+		if (creating) return;
+		creating = true;
+		createError = '';
+		try {
+			const result = await openOrCreateResident(name, number, confirmDistinct);
+			if (result.resident) {
+				const sameName = result.resident.name === name.trim();
+				const message = result.created
+					? '已建档，可以开始记录。'
+					: sameName
+						? '已打开该老人的现有会话。'
+						: '该编号已有档案，请先核对姓名再记录。';
+				await openResident(result.resident, message);
+				query = '';
+				void refreshDirectory('');
+			} else candidates = result.candidates ?? [];
+		} catch (error) {
+			createError = errorText(error);
+		} finally {
+			creating = false;
+		}
+	}
+
+	async function saveSummary() {
+		if (!selected || saving) return;
+		const current = selected;
+		saving = true;
+		recordError = '';
+		try {
+			const result = await saveResidentSummary(current.id, summary, current.revision);
+			if (selected?.id === current.id) {
+				selected = { ...selected, ...result };
+				summary = result.summary;
+				notice = '资料摘要已保存，后续对话会使用新版。';
+				void refreshDirectory(query);
+			}
+		} catch (error) {
+			recordError = errorText(error);
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function addFeedback() {
+		if (!selected || saving) return;
+		const id = selected.id;
+		saving = true;
+		recordError = '';
+		try {
+			const result = await saveResidentFeedback(id, feedback);
+			if (selected?.id === id) {
+				selected = { ...selected, feedback: [result, ...selected.feedback] };
+				feedback = '';
+				notice = '协作反馈已保存。';
+			}
+		} catch (error) {
+			recordError = errorText(error);
+		} finally {
+			saving = false;
+		}
+	}
+</script>
+
+<svelte:head><title>老人工作台 · Open WebUI</title></svelte:head>
+
+<div class="care-shell">
+	{#if mobileDirectory}
+		<button
+			class="shade"
+			type="button"
+			aria-label="关闭老人目录"
+			on:click={() => (mobileDirectory = false)}
+		></button>
+	{/if}
+	<aside class:mobile-open={mobileDirectory} aria-label="老人目录">
+		<a href="/?general=1" class="brand" aria-label="返回 Open WebUI">
+			<img src="/static/favicon.png" alt="" />
+			<span>Open WebUI</span>
+		</a>
+
+		<div class="directory-heading">
+			<h2>老人目录</h2>
+			<button
+				type="button"
+				class="icon-button"
+				title="添加老人"
+				aria-label="添加老人"
+				on:click={beginCreate}
+			>
+				<span aria-hidden="true">＋</span>
+			</button>
+		</div>
+		<label class="search">
+			<span aria-hidden="true">⌕</span>
+			<input
+				bind:this={searchInput}
+				value={query}
+				on:input={scheduleSearch}
+				aria-label="搜索老人"
+				placeholder="搜索姓名或住养编号"
+				maxlength="80"
+			/>
+		</label>
+		<div class="directory-list" aria-busy={loadingDirectory}>
+			{#if listError}
+				<p class="subtle" role="status">{listError}</p>
+			{:else if !residents.length}
+				<p class="subtle">
+					{loadingDirectory
+						? '正在读取目录…'
+						: query.trim()
+							? '没有找到匹配的老人'
+							: '还没有老人档案'}
+				</p>
+			{:else}
+				{#each residents as row (row.id)}
+					<a
+						class="resident-row"
+						class:current={selectedId === row.id}
+						aria-current={selectedId === row.id ? 'page' : undefined}
+						href={`/care?resident=${encodeURIComponent(row.id)}`}
+						on:click={() => {
+							mobileDirectory = false;
+							notice = '';
+						}}
+					>
+						<span class="avatar" aria-hidden="true">{Array.from(row.name)[0]}</span>
+						<span class="resident-label"
+							><strong>{row.name}</strong><small>{row.number}</small></span
+						>
+					</a>
+				{/each}
+			{/if}
+		</div>
+		<div class="directory-footer">
+			<span class="presence" aria-hidden="true"></span>
+			<div>
+				{#if $user?.name}<strong>{$user.name}</strong>{/if}
+				<span>医院成员共享</span>
+			</div>
+		</div>
+	</aside>
+
+	<section class="conversation" aria-label="老人工作台">
+		<header class="workspace-header">
+			<button
+				type="button"
+				class="icon-button mobile-toggle"
+				aria-label="打开老人目录"
+				aria-expanded={mobileDirectory}
+				on:click={async () => {
+					mobileDirectory = !mobileDirectory;
+					await tick();
+					if (mobileDirectory) searchInput?.focus();
+				}}>☰</button
+			>
+			<div class="conversation-title">
+				<h1>{selected?.name ?? '老人工作台'}</h1>
+				{#if selected}<p>{selected.number} <span aria-hidden="true">·</span> 长期会话</p>{/if}
+			</div>
+			{#if selected}
+				<button
+					type="button"
+					class="outline-button"
+					on:click={() => {
+						showRecord = true;
+						recordError = '';
+					}}>档案与反馈</button
+				>
+			{/if}
+		</header>
+
+		{#if notice}<div class="notice" role="status">
+				<span>{notice}</span><button
+					type="button"
+					aria-label="关闭提示"
+					on:click={() => (notice = '')}>×</button
+				>
+			</div>{/if}
+
+		{#if selected}
+			{#key selected.chat_id}
+				<div class="chat-pane">
+					{#if $models !== null}
+						<Chat
+							embedded
+							tabbed
+							allowFork={false}
+							draftStorageScope={'care-' + $user?.id}
+							chatIdProp={selected.chat_id}
+						/>
+					{:else}
+						<p class="subtle" role="status">正在读取可用模型…</p>
+					{/if}
+				</div>
+			{/key}
+		{:else}
+			<div class="welcome">
+				<div class="welcome-content">
+					<div class="welcome-mark" aria-hidden="true">
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+							<path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z" />
+							<path d="M12 10v6m-3-3h6" stroke-linecap="round" />
+						</svg>
+					</div>
+					<h2>
+						{detailError ? '暂时无法打开档案' : loadingDetail ? '正在打开档案' : '从一位老人开始'}
+					</h2>
+					<p>
+						{detailError ||
+							listError ||
+							(loadingDetail
+								? '正在读取这位老人的共享会话。'
+								: '搜索或选择一位老人，继续记录、补充资料和咨询。')}
+					</p>
+					{#if !loadingDetail && !listError}
+						<div class="welcome-actions">
+							<button
+								type="button"
+								class="primary-button"
+								on:click={async () => {
+									mobileDirectory = true;
+									await tick();
+									searchInput?.focus();
+								}}>查找老人</button
+							>
+							<button type="button" class="outline-button" on:click={beginCreate}>添加老人</button>
+						</div>
+					{/if}
+				</div>
+			</div>
+		{/if}
+	</section>
+</div>
+
+<Modal bind:show={showCreate} size="sm" ariaLabel="添加老人">
+	<div class="care-dialog">
+		<div class="dialog-heading">
+			<h2>添加老人</h2>
+			<button
+				type="button"
+				class="icon-button"
+				aria-label="关闭"
+				on:click={() => (showCreate = false)}>×</button
+			>
+		</div>
+		<form on:submit|preventDefault={() => create()}>
+			<label
+				>姓名<input
+					bind:this={nameInput}
+					bind:value={name}
+					on:input={() => (candidates = [])}
+					required
+					maxlength="80"
+				/></label
+			>
+			<label
+				>院内住养编号<input
+					bind:value={number}
+					on:input={() => (candidates = [])}
+					required
+					maxlength="40"
+					placeholder="填写院方确认的唯一编号"
+				/></label
+			>
+			{#if candidates.length}
+				<p class="warning" role="status">目录中已有同名老人，请核对住养编号。</p>
+				{#each candidates as row (row.id)}
+					<button class="candidate" type="button" on:click={() => openResident(row)}
+						>打开 {row.name} · {row.number}</button
+					>
+				{/each}
+			{/if}
+			{#if createError}<p class="error" role="alert">{createError}</p>{/if}
+			<div class="dialog-actions">
+				{#if candidates.length}
+					<button
+						type="button"
+						class="primary-button"
+						disabled={creating}
+						on:click={() => create(true)}>确认是另一位老人</button
+					>
+				{:else}<button type="submit" class="primary-button" disabled={creating}
+						>{creating ? '正在查找…' : '查找或建档'}</button
+					>{/if}
+			</div>
+		</form>
+	</div>
+</Modal>
+
+<Modal bind:show={showRecord} size="sm" ariaLabel="档案与反馈">
+	{#if selected}
+		<div class="care-dialog">
+			<div class="dialog-heading">
+				<h2>档案与反馈</h2>
+				<button
+					type="button"
+					class="icon-button"
+					aria-label="关闭"
+					on:click={() => (showRecord = false)}>×</button
+				>
+			</div>
+			<div class="record-switch" aria-label="档案内容">
+				<button
+					type="button"
+					aria-pressed={recordView === 'summary'}
+					on:click={() => {
+						recordView = 'summary';
+						recordError = '';
+					}}>资料摘要</button
+				>
+				<button
+					type="button"
+					aria-pressed={recordView === 'feedback'}
+					on:click={() => {
+						recordView = 'feedback';
+						recordError = '';
+					}}>协作反馈</button
+				>
+			</div>
+			{#if recordView === 'summary'}
+				<form on:submit|preventDefault={saveSummary}>
+					<label
+						>已核实的资料<textarea
+							bind:value={summary}
+							rows="7"
+							maxlength="6000"
+							placeholder="填写后续咨询需要沿用的资料，可注明日期和来源。"
+						></textarea></label
+					>
+					<div class="dialog-actions">
+						<button
+							type="button"
+							class="outline-button"
+							disabled={saving}
+							on:click={() => {
+								if (selected) void loadResident(selected.id, true);
+							}}>查看最新原文</button
+						>
+						<button
+							type="submit"
+							class="primary-button"
+							disabled={saving || summary === selected.summary}>保存摘要</button
+						>
+					</div>
+					{#if summary !== selected.summary}<details class="saved-record">
+							<summary>已保存的摘要</summary>
+							<p>{selected.summary || '暂无摘要'}</p>
+						</details>{/if}
+				</form>
+			{:else}
+				<form on:submit|preventDefault={addFeedback}>
+					<label
+						>添加署名反馈<textarea
+							bind:value={feedback}
+							rows="4"
+							maxlength="10000"
+							placeholder="记录需要后续咨询参考的意见。"
+						></textarea></label
+					>
+					<div class="dialog-actions">
+						<button type="submit" class="primary-button" disabled={saving || !feedback.trim()}
+							>保存反馈</button
+						>
+					</div>
+				</form>
+				{#each selected.feedback as entry (entry.id)}
+					<article class="feedback-item">
+						<div>
+							<strong>{entry.author}</strong><time
+								datetime={new Date(entry.created_at * 1000).toISOString()}
+								>{dateFormatter.format(entry.created_at * 1000)}</time
+							>
+						</div>
+						<p>{entry.body}</p>
+					</article>
+				{/each}
+			{/if}
+			{#if recordError || detailError}<p class="error" role="alert">
+					{recordError || detailError}
+				</p>{/if}
+			{#if notice}<p class="save-message" role="status">{notice}</p>{/if}
+		</div>
+	{/if}
+</Modal>
+
+<style>
+	.care-shell {
+		--care-rail: #f6f8f6;
+		--care-accent: #235d49;
+		--care-surface: #fff;
+		--care-soft: #e8f0ea;
+		--care-line: #e4ebe6;
+		--care-muted: #5a6a61;
+		display: grid;
+		grid-template-columns: 17.5rem minmax(0, 1fr);
+		width: 100%;
+		min-width: 0;
+		height: 100%;
+		background: var(--care-surface);
+		color: #162a22;
+	}
+	:global(.dark) .care-shell {
+		--care-rail: #191f1c;
+		--care-accent: #8fd5b3;
+		--care-surface: #121715;
+		--care-soft: #293b32;
+		--care-line: #34433b;
+		--care-muted: #a7bbb0;
+		color: #e7f1eb;
+	}
+	aside {
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+		padding: 1.15rem 0.95rem;
+		background: var(--care-rail);
+		border-right: 1px solid var(--care-line);
+	}
+	.brand {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		padding: 0.25rem 0.5rem 0.65rem;
+		font-size: 0.95rem;
+		font-weight: 650;
+	}
+	.brand img {
+		width: 1.45rem;
+		height: 1.45rem;
+		border-radius: 0.45rem;
+	}
+	.directory-heading {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 0 0.4rem;
+	}
+	.directory-heading h2 {
+		font-size: 0.9rem;
+		font-weight: 650;
+	}
+	.icon-button {
+		display: grid;
+		place-items: center;
+		width: 2rem;
+		height: 2rem;
+		border-radius: 0.58rem;
+		font-size: 1.16rem;
+		flex: none;
+	}
+	.icon-button:hover,
+	.resident-row:hover {
+		background: var(--care-soft, #e8f0ea);
+	}
+	.search {
+		display: flex;
+		align-items: center;
+		gap: 0.55rem;
+		padding: 0.55rem 0.65rem;
+		border: 1px solid var(--care-line);
+		background: var(--care-surface);
+		border-radius: 0.7rem;
+		color: var(--care-muted);
+	}
+	.search input {
+		width: 100%;
+		min-width: 0;
+		outline: none;
+		background: transparent;
+		color: inherit;
+		font-size: 0.84rem;
+	}
+	.search:focus-within {
+		outline: 2px solid var(--care-accent);
+		outline-offset: 1px;
+	}
+	.directory-list {
+		flex: 1;
+		min-height: 0;
+		overflow: auto;
+	}
+	.resident-row {
+		display: flex;
+		align-items: center;
+		gap: 0.65rem;
+		padding: 0.6rem 0.5rem;
+		border-radius: 0.68rem;
+	}
+	.resident-row.current {
+		background: var(--care-soft);
+		box-shadow: inset 3px 0 var(--care-accent);
+	}
+	.avatar {
+		display: grid;
+		place-items: center;
+		width: 2.1rem;
+		height: 2.1rem;
+		border-radius: 0.65rem;
+		flex: none;
+		background: var(--care-soft);
+		color: var(--care-accent);
+		font-weight: 600;
+	}
+	.resident-label {
+		min-width: 0;
+		display: grid;
+		gap: 0.12rem;
+		line-height: 1.25;
+	}
+	.resident-label strong {
+		font-size: 0.88rem;
+		font-weight: 600;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.resident-label small,
+	.directory-footer,
+	.subtle {
+		color: var(--care-muted);
+		font-size: 0.76rem;
+	}
+	.subtle {
+		padding: 0.65rem 0.5rem;
+	}
+	.directory-footer {
+		border-top: 1px solid var(--care-line);
+		padding: 0.9rem 0.45rem 0.15rem;
+		display: flex;
+		gap: 0.46rem;
+		align-items: center;
+	}
+	.directory-footer div {
+		display: grid;
+		gap: 0.16rem;
+	}
+	.directory-footer strong {
+		color: var(--care-accent);
+		font-weight: 650;
+	}
+	.presence {
+		width: 0.45rem;
+		height: 0.45rem;
+		border-radius: 100%;
+		background: #398361;
+	}
+	.conversation {
+		display: flex;
+		min-width: 0;
+		min-height: 0;
+		flex-direction: column;
+	}
+	.workspace-header {
+		min-height: 4.4rem;
+		display: flex;
+		align-items: center;
+		gap: 0.7rem;
+		padding: 0.65rem 1.35rem;
+		border-bottom: 1px solid var(--care-line);
+	}
+	.conversation-title {
+		min-width: 0;
+		flex: 1;
+	}
+	.conversation-title h1 {
+		font-size: 1.04rem;
+		font-weight: 650;
+		text-overflow: ellipsis;
+		overflow: hidden;
+		white-space: nowrap;
+	}
+	.conversation-title p {
+		margin-top: 0.16rem;
+		color: var(--care-muted);
+		font-size: 0.76rem;
+	}
+	.conversation-title p span {
+		margin: 0 0.28rem;
+	}
+	.outline-button,
+	.primary-button {
+		padding: 0.58rem 0.88rem;
+		border-radius: 0.65rem;
+		font-size: 0.85rem;
+		font-weight: 580;
+		line-height: 1.3;
+		white-space: nowrap;
+	}
+	.outline-button {
+		border: 1px solid var(--care-line, #dce7df);
+	}
+	.outline-button:hover {
+		background: var(--care-soft, #e8f0ea);
+	}
+	.primary-button {
+		background: #235d49;
+		border: 1px solid #235d49;
+		color: white;
+	}
+	.primary-button:hover:not(:disabled) {
+		background: #194735;
+	}
+	button:disabled {
+		opacity: 0.52;
+	}
+	.notice {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.6rem;
+		padding: 0.5rem 1rem;
+		font-size: 0.82rem;
+		background: var(--care-soft);
+		color: var(--care-accent);
+	}
+	.notice button {
+		font-size: 1.2rem;
+		padding: 0 0.35rem;
+	}
+	.chat-pane {
+		min-height: 0;
+		flex: 1;
+		position: relative;
+	}
+	.welcome {
+		display: grid;
+		flex: 1;
+		min-height: 0;
+		overflow: auto;
+		place-items: center;
+		padding: 1.2rem;
+		text-align: center;
+	}
+	.welcome-content {
+		max-width: 29rem;
+		display: grid;
+		justify-items: center;
+		gap: 0.9rem;
+		padding-bottom: 4vh;
+	}
+	.welcome-mark {
+		width: 3.85rem;
+		height: 3.85rem;
+		display: grid;
+		place-items: center;
+		border-radius: 1.25rem;
+		background: var(--care-soft);
+		color: var(--care-accent);
+	}
+	.welcome-mark svg {
+		width: 1.9rem;
+		height: 1.9rem;
+	}
+	.welcome h2 {
+		font-size: clamp(1.65rem, 4vw, 2.15rem);
+		line-height: 1.2;
+		font-weight: 650;
+		letter-spacing: -0.035em;
+	}
+	.welcome p {
+		color: var(--care-muted);
+		line-height: 1.65;
+		font-size: 0.94rem;
+	}
+	.welcome-actions {
+		display: flex;
+		justify-content: center;
+		flex-wrap: wrap;
+		gap: 0.55rem;
+		margin-top: 0.3rem;
+	}
+	.mobile-toggle,
+	.shade {
+		display: none;
+	}
+	.care-dialog {
+		padding: 1.2rem;
+		display: grid;
+		max-height: 80dvh;
+		overflow: auto;
+		gap: 0.85rem;
+	}
+	.dialog-heading {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+	}
+	.dialog-heading h2 {
+		font-size: 1.16rem;
+		font-weight: 650;
+	}
+	.care-dialog form {
+		display: grid;
+		gap: 0.7rem;
+	}
+	.care-dialog label {
+		display: grid;
+		gap: 0.35rem;
+		font-size: 0.85rem;
+	}
+	.care-dialog input,
+	.care-dialog textarea {
+		width: 100%;
+		min-width: 0;
+		border: 1px solid #bccbc3;
+		border-radius: 0.6rem;
+		padding: 0.62rem 0.68rem;
+		background: transparent;
+	}
+	.care-dialog textarea {
+		resize: vertical;
+		line-height: 1.5;
+	}
+	.dialog-actions {
+		display: flex;
+		gap: 0.45rem;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+	}
+	.record-switch {
+		display: flex;
+		gap: 0.4rem;
+	}
+	.record-switch button,
+	.candidate {
+		padding: 0.48rem 0.65rem;
+		border-radius: 0.55rem;
+		text-align: left;
+		font-size: 0.84rem;
+		border: 1px solid #bccbc3;
+	}
+	.record-switch button[aria-pressed='true'] {
+		background: #235d49;
+		border-color: #235d49;
+		color: white;
+	}
+	.warning,
+	.error,
+	.save-message,
+	.saved-record {
+		font-size: 0.82rem;
+		line-height: 1.5;
+	}
+	.error {
+		color: #b54235;
+	}
+	.save-message {
+		color: #32715a;
+	}
+	.feedback-item {
+		border-top: 1px solid #cfdad3;
+		padding-top: 0.65rem;
+		font-size: 0.86rem;
+	}
+	.feedback-item div {
+		display: flex;
+		justify-content: space-between;
+		gap: 0.35rem;
+		flex-wrap: wrap;
+	}
+	.feedback-item time {
+		font-size: 0.75rem;
+		opacity: 0.75;
+	}
+	.feedback-item p,
+	.saved-record p {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		margin-top: 0.25rem;
+	}
+	@media (max-width: 767px) {
+		.care-shell {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		aside {
+			position: fixed;
+			z-index: 55;
+			inset: 0 auto 0 0;
+			width: min(18rem, 86vw);
+			visibility: hidden;
+			transform: translateX(-100%);
+			transition:
+				transform 150ms,
+				visibility 150ms;
+		}
+		aside.mobile-open {
+			transform: translateX(0);
+			visibility: visible;
+		}
+		.shade {
+			display: block;
+			position: fixed;
+			z-index: 54;
+			inset: 0;
+			background: #101b1790;
+		}
+		.mobile-toggle {
+			display: grid;
+		}
+		.workspace-header {
+			min-height: 3.75rem;
+			padding: 0.55rem 0.75rem;
+		}
+	}
+</style>

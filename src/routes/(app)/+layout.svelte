@@ -73,6 +73,7 @@
 		$page.route.id ?? ''
 	);
 	$: usePageTabs = !routeHasTabs && !!pageTabKey($page.url);
+	$: hospitalPage = $page.route.id === '/(app)/care';
 
 	let version;
 	let handledSettingsUrl = '';
@@ -519,7 +520,7 @@
 			{#if !['user', 'admin'].includes($user?.role)}
 				<AccountPending />
 			{:else}
-				<Sidebar />
+				{#if !hospitalPage}<Sidebar />{/if}
 
 				{#if loaded}
 					<main class="contents">

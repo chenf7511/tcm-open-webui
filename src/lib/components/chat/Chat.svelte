@@ -205,6 +205,8 @@
 	$: if (isSavedChatId($chatId)) mainChatHref = `/c/${$chatId}`;
 	export let embedded = false;
 	export let tabbed = false;
+	export let allowFork = true;
+	export let draftStorageScope = '';
 	const chatId = embedded ? writable('') : _chatId;
 	const chatTitle = embedded ? writable('') : _chatTitle;
 	const audioQueue = embedded ? writable<AudioQueue | null>(null) : _audioQueue;
@@ -5901,6 +5903,7 @@
 	// chatIdProp is empty for chats started from the home page (URL set via replaceState)
 	const getDraftChatId = () => chatIdProp || $chatId || embeddedDraftKey || null;
 	const getChatInputKey = (chatId: string | null = null) => {
+		if (draftStorageScope) return 'chat-input-' + draftStorageScope + '-' + (chatId ?? 'default');
 		if (chatId) return `chat-input-${chatId}`;
 		// Use the displayed pane: selectedFolder may already point to the destination.
 		const folderId = !embedded && mainChatHref.match(/^\/folders\/([^/?#]+)/)?.[1];
@@ -6545,7 +6548,7 @@
 										{addMessages}
 										{onToolCallResolved}
 										allowDelete={!(generating || taskIds?.length)}
-										forkHandler={$temporaryChat ? null : handleForkChat}
+										forkHandler={$temporaryChat || !allowFork ? null : handleForkChat}
 										topPadding={!embedded && !fullWidthTabs}
 										bottomPadding={files.length > 0}
 										{onSelect}
@@ -6624,7 +6627,7 @@
 										{onRecordedAudio}
 										compactHandler={handleManualCompact}
 										statusHandler={handleStatusCommand}
-										forkHandler={handleForkChat}
+										forkHandler={allowFork ? handleForkChat : null}
 										{toolApprovalMode}
 										onToolApprovalModeChange={handleToolApprovalModeChange}
 										{generating}
@@ -6762,7 +6765,7 @@
 										{onRecordedAudio}
 										compactHandler={handleManualCompact}
 										statusHandler={handleStatusCommand}
-										forkHandler={handleForkChat}
+										forkHandler={allowFork ? handleForkChat : null}
 										{toolApprovalMode}
 										onToolApprovalModeChange={handleToolApprovalModeChange}
 										{generating}

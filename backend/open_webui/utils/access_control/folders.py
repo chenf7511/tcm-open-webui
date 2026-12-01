@@ -35,6 +35,12 @@ async def has_folder_write_access(user_id: str, folder_id: str, db: AsyncSession
     return await has_folder_access(user_id, folder, 'write', db)
 
 
+async def can_file_chat_in_folder(user_id: str, folder_id: str, db: AsyncSession | None = None) -> bool:
+    from open_webui.models.hospital import is_resident_folder
+
+    return not await is_resident_folder(folder_id) and await has_folder_write_access(user_id, folder_id, db)
+
+
 def accessible_folder_ids(user_id: str, group_ids, permission: str = 'read'):
     """Select of the folders has_folder_access allows, for filtering lists in SQL."""
     granted = AccessGrants.has_grant_expression(user_id, 'folder', Folder.id, permission, group_ids)
