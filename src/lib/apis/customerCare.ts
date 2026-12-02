@@ -6,6 +6,16 @@ export type IntakeAnswer = {
 	reason?: string;
 	recorded_by?: string;
 	recorded_at?: number;
+	selected_options?: string[] | null;
+};
+export type IntakeField = {
+	key: string;
+	label: string;
+	guidance?: string;
+	optional?: boolean;
+	options?: { value: string; label: string }[];
+	screening_options?: { id: string; label: string }[];
+	merged_source_keys?: string[];
 };
 export type CareDocument = {
 	id: string;
@@ -37,16 +47,23 @@ export type CareSnapshot = {
 	intake: Record<string, IntakeAnswer>;
 	catalogue: {
 		version: string;
+		layout_version?: string;
+		source_version?: string;
+		source_commit?: string;
+		additional_fields?: IntakeField[];
+		source_fields?: IntakeField[];
 		groups: {
 			id: string;
 			title: string;
 			followup_only?: boolean;
-			fields: {
-				key: string;
-				label: string;
-				guidance?: string;
-				optional?: boolean;
-				options?: { value: string; label: string }[];
+			fields: IntakeField[];
+			sections?: {
+				id: string;
+				title: string;
+				description?: string;
+				fields: IntakeField[];
+				followup_only?: boolean;
+				female_only?: boolean;
 			}[];
 		}[];
 	};

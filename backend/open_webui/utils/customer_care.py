@@ -31,14 +31,14 @@ def profile_field(key, label, *, options=None, optional=True):
 
 
 PROFILE_FIELDS = [
-    profile_field('sex', '登记性别', options=[('female', '女'), ('male', '男')], optional=False),
+    profile_field('sex', '性别', options=[('female', '女'), ('male', '男')], optional=False),
     profile_field('birth_date', '出生日期', optional=False),
-    profile_field('calendar_type', '出生日期历法', options=[('solar', '公历'), ('lunar', '农历')]),
+    profile_field('calendar_type', '出生历法', options=[('solar', '公历（阳历）'), ('lunar', '农历（阴历）')], optional=False),
     profile_field('is_leap_lunar_month', '是否农历闰月', options=[('true', '是'), ('false', '否')]),
     profile_field('birth_time', '出生时间'),
     profile_field('birth_time_precision', '出生时间准确程度', options=[('exact', '准确'), ('approximate', '大约'), ('unknown', '不清楚')]),
     profile_field('birthplace', '出生地'),
-    profile_field('current_residence', '现居住地'),
+    profile_field('current_residence', '常居地', optional=False),
     profile_field('residence_history', '长期居住经历'),
 ]
 CHIEF_FIELDS = [{'key': 'chief_complaint.' + str(index),
@@ -48,32 +48,55 @@ CHIEF_FIELDS = [{'key': 'chief_complaint.' + str(index),
 
 
 def catalogue():
-    groups = []
-    goal = next(field for group in INTAKE_SOURCE['catalogue']['groups'] for field in group['fields']
-                if field['key'] == 'patient.goal.primary')
-    groups.append({'id': 'basics', 'title': '基本资料与主诉',
-                   'fields': [*PROFILE_FIELDS[:2], CHIEF_FIELDS[0],
-                              {**goal, 'label': '本次健康目标', 'guidance': goal['guidance'].replace('患者', '客户')},
-                              *PROFILE_FIELDS[2:], *CHIEF_FIELDS[1:]]})
-    for group in INTAKE_SOURCE['catalogue']['groups']:
-        groups.append({**group, 'title': '现状与变化' if group['id'] == 'problem' else group['title'].replace('患者', '客户'),
-                       'followup_only': group['id'] == 'followup',
-                       'fields': [{**field,
-                                   'label': {'patient.treatment_preferences_constraints': '服务偏好与现实约束',
-                                             'response_to_care': '执行后变化与感受'}.get(field['key'], field['label'].replace('患者', '客户')),
-                                   'guidance': field['guidance'].replace('患者', '客户'),
-                                   'optional': field['requirement_level'] == 'population_specific' or
-                                               field['key'] == 'anthropometrics.height_weight.current'}
-                                  for field in group['fields'] if field['key'] != 'patient.goal.primary']})
+    source = {field['key']: field for group in INTAKE_SOURCE['catalogue']['groups'] for field in group['fields']}
+    presentation = INTAKE_SOURCE['presentation']
+    sections, fields = [], []
+    represented = set()
+    for section in presentation['sections']:
+        definitions = [{**source[key], **presentation['field_copy'].get(key, {}), 'optional': False}
+                       for key in section['keys'] if key in source]
+        represented.update(field['key'] for field in definitions)
+        copy = presentation['merged_groups'].get(section['id'])
+        if copy and len(definitions) > 1:
+            # Match production's one readable field per clinical section.
+            # The UI only consolidates persisted source slots after an explicit edit.
+            definitions = [{**definitions[0], 'label': copy['label'],
+                            'guidance': '\n'.join(dict.fromkeys(f['guidance'].strip() for f in definitions if f['guidance'].strip())),
+                            'merged_source_keys': [field['key'] for field in definitions]}]
+        for field in definitions:
+            field['label'] = field['label'].replace('患者', '客户')
+            field['guidance'] = field['guidance'].replace('患者', '客户')
+        fields.extend(definitions)
+        sections.append({**section, 'followup_only': 'encounterTypes' in section,
+                         'fields': definitions, 'female_only': section['id'] == 'women'})
+    risk = {**source['risk_screening'], 'label': '需要优先留意的情况', 'optional': False,
+            'screening_options': presentation['screening_categories']}
+    groups = [
+        {'id': 'basics', 'title': '客户资料', 'fields': PROFILE_FIELDS},
+        {'id': 'chief-safety', 'title': '主诉与重点情况', 'fields': [*CHIEF_FIELDS, risk]},
+        {'id': 'clinical', 'title': '补充健康资料', 'fields': fields, 'sections': sections},
+    ]
     return {
         'version': INTAKE_SOURCE['catalogue']['schema_version'],
-        'layout_version': 'first-stage-cards-20261202-v1',
+        'layout_version': 'production-simplified-cards-20261202-v2',
         'source_commit': INTAKE_SOURCE['source_commit'], 'groups': groups,
+        'source_version': INTAKE_SOURCE['source_version'],
+        'source_fields': [field for group in INTAKE_SOURCE['catalogue']['groups'] for field in group['fields']],
+        'additional_fields': [field for key, field in source.items() if key not in represented and key != 'risk_screening'],
     }
 
 
-FIELD_KEYS = {field['key'] for group in catalogue()['groups'] for field in group['fields']}
-LABELS = {field['key']: field['label'] for group in catalogue()['groups'] for field in group['fields']}
+ALL_FIELDS = [field for group in INTAKE_SOURCE['catalogue']['groups'] for field in group['fields']]
+FIELD_KEYS = {field['key'] for field in [*ALL_FIELDS, *PROFILE_FIELDS, *CHIEF_FIELDS]}
+# Keep the model input labels stable across a presentation-only update, so
+# existing generated drafts/plans do not become stale merely because UI copy changed.
+LABELS = {field['key']: field['label'].replace('患者', '客户') for field in [*ALL_FIELDS, *PROFILE_FIELDS, *CHIEF_FIELDS]}
+LABELS.update({'patient.goal.primary': '本次健康目标',
+               'patient.treatment_preferences_constraints': '服务偏好与现实约束',
+               'response_to_care': '执行后变化与感受', 'profile.sex': '登记性别',
+               'profile.calendar_type': '出生日期历法', 'profile.current_residence': '现居住地'})
+LEGACY_GROUP_IDS = {group['id'] for group in INTAKE_SOURCE['catalogue']['groups']}
+SCREENING_IDS = {option['id'] for option in INTAKE_SOURCE['presentation']['screening_categories']}
 
 
 def intake_progress_id(resident_id):
@@ -81,8 +104,11 @@ def intake_progress_id(resident_id):
 
 
 def collection_card(progress):
+    group_id = progress.source.get('group_id', 'basics') if progress else 'basics'
+    if group_id in LEGACY_GROUP_IDS:
+        group_id = 'clinical'
     return {'completed': bool(progress and progress.source.get('completed')),
-            'group_id': progress.source.get('group_id', 'basics') if progress else 'basics',
+            'group_id': group_id,
             'started': progress is not None}
 
 

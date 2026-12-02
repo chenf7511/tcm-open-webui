@@ -17,6 +17,7 @@ from open_webui.routers.hospital import get_resident, member
 from open_webui.utils.customer_care import (
     FIELD_KEYS, catalogue, digest, document_card, followup_candidates, generate_document, source_snapshot,
     start_conversation, task_card, collection_card, intake_progress_id,
+    LEGACY_GROUP_IDS, SCREENING_IDS,
 )
 
 router = APIRouter()
@@ -27,6 +28,7 @@ class Answer(BaseModel):
     value: str = Field(default='', max_length=3000)
     state: Literal['reported', 'unknown', 'deferred', 'not_applicable', 'unavailable', 'declined'] = 'reported'
     reason: str = Field(default='', max_length=1000)
+    selected_options: list[str] | None = Field(default=None, max_length=16)
 
 
 class IntakeUpdate(BaseModel):
@@ -154,15 +156,18 @@ async def begin_conversation(resident_id: str, user=Depends(member)):
 async def save_intake(resident_id: str, payload: IntakeUpdate, user=Depends(member)):
     if not set(payload.answers) <= FIELD_KEYS:
         raise HTTPException(422, '包含未识别的采集项目')
-    if payload.group_id and payload.group_id not in {group['id'] for group in catalogue()['groups']}:
+    if payload.group_id and payload.group_id not in ({group['id'] for group in catalogue()['groups']} | LEGACY_GROUP_IDS):
         raise HTTPException(422, '未找到该采集分组')
+    for key, answer in payload.answers.items():
+        if answer.selected_options is not None and (key != 'risk_screening' or not set(answer.selected_options) <= SCREENING_IDS):
+            raise HTTPException(422, '包含未识别的重点情况选项')
     async with get_async_db() as db:
         await get_resident(db, resident_id, lock=True)
         state = await state_for(db, resident_id)
         previous = dict(state.intake)
         now = int(time.time())
         answers = {
-            key: {**answer.model_dump(), 'recorded_by': user.name, 'recorded_at': now,
+            key: {**answer.model_dump(exclude_none=True), 'recorded_by': user.name, 'recorded_at': now,
                   'source': 'team_report', 'confirmed': False}
             for key, answer in payload.answers.items()
             if answer.state != 'reported' or answer.value
@@ -204,7 +209,10 @@ async def prepare_document(
 ):
     async with get_async_db() as db:
         resident = await get_resident(db, resident_id, lock=True)
-        await state_for(db, resident_id)
+        state = await state_for(db, resident_id)
+        risk = state.intake.get('risk_screening', {})
+        if payload.kind == 'wellness' and risk.get('state') == 'reported' and risk.get('selected_options'):
+            raise HTTPException(409, '当前记录有需优先处理的情况，请先由医护人员核实处置并更新记录，再生成康养方案。')
         source = await source_snapshot(resident, user.id)
         fingerprint = digest(source)
         query = select(CareDocument).where(

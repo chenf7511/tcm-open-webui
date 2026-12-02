@@ -38,7 +38,15 @@ def verify(base_url, accounts, catalogue_path):
         assert not state['collection']['completed'] and state['collection']['group_id'] == 'basics'
         assert state['client']['number'] == ('CARD-' + token).upper()
         fields = {field['key']: field for group in state['catalogue']['groups'] for field in group['fields']}
-        assert source_keys <= fields.keys() and len(source_keys) == 58
+        assert source_keys == {field['key'] for field in state['catalogue']['source_fields']} and len(source_keys) == 58
+        assert state['catalogue']['source_commit'] == source['source_commit']
+        assert state['catalogue']['source_version'] == source['source_version'] == '2.4.3.0'
+        assert [group['id'] for group in state['catalogue']['groups']] == ['basics', 'chief-safety', 'clinical']
+        assert 'present_illness.onset' not in fields, 'Raw atomic fields must not replace production presentation'
+        assert fields['history.past_conditions']['label'] == '既往史'
+        assert fields['history.past_conditions']['merged_source_keys'] == ['history.past_conditions', 'history.surgery_trauma_transfusion']
+        assert fields['patient.goal.primary']['label'] == '本次最希望解决的问题'
+        assert len(fields['risk_screening']['screening_options']) == 16
         assert all(key in fields for key in ('chief_complaint.1', 'chief_complaint.2', 'chief_complaint.3',
                                              'profile.sex', 'profile.birth_date', 'profile.current_residence'))
         assert state['catalogue']['groups'][0]['id'] == 'basics'
@@ -46,17 +54,19 @@ def verify(base_url, accounts, catalogue_path):
 
         first = {'profile.sex': {'value': 'female'}, 'profile.birth_date': {'value': '1980-06-15'},
                  'chief_complaint.1': {'value': '合成测试：近一周作息不规律，希望改善。'},
-                 'patient.goal.primary': {'value': '合成测试：希望规律起床。'}}
+                 'patient.goal.primary': {'value': '合成测试：希望规律起床。'},
+                 'history.past_conditions': {'value': '合成既往史原文'},
+                 'history.surgery_trauma_transfusion': {'value': '合成手术与外伤原文'}}
         saved = call('doctor', 'PUT', path + '/intake', {
             'revision': 1, 'answers': first, 'group_id': 'problem',
         }).raise_for_status().json()
-        assert saved['revision'] == 2 and saved['collection']['group_id'] == 'problem'
+        assert saved['revision'] == 2 and saved['collection']['group_id'] == 'clinical'
         assert not saved['collection']['completed']
         assert call('nurse', 'PUT', path + '/intake', {
             'revision': 1, 'answers': {}, 'group_id': 'continuity', 'completed': True,
         }).status_code == 409
         restored = call('nurse', 'GET', path).raise_for_status().json()
-        assert restored['collection']['group_id'] == 'problem' and not restored['collection']['completed']
+        assert restored['collection']['group_id'] == 'clinical' and not restored['collection']['completed']
         assert restored['intake']['chief_complaint.1']['value'] == first['chief_complaint.1']['value']
 
         batch = {key: {'value': '', 'state': 'unknown', 'reason': '合成测试，暂不清楚。'}
@@ -87,9 +97,23 @@ def verify(base_url, accounts, catalogue_path):
             'revision': 5, 'answers': {'history.past_conditions': {'value': '', 'state': 'deferred'}},
         }).raise_for_status().json()
         assert legacy['collection']['completed'] and legacy['revision'] == 6
+        assert legacy['intake']['history.surgery_trauma_transfusion']['value'] == '合成手术与外伤原文'
+        assert call('doctor', 'PUT', path + '/intake', {'revision': 6, 'answers': {
+            'risk_screening': {'value': 'Synthetic invalid choice', 'selected_options': ['invalid']},
+        }}).status_code == 422
+        risk = call('doctor', 'PUT', path + '/intake', {'revision': 6, 'answers': {
+            'risk_screening': {'value': '合成软件测试：已勾选重点情况', 'selected_options': ['acute_chest_pain']},
+        }, 'group_id': 'chief-safety'}).raise_for_status().json()
+        assert risk['intake']['risk_screening']['selected_options'] == ['acute_chest_pain']
+        assert risk['intake']['risk_screening']['confirmed'] is False
+        assert call('doctor', 'POST', path + '/documents', {'kind': 'wellness'}).status_code == 409
+        none = call('doctor', 'PUT', path + '/intake', {'revision': 7, 'answers': {
+            'risk_screening': {'value': '以上情况均无', 'selected_options': []},
+        }}).raise_for_status().json()
+        assert none['intake']['risk_screening']['selected_options'] == []
         detail = call('doctor', 'GET', '/api/v1/hospital/residents/' + record['id']).raise_for_status().json()
         assert detail['summary'] == ''
-        print('PASS: full original catalogue, profile and chief complaints, shared partial save/resume, '
+        print('PASS: production simplified presentation, original catalogue compatibility, screening, profile and chief complaints, shared partial save/resume, '
               'missing states, conflict protection, completion, clearing and legacy clients; record=' + record['id'])
 
 
