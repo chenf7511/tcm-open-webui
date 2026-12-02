@@ -1,0 +1,299 @@
+{
+  "source_repository": "chenf7511/tcm-agent",
+  "source_commit": "b668ad9920a547923fb242719d04c04c029de2cf",
+  "intake_version": "consultation-atomic-intake-20261019-v8",
+  "intake_fields": [
+    {
+      "key": "patient.goal.primary",
+      "domain": "patient_goals",
+      "group": "problem",
+      "label": "患者诉求与本次目标",
+      "guidance": "用患者自己的话记录本次最希望改善、确认或解决的问题，尽量具体。例如：“希望减少夜间醒来，连续睡眠达到5小时以上”；“希望明确反复腹痛的原因，并制定下一步检查计划”。",
+      "target_fact_keys": [
+        "patient.goal.primary"
+      ],
+      "requirement_level": "base",
+      "activation_tags": [
+        "patient_goals"
+      ]
+    },
+    {
+      "key": "history.past_conditions",
+      "domain": "past_history",
+      "group": "history",
+      "label": "既往疾病史",
+      "guidance": "既往史是指患者过去的健康和疾病情况。内容包括既往一般健康状况、疾病史、传染病史、预防接种史、手术外伤史、输血史、食物或药物过敏史等。",
+      "target_fact_keys": [
+        "history.past_conditions"
+      ],
+      "requirement_level": "complaint_related",
+      "activation_tags": [
+        "past_history"
+      ]
+    },
+    {
+      "key": "medications.current.complete_list",
+      "domain": "medications",
+      "group": "safety",
+      "label": "当前药物",
+      "guidance": "逐项记录名称、每次用量、每日次数、用途和使用起止时间；没有使用也要明确。",
+      "target_fact_keys": [
+        "medications.current.complete_list"
+      ],
+      "requirement_level": "base",
+      "activation_tags": [
+        "medications"
+      ]
+    },
+    {
+      "key": "allergies.presence",
+      "domain": "allergies",
+      "group": "safety",
+      "label": "已知过敏项目",
+      "guidance": "记录已知的药物、食物或其他过敏原，并说明曾出现的具体反应、发生时间和严重程度；如曾出现呼吸困难、喉头水肿、意识异常等严重反应，请特别注明。无已知过敏可写“无”。",
+      "target_fact_keys": [
+        "allergies.presence"
+      ],
+      "requirement_level": "base",
+      "activation_tags": [
+        "allergies"
+      ]
+    },
+    {
+      "key": "risk_screening",
+      "domain": "risk_screening",
+      "group": "safety",
+      "label": "需要优先处理的异常情况",
+      "guidance": "记录突然加重、胸痛、呼吸困难、意识异常、大量出血等表现及时间；不清楚保留未知。",
+      "target_fact_keys": [
+        "risk_screening.acute_change"
+      ],
+      "requirement_level": "base",
+      "activation_tags": [
+        "risk_screening"
+      ]
+    },
+    {
+      "key": "diet.intake_preferences.current",
+      "domain": "diet_elimination",
+      "group": "diet-elimination",
+      "label": "食量、饮食结构与偏好",
+      "guidance": "发病以来一般情况：结合十问简要记录患者发病后的寒热、饮食、睡眠、情志、二便、体重等情况。",
+      "target_fact_keys": [
+        "diet.intake_preferences.current"
+      ],
+      "requirement_level": "complaint_related",
+      "activation_tags": [
+        "diet_elimination"
+      ]
+    },
+    {
+      "key": "hydration.thirst_drinking.current",
+      "domain": "diet_elimination",
+      "group": "diet-elimination",
+      "label": "口渴与饮水",
+      "guidance": "是否口渴，偏好冷热饮，饮水量和饮水后感受如何？",
+      "target_fact_keys": [
+        "hydration.thirst_drinking.current"
+      ],
+      "requirement_level": "complaint_related",
+      "activation_tags": [
+        "diet_elimination"
+      ]
+    },
+    {
+      "key": "elimination.stool.current",
+      "domain": "diet_elimination",
+      "group": "diet-elimination",
+      "label": "大便",
+      "guidance": "发病以来一般情况：结合十问简要记录患者发病后的寒热、饮食、睡眠、情志、二便、体重等情况。",
+      "target_fact_keys": [
+        "elimination.stool.current"
+      ],
+      "requirement_level": "complaint_related",
+      "activation_tags": [
+        "diet_elimination"
+      ]
+    },
+    {
+      "key": "elimination.urination.current",
+      "domain": "diet_elimination",
+      "group": "diet-elimination",
+      "label": "小便",
+      "guidance": "发病以来一般情况：结合十问简要记录患者发病后的寒热、饮食、睡眠、情志、二便、体重等情况。",
+      "target_fact_keys": [
+        "elimination.urination.current"
+      ],
+      "requirement_level": "complaint_related",
+      "activation_tags": [
+        "diet_elimination"
+      ]
+    },
+    {
+      "key": "sleep.onset.current",
+      "domain": "sleep_mood",
+      "group": "sleep-system",
+      "label": "入睡",
+      "guidance": "发病以来一般情况：结合十问简要记录患者发病后的寒热、饮食、睡眠、情志、二便、体重等情况。",
+      "target_fact_keys": [
+        "sleep.onset.current"
+      ],
+      "requirement_level": "complaint_related",
+      "activation_tags": [
+        "sleep_mood"
+      ]
+    },
+    {
+      "key": "sleep.maintenance.current",
+      "domain": "sleep_mood",
+      "group": "sleep-system",
+      "label": "夜醒与早醒",
+      "guidance": "发病以来一般情况：结合十问简要记录患者发病后的寒热、饮食、睡眠、情志、二便、体重等情况。",
+      "target_fact_keys": [
+        "sleep.maintenance.current"
+      ],
+      "requirement_level": "complaint_related",
+      "activation_tags": [
+        "sleep_mood"
+      ]
+    },
+    {
+      "key": "sleep.duration_quality.current",
+      "domain": "sleep_mood",
+      "group": "sleep-system",
+      "label": "睡眠时长与质量",
+      "guidance": "发病以来一般情况：结合十问简要记录患者发病后的寒热、饮食、睡眠、情志、二便、体重等情况。",
+      "target_fact_keys": [
+        "sleep.duration_quality.current"
+      ],
+      "requirement_level": "complaint_related",
+      "activation_tags": [
+        "sleep_mood"
+      ]
+    },
+    {
+      "key": "sleep.daytime.current",
+      "domain": "sleep_mood",
+      "group": "sleep-system",
+      "label": "日间精神与困倦",
+      "guidance": "白天精力、困倦、注意力和活动能力有什么变化？",
+      "target_fact_keys": [
+        "sleep.daytime.current"
+      ],
+      "requirement_level": "complaint_related",
+      "activation_tags": [
+        "sleep_mood"
+      ]
+    },
+    {
+      "key": "emotion.stress.current",
+      "domain": "sleep_mood",
+      "group": "sleep-system",
+      "label": "情绪与压力",
+      "guidance": "发病以来一般情况：结合十问简要记录患者发病后的寒热、饮食、睡眠、情志、二便、体重等情况。",
+      "target_fact_keys": [
+        "emotion.stress.current"
+      ],
+      "requirement_level": "complaint_related",
+      "activation_tags": [
+        "sleep_mood"
+      ]
+    },
+    {
+      "key": "history.personal_habits",
+      "domain": "past_history",
+      "group": "history",
+      "label": "烟酒、作息与其他个人习惯",
+      "guidance": "1. 出生地及长期居留地：记录地点和居留时间；如曾居住于疫区或地方病流行区，请注明地区及时间。\n2. 生活习惯及嗜好：记录起居、饮食、个人卫生和运动习惯；吸烟、饮酒、药物（含滥用药物或毒品）等嗜好，请写明种类、用量或程度及年限，例如“每日20支，20年”。\n3. 职业与工作条件：记录职业、工种和劳动环境；如有工业毒物、粉尘、放射性物质接触史，请说明接触方式、时长及已知浓度或强度。\n4. 冶游史：记录有无不洁性生活史，以及既往是否患过梅毒、淋病等性传播疾病；无相关情况可写“无”。",
+      "target_fact_keys": [
+        "history.personal_habits"
+      ],
+      "requirement_level": "complaint_related",
+      "activation_tags": [
+        "past_history"
+      ]
+    },
+    {
+      "key": "examinations",
+      "domain": "examinations",
+      "group": "four-diagnostics",
+      "label": "其他检查",
+      "guidance": "补充前述项目未覆盖、但可能影响本次判断的资料，例如化验单、影像报告、既往病历、用药记录或其他观察。可填写主要内容，也可上传原始材料；请注明资料名称、日期和来源。没有可留空。",
+      "target_fact_keys": [
+        "examination.other.current"
+      ],
+      "requirement_level": "complaint_related",
+      "activation_tags": [
+        "examinations"
+      ]
+    }
+  ],
+  "methodology_version": "li-clinical-methodology-20261010-v1",
+  "methodology_digest": "9f93078571537bfb8478a2847f32405b3c56087b5704bcdaa3d16a743277306d",
+  "methodology_sections": [
+    {
+      "key": "reasoning_final_self_check",
+      "title": "综合判断交卷前自检",
+      "purpose": "约束诊断、鉴别、十辨和证据边界的一致性。",
+      "content": "形成最终 JSON 前完成一次内部“交卷前自检”，不要输出逐步思维过程，只把校正后的结论写入 schema 已有字段：\n1. 十辨建立临床证候锚点：每个主要问题都要核对支持证据、反证或缺口、竞争解释和可被复核的临床锚点；不能把所有症状强行归入一个病机。\n2. 河洛—先后天只用于检查结构缺口：核对阴阳、气血津液、脏腑经络、情志及先后天因素是否有遗漏；没有出生历法和患者事实时，不得生成患者特异性的河洛或先后天结论。\n3. 标本缓急决定处理顺序：急性风险先于慢性调理，标与本分别说明，priority_problem_ids、safety_goal 与 integrative_model 的先后顺序必须一致。\n4. 现代医学鉴别与中医证候分开表达；western_diagnosis、western_differential、tcm_diagnosis、tcm_pattern 必须与 problem_models 和本轮证据一致。任何“无、否认、未见、已排除、基本排除”都必须能在 facts 中找到对应事实，missing 只能写未知、待问或待查。\n5. 单次异常化验不能直接写成已经成立的慢性诊断；缺少持续性证据时须写待复查、疑似或风险，不能写成确定诊断。\n6. 最后核对每项结论是否越过证据边界、是否遗漏会改变判断的竞争解释、是否与安全目标或其他字段互相冲突；发现冲突先修正再交卷。"
+    },
+    {
+      "key": "care_final_self_check",
+      "title": "康养与治疗方案交卷前自检",
+      "purpose": "约束方案优先级、跨方案一致性、配伍与安全边界。",
+      "content": "形成最终 JSON 前完成一次内部“交卷前自检”，不要输出逐步思维过程，只把校正后的结论写入 schema 已有字段：\n1. 先按已确认诊断的十辨锚点和 priority_problem_ids 核对标、本、缓、急；急性风险未解除时，观察、检查、转诊和暂停条件必须优先，不能同时给出会放大风险的运动、饮食或治疗安排。\n2. 河洛—先后天只用于检查结构维度，不得在缺少出生历法或患者事实时创造患者结论，也不能替代现代医学安全审查。\n3. 方药按君臣佐使或同等逻辑核对每味药的角色、剂量基准、炮制、煎服、加减，并检查配伍禁忌、毒性药、特殊人群、当前用药相互作用和来源边界。\n4. 横向核对方药、针灸、手法、现代医学协同和康养方向：治法与优先级一致，疗程、频次、监测、停止条件和复诊节点不互相矛盾。\n5. 已知保护性感觉减退时，不得把未检查的身体部位写成“感觉正常”或据此放宽操作限制；任何具体针刺方案都先要求线下医生逐处评估拟针刺部位的局部感觉、皮肤和血供。足踝已知或疑似感觉减退区域不列针刺深度、留针时长或疗程，也不安排泡洗、艾灸、热敷或其他直接温热刺激。\n6. 任何阴性或排除表述必须能在 facts 中找到对应事实；missing 不能改写成阴性。发现证据、安全或跨方案冲突时先修正再交卷。"
+    }
+  ],
+  "reasoning_framework": [
+    {
+      "title": "八纲辨证",
+      "purpose": "疾病总方向",
+      "guidance": "核对表里、寒热、虚实、阴阳。填写可直接支持或相反的寒热感受、汗出、口渴、疼痛特点、精神体力及舌脉事实。"
+    },
+    {
+      "title": "脏腑辨证",
+      "purpose": "生命系统定位",
+      "guidance": "核对症状涉及的脏腑功能及相互影响。填写饮食消化、睡眠情志、呼吸、二便、生殖及局部症状等已取得事实。"
+    },
+    {
+      "title": "气血津液辨证",
+      "purpose": "生命物质状态",
+      "guidance": "核对气虚、气滞、血虚、血瘀及津液不足或停聚的线索。填写体力、面色、疼痛、出血、口渴、痰湿、水肿、舌脉等事实。"
+    },
+    {
+      "title": "六经辨证",
+      "purpose": "疾病发展阶段",
+      "guidance": "用于外感或经方体系下核对病程层次和传变。填写起病顺序、寒热往来、汗出、口渴、胸胁、胃肠及脉证；不适用时说明依据。"
+    },
+    {
+      "title": "卫气营血辨证",
+      "purpose": "热病深浅层次",
+      "guidance": "用于温热病核对病位深浅。填写发热、口渴、神志、出血、皮疹、舌质舌苔等事实；非温热病不可勉强套用。"
+    },
+    {
+      "title": "三焦辨证",
+      "purpose": "疾病传变空间",
+      "guidance": "用于温病及水液代谢核对上、中、下焦表现。填写呼吸胸膈、脾胃运化、二便及水液分布等事实；不适用时说明依据。"
+    },
+    {
+      "title": "病因辨证",
+      "purpose": "诱发因素",
+      "guidance": "核对外感六淫、饮食、情志、劳倦、外伤、药物等诱因。只填写患者陈述或医生已确认的时间关系，不把推测写成病因。"
+    },
+    {
+      "title": "经络辨证",
+      "purpose": "经络相关表现",
+      "guidance": "核对症状部位、放射走向、活动牵涉及经络分布。填写疼痛或麻木的准确部位、方向、压痛和活动变化。"
+    },
+    {
+      "title": "体质与五运六气辨证",
+      "purpose": "人与时间环境背景",
+      "guidance": "核对先天体质、五运六气与本轮表现的一致或相反之处。体质和时令仅作背景，不得替代当前症状、舌脉和检查。"
+    },
+    {
+      "title": "病机辨证",
+      "purpose": "核心矛盾待提炼",
+      "guidance": "综合提炼当前主要病机矛盾及标本缓急。填写支撑病机的本轮事实、相反证据和仍会改变判断的关键缺口。"
+    }
+  ]
+}

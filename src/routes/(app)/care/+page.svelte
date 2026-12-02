@@ -4,6 +4,8 @@
 	import { page } from '$app/stores';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Chat from '$lib/components/chat/Chat.svelte';
+	import CareCompanion from '$lib/components/chat/CareCompanion.svelte';
+	import CareTeamTasks from '$lib/components/chat/CareTeamTasks.svelte';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import { models, user } from '$lib/stores';
 	import {
@@ -232,6 +234,7 @@
 				maxlength="80"
 			/>
 		</label>
+		<CareTeamTasks />
 		<div class="directory-list" aria-busy={loadingDirectory}>
 			{#if listError}
 				<p class="subtle" role="status">{listError}</p>
@@ -319,7 +322,9 @@
 							allowFork={false}
 							draftStorageScope={'care-' + $user?.id}
 							chatIdProp={selected.chat_id}
-						/>
+						>
+							<CareCompanion slot="guidance" residentId={selected.id} />
+						</Chat>
 					{:else}
 						<p class="subtle" role="status">正在读取可用模型…</p>
 					{/if}

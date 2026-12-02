@@ -223,6 +223,7 @@ from open_webui.utils import logger
 from open_webui.utils.access_control import has_permission
 from open_webui.models.hospital import is_workspace_member
 from open_webui.routers import hospital
+from open_webui.routers import customer_care
 from open_webui.utils.access_control.folders import can_file_chat_in_folder
 from open_webui.utils.actions import chat_action as chat_action_handler
 from open_webui.utils.asgi_middleware import AppHTTPMiddleware, BrowserCORSMiddleware
@@ -863,6 +864,7 @@ app.include_router(skills.router, prefix='/api/v1/skills', tags=['skills'])
 app.include_router(memories.router, prefix='/api/v1/memories', tags=['memories'])
 app.include_router(folders.router, prefix='/api/v1/folders', tags=['folders'])
 app.include_router(hospital.router, prefix='/api/v1/hospital', tags=['hospital'])
+app.include_router(customer_care.router, prefix='/api/v1/hospital/care', tags=['customer-care'])
 app.include_router(groups.router, prefix='/api/v1/groups', tags=['groups'])
 app.include_router(files.router, prefix='/api/v1/files', tags=['files'])
 app.include_router(functions.router, prefix='/api/v1/functions', tags=['functions'])

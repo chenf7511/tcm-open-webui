@@ -1,0 +1,259 @@
+import json
+import time
+from datetime import datetime
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+
+from open_webui.internal.db import get_async_db
+from open_webui.models.customer_care import CareDocument, CareState, CareTask
+from open_webui.models.chat_messages import ChatMessage
+from open_webui.models.hospital import Resident, WORKSPACE_GROUP
+from open_webui.routers.hospital import get_resident, member
+from open_webui.utils.customer_care import (
+    FIELD_KEYS, catalogue, digest, document_card, generate_document, source_snapshot, task_card,
+)
+
+router = APIRouter()
+
+
+class Answer(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra='forbid')
+    value: str = Field(default='', max_length=3000)
+    state: Literal['reported', 'unknown', 'deferred'] = 'reported'
+
+
+class IntakeUpdate(BaseModel):
+    revision: int = Field(ge=1)
+    answers: dict[str, Answer] = Field(max_length=16)
+
+
+class Generate(BaseModel):
+    kind: Literal['guidance', 'wellness'] = 'guidance'
+    retry: bool = False
+
+
+class Adopt(BaseModel):
+    body: str = Field(min_length=1, max_length=100000)
+    reviewed: Literal[True]
+    followup_at: datetime
+    question: str = Field(min_length=1, max_length=1600)
+
+
+class TaskAction(BaseModel):
+    revision: int = Field(ge=1)
+    action: Literal['respond', 'snooze', 'cancel']
+    response: str = Field(default='', max_length=10000)
+    next_at: datetime | None = None
+
+
+def future(value):
+    if value is None or value.tzinfo is None or value.timestamp() <= time.time():
+        raise HTTPException(422, '请选择包含时区的未来跟进时间')
+    return int(value.timestamp())
+
+
+async def state_for(db, resident_id):
+    row = await db.get(CareState, resident_id)
+    if row is None:
+        db.add(CareState(resident_id=resident_id, intake={}, revision=1))
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+        row = await db.get(CareState, resident_id)
+    return row
+
+
+@router.get('/tasks')
+async def team_tasks(user=Depends(member)):
+    async with get_async_db() as db:
+        rows = (await db.execute(
+            select(CareTask, Resident).join(Resident, Resident.id == CareTask.resident_id)
+            .where(Resident.group_id == WORKSPACE_GROUP, CareTask.status == 'pending')
+            .order_by(CareTask.due_at).limit(100)
+        )).all()
+        return [{'resident_id': resident.id, 'name': resident.name, 'number': resident.number,
+                 **task_card(task)} for task, resident in rows]
+
+
+@router.get('/{resident_id}')
+async def read_care(resident_id: str, user=Depends(member)):
+    async with get_async_db() as db:
+        resident = await get_resident(db, resident_id)
+        state = await state_for(db, resident_id)
+        # Interrupted background work is retryable after its bounded generation window.
+        await db.execute(update(CareDocument).where(
+            CareDocument.resident_id == resident_id, CareDocument.status == 'generating',
+            CareDocument.updated_at < int(time.time()) - 300,
+        ).values(status='failed', body='本次整理已中断，可以重试。'))
+        await db.commit()
+        documents = (await db.scalars(select(CareDocument).where(
+            CareDocument.resident_id == resident_id, CareDocument.kind.in_(['guidance', 'wellness'])
+        ).order_by(CareDocument.created_at.desc(), CareDocument.id.desc()).limit(30))).all()
+        tasks = (await db.scalars(select(CareTask).where(CareTask.resident_id == resident_id)
+                                  .order_by(CareTask.created_at.desc(), CareTask.id.desc()).limit(50))).all()
+        active = await db.get(CareDocument, state.active_plan_id) if state.active_plan_id else None
+        has_history = bool(await db.scalar(select(ChatMessage.id).where(ChatMessage.chat_id == resident.chat_id).limit(1)))
+        return {
+            'revision': state.revision, 'intake': state.intake, 'catalogue': catalogue(),
+            'active_plan_id': state.active_plan_id,
+            'active_plan': document_card(active) if active else None,
+            'has_context': bool(state.intake or resident.summary or has_history),
+            'documents': [document_card(row) for row in documents],
+            'tasks': [task_card(row) for row in tasks], 'server_time': int(time.time()),
+        }
+
+
+@router.put('/{resident_id}/intake')
+async def save_intake(resident_id: str, payload: IntakeUpdate, user=Depends(member)):
+    if not set(payload.answers) <= FIELD_KEYS:
+        raise HTTPException(422, '包含未识别的采集项目')
+    async with get_async_db() as db:
+        await get_resident(db, resident_id)
+        state = await state_for(db, resident_id)
+        previous = dict(state.intake)
+        now = int(time.time())
+        answers = {
+            key: {**answer.model_dump(), 'recorded_by': user.name, 'recorded_at': now,
+                  'source': 'team_report', 'confirmed': False}
+            for key, answer in payload.answers.items()
+            if answer.state != 'reported' or answer.value
+        }
+        revised = {**previous, **answers}
+        changed = await db.execute(update(CareState).where(
+            CareState.resident_id == resident_id, CareState.revision == payload.revision
+        ).values(intake=revised, revision=CareState.revision + 1))
+        if changed.rowcount != 1:
+            raise HTTPException(409, '另一位成员已更新档案，请读取最新版本后再保存。当前输入仍保留。')
+        db.add(CareDocument(
+            id=str(uuid4()), resident_id=resident_id, kind='intake_record',
+            input_digest=str(payload.revision), source={'previous_intake': previous},
+            status='ready', body=json.dumps(answers, ensure_ascii=False),
+            author_id=user.id, author_name=user.name, created_at=now, updated_at=now,
+        ))
+        await db.commit()
+    return {'revision': payload.revision + 1, 'intake': revised}
+
+
+@router.post('/{resident_id}/documents')
+async def prepare_document(
+    request: Request, resident_id: str, payload: Generate, background_tasks: BackgroundTasks, user=Depends(member),
+):
+    async with get_async_db() as db:
+        resident = await get_resident(db, resident_id)
+        await state_for(db, resident_id)
+        source = await source_snapshot(resident, user.id)
+        fingerprint = digest(source)
+        query = select(CareDocument).where(
+            CareDocument.resident_id == resident_id, CareDocument.kind == payload.kind,
+            CareDocument.input_digest == fingerprint,
+        )
+        existing = await db.scalar(query)
+        now = int(time.time())
+        if existing:
+            if existing.status != 'failed' or not payload.retry:
+                return document_card(existing)
+            changed = await db.execute(update(CareDocument).where(
+                CareDocument.id == existing.id, CareDocument.status == 'failed'
+            ).values(status='generating', body='', updated_at=now))
+            await db.commit()
+            if changed.rowcount:
+                background_tasks.add_task(generate_document, request, existing.id, user)
+            await db.refresh(existing)
+            return document_card(existing)
+        document = CareDocument(
+            id=str(uuid4()), resident_id=resident_id, kind=payload.kind, input_digest=fingerprint,
+            source=source, status='generating', body='', author_id=user.id, author_name=user.name,
+            created_at=now, updated_at=now,
+        )
+        db.add(document)
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            return document_card(await db.scalar(query))
+        background_tasks.add_task(generate_document, request, document.id, user)
+        return document_card(document)
+
+
+@router.post('/{resident_id}/documents/{document_id}/adopt')
+async def adopt_plan(resident_id: str, document_id: str, payload: Adopt, user=Depends(member)):
+    due_at = future(payload.followup_at)
+    if not payload.body.strip() or not payload.question.strip():
+        raise HTTPException(422, '请填写方案正文和跟进问题')
+    async with get_async_db() as db:
+        resident = await get_resident(db, resident_id)
+        state = await state_for(db, resident_id)
+        document = await db.scalar(select(CareDocument).where(
+            CareDocument.id == document_id, CareDocument.resident_id == resident_id,
+            CareDocument.kind == 'wellness', CareDocument.status == 'ready',
+        ))
+        if not document:
+            raise HTTPException(404, '未找到可采用的方案草稿')
+        if document.adopted_at:
+            return {'id': document.id, 'already_adopted': True}
+        if document.input_digest != digest(await source_snapshot(resident, user.id)):
+            raise HTTPException(409, '档案或对话已有更新，请根据最新信息重新生成方案。')
+        changed = await db.execute(update(CareState).where(
+            CareState.resident_id == resident_id, CareState.revision == state.revision
+        ).values(active_plan_id=document.id, revision=CareState.revision + 1))
+        if changed.rowcount != 1:
+            raise HTTPException(409, '另一位成员已更新方案，请刷新查看。')
+        now = int(time.time())
+        document.adopted_body = payload.body
+        document.adopted_at, document.adopted_by = now, user.name
+        # A replacement plan supersedes only outstanding tasks, keeping recorded responses intact.
+        await db.execute(update(CareTask).where(
+            CareTask.resident_id == resident_id, CareTask.status == 'pending'
+        ).values(status='cancelled', revision=CareTask.revision + 1, updated_at=now))
+        db.add(CareTask(
+            id=str(uuid4()), resident_id=resident_id, plan_id=document.id, question=payload.question.strip(),
+            due_at=due_at, status='pending', revision=1, author_id=user.id, author_name=user.name,
+            created_at=now, updated_at=now,
+        ))
+        await db.commit()
+    return {'id': document_id, 'already_adopted': False}
+
+
+@router.post('/{resident_id}/tasks/{task_id}')
+async def act_on_task(resident_id: str, task_id: str, payload: TaskAction, user=Depends(member)):
+    next_at = future(payload.next_at) if payload.next_at else None
+    if payload.action == 'snooze' and not next_at:
+        raise HTTPException(422, '请选择下次提醒时间')
+    if payload.action == 'respond' and not payload.response.strip():
+        raise HTTPException(422, '请记录实际执行、变化或遇到的困难')
+    async with get_async_db() as db:
+        await get_resident(db, resident_id)
+        task = await db.scalar(select(CareTask).where(
+            CareTask.id == task_id, CareTask.resident_id == resident_id
+        ))
+        if not task:
+            raise HTTPException(404, '未找到跟进事项')
+        now = int(time.time())
+        values = {'updated_at': now, 'revision': CareTask.revision + 1}
+        if payload.action == 'snooze':
+            values.update(due_at=next_at, announced_at=None)
+        else:
+            values.update(status='completed' if payload.action == 'respond' else 'cancelled',
+                          response={'body': payload.response, 'author': user.name, 'recorded_at': now,
+                                    'source': 'team_report', 'causal_claim': 'not_established'})
+        changed = await db.execute(update(CareTask).where(
+            CareTask.id == task.id, CareTask.status == 'pending', CareTask.revision == payload.revision
+        ).values(**values))
+        if changed.rowcount != 1:
+            raise HTTPException(409, '该事项已被其他成员处理，请刷新查看。当前输入仍保留。')
+        await db.execute(update(CareState).where(CareState.resident_id == resident_id)
+                         .values(revision=CareState.revision + 1))
+        if payload.action == 'respond' and next_at:
+            db.add(CareTask(
+                id=str(uuid4()), resident_id=resident_id, plan_id=task.plan_id, question=task.question,
+                due_at=next_at, status='pending', revision=1, author_id=user.id, author_name=user.name,
+                created_at=now, updated_at=now,
+            ))
+        await db.commit()
+    return {'saved': True}

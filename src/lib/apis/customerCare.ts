@@ -1,0 +1,79 @@
+import { hospitalRequest } from './hospital';
+
+export type IntakeAnswer = {
+	value: string;
+	state: 'reported' | 'unknown' | 'deferred';
+	recorded_by?: string;
+	recorded_at?: number;
+};
+export type CareDocument = {
+	id: string;
+	kind: 'guidance' | 'wellness';
+	status: 'generating' | 'ready' | 'failed';
+	body: string;
+	adopted_body: string | null;
+	adopted_at: number | null;
+	adopted_by: string | null;
+	author: string;
+	created_at: number;
+	methodology_version: string;
+	source_revision: number;
+};
+export type CareTask = {
+	id: string;
+	plan_id: string;
+	question: string;
+	due_at: number;
+	status: 'pending' | 'completed' | 'cancelled';
+	response: { body: string; author: string; recorded_at: number } | null;
+	author: string;
+	revision: number;
+};
+export type CareSnapshot = {
+	revision: number;
+	intake: Record<string, IntakeAnswer>;
+	catalogue: {
+		version: string;
+		groups: { title: string; fields: { key: string; label: string }[] }[];
+	};
+	active_plan_id: string | null;
+	active_plan: CareDocument | null;
+	has_context: boolean;
+	documents: CareDocument[];
+	tasks: CareTask[];
+	server_time: number;
+};
+export type TeamTask = CareTask & { resident_id: string; name: string; number: string };
+const path = (id: string) => '/care/' + encodeURIComponent(id);
+export const readCare = (id: string) => hospitalRequest<CareSnapshot>(path(id));
+export const readTeamTasks = () => hospitalRequest<TeamTask[]>('/care/tasks');
+export const saveIntake = (id: string, revision: number, answers: Record<string, IntakeAnswer>) =>
+	hospitalRequest(path(id) + '/intake', 'PUT', { revision, answers });
+export const prepareCareDocument = (id: string, kind: 'guidance' | 'wellness', retry = false) =>
+	hospitalRequest<CareDocument>(path(id) + '/documents', 'POST', { kind, retry });
+export const adoptCarePlan = (
+	id: string,
+	documentId: string,
+	body: string,
+	followup_at: string,
+	question: string
+) =>
+	hospitalRequest(path(id) + '/documents/' + encodeURIComponent(documentId) + '/adopt', 'POST', {
+		body,
+		followup_at,
+		question,
+		reviewed: true
+	});
+export const updateCareTask = (
+	id: string,
+	task: CareTask,
+	action: 'respond' | 'snooze' | 'cancel',
+	response: string,
+	next_at?: string
+) =>
+	hospitalRequest(path(id) + '/tasks/' + encodeURIComponent(task.id), 'POST', {
+		revision: task.revision,
+		action,
+		response,
+		next_at: next_at || null
+	});

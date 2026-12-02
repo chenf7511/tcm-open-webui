@@ -6,7 +6,7 @@ export type ResidentDetail = Resident & { summary: string; revision: number; fee
 type SavedSummary = Pick<ResidentDetail, 'summary' | 'revision'>;
 type OpenResult = { created: boolean; resident?: Resident; candidates?: Resident[] };
 
-async function hospitalRequest<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+export async function hospitalRequest<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
 	const response = await fetch(`${WEBUI_API_BASE_URL}/hospital${path}`, {
 		method,
 		cache: 'no-store',
