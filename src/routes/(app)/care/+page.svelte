@@ -139,7 +139,7 @@
 				const message = result.created
 					? '已建档，可以开始记录。'
 					: sameName
-						? '已打开该老人的现有会话。'
+						? '已打开现有档案和会话。'
 						: '该编号已有档案，请先核对姓名再记录。';
 				await openResident(result.resident, message);
 				query = '';
@@ -162,7 +162,7 @@
 			if (selected?.id === current.id) {
 				selected = { ...selected, ...result };
 				summary = result.summary;
-				notice = '资料摘要已保存，后续对话会使用新版。';
+				notice = '档案摘要已保存，后续对话会使用新版。';
 				void refreshDirectory(query);
 			}
 		} catch (error) {
@@ -192,30 +192,30 @@
 	}
 </script>
 
-<svelte:head><title>老人工作台 · Open WebUI</title></svelte:head>
+<svelte:head><title>客户工作台 · Open WebUI</title></svelte:head>
 
 <div class="care-shell">
 	{#if mobileDirectory}
 		<button
 			class="shade"
 			type="button"
-			aria-label="关闭老人目录"
+			aria-label="关闭客户目录"
 			on:click={() => (mobileDirectory = false)}
 		></button>
 	{/if}
-	<aside class:mobile-open={mobileDirectory} aria-label="老人目录">
+	<aside class:mobile-open={mobileDirectory} aria-label="客户目录">
 		<a href="/?general=1" class="brand" aria-label="返回 Open WebUI">
 			<img src="/static/favicon.png" alt="" />
 			<span>Open WebUI</span>
 		</a>
 
 		<div class="directory-heading">
-			<h2>老人目录</h2>
+			<h2>客户目录</h2>
 			<button
 				type="button"
 				class="icon-button"
-				title="添加老人"
-				aria-label="添加老人"
+				title="新建档案"
+				aria-label="新建档案"
 				on:click={beginCreate}
 			>
 				<span aria-hidden="true">＋</span>
@@ -227,8 +227,8 @@
 				bind:this={searchInput}
 				value={query}
 				on:input={scheduleSearch}
-				aria-label="搜索老人"
-				placeholder="搜索姓名或住养编号"
+				aria-label="搜索客户"
+				placeholder="搜索姓名或客户编号"
 				maxlength="80"
 			/>
 		</label>
@@ -240,8 +240,8 @@
 					{loadingDirectory
 						? '正在读取目录…'
 						: query.trim()
-							? '没有找到匹配的老人'
-							: '还没有老人档案'}
+							? '没有找到匹配的档案'
+							: '还没有客户档案'}
 				</p>
 			{:else}
 				{#each residents as row (row.id)}
@@ -267,17 +267,17 @@
 			<span class="presence" aria-hidden="true"></span>
 			<div>
 				{#if $user?.name}<strong>{$user.name}</strong>{/if}
-				<span>医院成员共享</span>
+				<span>团队共享</span>
 			</div>
 		</div>
 	</aside>
 
-	<section class="conversation" aria-label="老人工作台">
+	<section class="conversation" aria-label="客户工作台">
 		<header class="workspace-header">
 			<button
 				type="button"
 				class="icon-button mobile-toggle"
-				aria-label="打开老人目录"
+				aria-label="打开客户目录"
 				aria-expanded={mobileDirectory}
 				on:click={async () => {
 					mobileDirectory = !mobileDirectory;
@@ -286,7 +286,7 @@
 				}}>☰</button
 			>
 			<div class="conversation-title">
-				<h1>{selected?.name ?? '老人工作台'}</h1>
+				<h1>{selected?.name ?? '客户工作台'}</h1>
 				{#if selected}<p>{selected.number} <span aria-hidden="true">·</span> 长期会话</p>{/if}
 			</div>
 			{#if selected}
@@ -335,14 +335,14 @@
 						</svg>
 					</div>
 					<h2>
-						{detailError ? '暂时无法打开档案' : loadingDetail ? '正在打开档案' : '从一位老人开始'}
+						{detailError ? '暂时无法打开档案' : loadingDetail ? '正在打开档案' : '打开一份客户档案'}
 					</h2>
 					<p>
 						{detailError ||
 							listError ||
 							(loadingDetail
-								? '正在读取这位老人的共享会话。'
-								: '搜索或选择一位老人，继续记录、补充资料和咨询。')}
+								? '正在读取共享会话。'
+								: '按姓名或客户编号查找，继续对话、补充档案或添加反馈。')}
 					</p>
 					{#if !loadingDetail && !listError}
 						<div class="welcome-actions">
@@ -353,9 +353,9 @@
 									mobileDirectory = true;
 									await tick();
 									searchInput?.focus();
-								}}>查找老人</button
+								}}>查找档案</button
 							>
-							<button type="button" class="outline-button" on:click={beginCreate}>添加老人</button>
+							<button type="button" class="outline-button" on:click={beginCreate}>新建档案</button>
 						</div>
 					{/if}
 				</div>
@@ -364,10 +364,10 @@
 	</section>
 </div>
 
-<Modal bind:show={showCreate} size="sm" ariaLabel="添加老人">
+<Modal bind:show={showCreate} size="sm" ariaLabel="新建档案">
 	<div class="care-dialog">
 		<div class="dialog-heading">
-			<h2>添加老人</h2>
+			<h2>新建档案</h2>
 			<button
 				type="button"
 				class="icon-button"
@@ -386,16 +386,17 @@
 				/></label
 			>
 			<label
-				>院内住养编号<input
+				>客户编号<input
 					bind:value={number}
 					on:input={() => (candidates = [])}
 					required
 					maxlength="40"
-					placeholder="填写院方确认的唯一编号"
+					aria-describedby="customer-number-hint"
 				/></label
 			>
+			<p id="customer-number-hint" class="field-hint">使用机构内唯一的编号，可沿用现有编号。</p>
 			{#if candidates.length}
-				<p class="warning" role="status">目录中已有同名老人，请核对住养编号。</p>
+				<p class="warning" role="status">已有同名档案，请核对客户编号。</p>
 				{#each candidates as row (row.id)}
 					<button class="candidate" type="button" on:click={() => openResident(row)}
 						>打开 {row.name} · {row.number}</button
@@ -409,7 +410,7 @@
 						type="button"
 						class="primary-button"
 						disabled={creating}
-						on:click={() => create(true)}>确认是另一位老人</button
+						on:click={() => create(true)}>确认是另一位客户</button
 					>
 				{:else}<button type="submit" class="primary-button" disabled={creating}
 						>{creating ? '正在查找…' : '查找或建档'}</button
@@ -438,7 +439,7 @@
 					on:click={() => {
 						recordView = 'summary';
 						recordError = '';
-					}}>资料摘要</button
+					}}>档案摘要</button
 				>
 				<button
 					type="button"
@@ -452,11 +453,11 @@
 			{#if recordView === 'summary'}
 				<form on:submit|preventDefault={saveSummary}>
 					<label
-						>已核实的资料<textarea
+						>已核实的档案信息<textarea
 							bind:value={summary}
 							rows="7"
 							maxlength="6000"
-							placeholder="填写后续咨询需要沿用的资料，可注明日期和来源。"
+							placeholder="填写后续对话需要参考的信息，可注明日期和来源。"
 						></textarea></label
 					>
 					<div class="dialog-actions">
@@ -830,6 +831,11 @@
 		display: grid;
 		gap: 0.35rem;
 		font-size: 0.85rem;
+	}
+	.field-hint {
+		margin-top: -0.35rem;
+		font-size: 0.76rem;
+		line-height: 1.45;
 	}
 	.care-dialog input,
 	.care-dialog textarea {

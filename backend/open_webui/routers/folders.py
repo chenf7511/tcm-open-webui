@@ -447,7 +447,7 @@ async def update_folder_name_by_id(
     if folder:
         if await is_resident_folder(id) and form_data.data and 'share_mode' in form_data.data:
             if form_data.data['share_mode'] != (folder.data or {}).get('share_mode'):
-                raise HTTPException(409, '老人档案的共享范围由工作台统一管理')
+                raise HTTPException(409, '客户档案的共享范围由工作台统一管理')
         if (
             user.role != 'admin'
             and user.id != folder.user_id
@@ -531,7 +531,7 @@ async def update_folder_parent_id_by_id(
     folder = await Folders.get_folder_by_id_and_user_id(id, user.id, db=db)
     if folder:
         if await is_resident_folder(id) or await is_resident_folder(form_data.parent_id):
-            raise HTTPException(status_code=409, detail='老人档案的目录位置由工作台管理')
+            raise HTTPException(status_code=409, detail='客户档案的位置由工作台管理')
         existing_folder = await Folders.get_folder_by_parent_id_and_user_id_and_name(
             form_data.parent_id, user.id, folder.name, db=db
         )
@@ -654,7 +654,7 @@ async def update_folder_access_by_id(
         )
 
     if await is_resident_folder(id):
-        raise HTTPException(409, '老人档案的共享范围由工作台统一管理')
+        raise HTTPException(409, '客户档案的共享范围由工作台统一管理')
 
     form_data.access_grants = await validate_access_grants(
         await Config.get('user.permissions'),
@@ -1103,7 +1103,7 @@ async def delete_folder_by_id(
             )
 
     if await is_resident_folder(id):
-        raise HTTPException(status_code=409, detail='老人档案由工作台管理')
+        raise HTTPException(status_code=409, detail='客户档案由工作台管理')
 
     folder_owner_id = folder.user_id
 

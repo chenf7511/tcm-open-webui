@@ -948,7 +948,7 @@ async def import_chats(
     try:
         for chat_form in form_data.chats:
             if await is_resident_folder(chat_form.folder_id):
-                raise HTTPException(status_code=409, detail='请在老人工作台继续指定的主会话')
+                raise HTTPException(status_code=409, detail='请在客户工作台继续该档案的主会话')
             set_message_authors(chat_form.chat, user)
         chats = await Chats.import_chats(user.id, form_data.chats, db=db)
         responses = await chat_responses(chats, db=db)
@@ -1890,7 +1890,7 @@ async def delete_chat_by_id(
     # Cancel any in-flight LLM tasks (streaming, title/tags generation) before
     # deleting the chat to prevent orphaned requests.
     if await is_resident_folder(chat.folder_id):
-        raise HTTPException(409, '老人主会话由工作台保管，不能从聊天列表删除')
+        raise HTTPException(409, '主会话由客户工作台管理，不能从聊天列表删除')
     await stop_item_tasks(request.app.state.redis, id)
 
     # Delete first so stopped sub-agents have no chat to report back to.
@@ -1977,7 +1977,7 @@ async def fork_chat_by_id(
         chat = ChatResponse.model_validate(await get_shared_chat_by_id(id, user=user, db=db))
 
     if await is_resident_folder(chat.folder_id):
-        raise HTTPException(409, '请在老人工作台继续指定的主会话')
+        raise HTTPException(409, '请在客户工作台继续该档案的主会话')
 
     is_snapshot = chat.id == chat.share_id
     is_owner = chat.user_id == user.id
@@ -2108,7 +2108,7 @@ async def clone_chat_by_id(
     chat = await Chats.get_chat_by_id_and_user_id(id, user.id, db=db)
     if chat:
         if await is_resident_folder(chat.folder_id):
-            raise HTTPException(409, '请在老人工作台继续指定的主会话')
+            raise HTTPException(409, '请在客户工作台继续该档案的主会话')
         updated_chat = {
             **chat.chat,
             'originalChatId': chat.id,
@@ -2246,7 +2246,7 @@ async def archive_chat_by_id(
     chat = await Chats.get_chat_by_id_and_user_id(id, user.id, db=db)
     if chat:
         if await is_resident_folder(chat.folder_id):
-            raise HTTPException(409, '老人主会话由工作台保管，不能从聊天列表归档')
+            raise HTTPException(409, '主会话由客户工作台管理，不能从聊天列表归档')
         chat = await Chats.toggle_chat_archive_by_id(id, db=db)
 
         response = await chat_response(chat, db=db)
@@ -2289,7 +2289,7 @@ async def share_chat_by_id(
 
     # If a share already exists, re-snapshot it
     if await is_resident_folder(chat.folder_id):
-        raise HTTPException(status_code=409, detail='老人会话使用医院成员名单共享')
+        raise HTTPException(status_code=409, detail='主会话按工作台的团队成员名单共享')
     if chat.share_id:
         shared = await SharedChats.update(chat.share_id, form_data, db=db)
         if shared:
@@ -2469,7 +2469,7 @@ async def update_chat_folder_id_by_id(
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=ERROR_MESSAGES.DEFAULT())
     if chat:
         if await is_resident_folder(chat.folder_id):
-            raise HTTPException(status_code=409, detail='老人主会话需保留在档案中')
+            raise HTTPException(status_code=409, detail='主会话需保留在客户档案中')
         if form_data.folder_id is not None and not await can_file_chat_in_folder(user.id, form_data.folder_id, db=db):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,

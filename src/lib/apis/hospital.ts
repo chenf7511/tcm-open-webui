@@ -23,7 +23,7 @@ async function hospitalRequest<T>(path: string, method = 'GET', body?: unknown):
 			typeof result.detail === 'string'
 				? result.detail
 				: validation
-					? '请检查姓名、住养编号及内容长度'
+					? '请检查填写的内容和长度'
 					: '请求失败，请重试'
 		);
 	}

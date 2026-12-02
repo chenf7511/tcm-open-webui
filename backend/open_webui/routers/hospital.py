@@ -56,7 +56,7 @@ async def member(response: Response, user=Depends(get_verified_user)):
     response.headers['Cache-Control'] = 'private, no-store'
     if await is_workspace_member(user.id):
         return user
-    raise HTTPException(404, '当前账号没有开通老人工作台')
+    raise HTTPException(404, '当前账号没有开通客户工作台')
 
 
 def card(row: Resident) -> dict:
@@ -72,7 +72,7 @@ async def get_resident(db: AsyncSession, resident_id: str) -> Resident:
         select(Resident).where(Resident.id == resident_id, Resident.group_id == WORKSPACE_GROUP)
     )
     if row is None:
-        raise HTTPException(404, '未找到这位老人')
+        raise HTTPException(404, '未找到客户档案')
     return row
 
 
@@ -168,7 +168,7 @@ async def update_summary(resident_id: str, payload: SummaryUpdate, user=Depends(
                 updated_at=int(time.time()), updated_by=user.id)
     )
     if result.rowcount != 1:
-        raise HTTPException(409, '另一位同事已更新资料，请重新读取后再保存')
+        raise HTTPException(409, '另一位成员已更新档案摘要，请查看最新版本后再保存')
     await db.commit()
     return {'summary': payload.summary.strip(), 'revision': payload.revision + 1}
 

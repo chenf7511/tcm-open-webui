@@ -26,7 +26,7 @@ def verify(base_url, accounts, model):
 
     ward = '/api/v1/hospital/residents'
     run = uuid4().hex[:8]
-    payload = {'name': '合成老人 ' + run, 'number': 'QA-' + run}
+    payload = {'name': '模拟客户 ' + run, 'number': 'QA-' + run}
     assert httpx.get(base_url + ward).status_code in (401, 403)
     assert call('outsider', 'GET', ward).status_code == 404
     assert call('doctor', 'GET', '/api/config').raise_for_status().json()['features']['enable_hospital_workspace']
