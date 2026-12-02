@@ -6,6 +6,7 @@
 	import Chat from '$lib/components/chat/Chat.svelte';
 	import CareCompanion from '$lib/components/chat/CareCompanion.svelte';
 	import CareTeamTasks from '$lib/components/chat/CareTeamTasks.svelte';
+	import { startCareConversation } from '$lib/apis/customerCare';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import { models, user } from '$lib/stores';
 	import {
@@ -102,6 +103,7 @@
 		loadingDetail = !!id && !retainDraft;
 		if (!id) return;
 		try {
+			await startCareConversation(id);
 			const result = await readResident(id);
 			if (epoch !== detailEpoch) return;
 			selected = result;
@@ -323,7 +325,9 @@
 							draftStorageScope={'care-' + $user?.id}
 							chatIdProp={selected.chat_id}
 						>
-							<CareCompanion slot="guidance" residentId={selected.id} />
+							<svelte:fragment slot="guidance" let:conversationId let:responseDone>
+								<CareCompanion residentId={selected.id} {conversationId} {responseDone} />
+							</svelte:fragment>
 						</Chat>
 					{:else}
 						<p class="subtle" role="status">正在读取可用模型…</p>

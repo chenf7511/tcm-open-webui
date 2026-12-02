@@ -8,6 +8,7 @@
 		prepareCareDocument,
 		adoptCarePlan,
 		updateCareTask,
+		recordCareNote,
 		dismissFollowupCandidate,
 		type CareSnapshot,
 		type CareDocument,
@@ -17,6 +18,10 @@
 	} from '$lib/apis/customerCare';
 
 	export let residentId: string;
+	export let conversationId: string | null = null;
+	export let responseDone = true;
+	let mounted = false;
+	let seenConversation: string | null = null;
 	let data: CareSnapshot | null = null;
 	let error = '';
 	let notice = '';
@@ -24,7 +29,7 @@
 	let loading = true;
 	let destroyed = false;
 	let timer: ReturnType<typeof setTimeout>;
-	let mode: 'intake' | 'plan' | 'followup' | null = null;
+	let mode: 'intake' | 'plan' | 'followup' | 'record' | null = null;
 	let groupIndex = 0;
 	let answers: Record<string, IntakeAnswer> = {};
 	let originalAnswers: Record<string, IntakeAnswer> = {};
@@ -32,6 +37,9 @@
 	let selectedDocument: CareDocument | null = null;
 	let selectedTask: CareTask | null = null;
 	let sourceCandidate: FollowupCandidate | null = null;
+	let selectedRecord: CareDocument | null = null;
+	let editedRecord = '';
+	let recordReviewed = false;
 	let editedPlan = '';
 	let reviewed = false;
 	let followupAt = '';
@@ -48,14 +56,23 @@
 	$: due = pending.find((task) => task.due_at <= (data?.server_time ?? 0));
 	$: dueCandidate = data?.followup_candidates?.find((candidate) => candidate.task_id === due?.id);
 	$: guidance = data?.documents.find(
-		(document) => document.kind === 'guidance' && document.source_revision === data?.revision
+		(document) => document.kind === 'guidance' && document.id === data?.current_guidance_id
 	);
 	$: latestPlan = data?.documents.find((document) => document.kind === 'wellness');
+	$: latestRecord = data?.documents.find((document) => document.kind === 'intake');
+	$: selectedRecord = selectedRecord
+		? (data?.documents.find((document) => document.id === selectedRecord?.id) ?? selectedRecord)
+		: null;
+	$: if (mounted && conversationId && responseDone && conversationId !== seenConversation) {
+		seenConversation = conversationId;
+		void refresh();
+	}
 	$: selectedDocument = selectedDocument
 		? (data?.documents.find((document) => document.id === selectedDocument?.id) ?? selectedDocument)
 		: null;
 
 	onMount(() => {
+		mounted = true;
 		void initialise();
 		const focus = () => void refresh();
 		window.addEventListener('focus', focus);
@@ -92,6 +109,44 @@
 			} catch (value) {
 				if (!destroyed) error = message(value);
 			}
+		}
+	}
+
+	async function openRecord(retry = false) {
+		if (busy) return;
+		busy = true;
+		error = '';
+		recordReviewed = false;
+		editedRecord = '';
+		mode = 'record';
+		try {
+			selectedRecord =
+				data?.has_unrecorded_conversation || retry
+					? await prepareCareDocument(residentId, 'intake', retry)
+					: (latestRecord ?? null);
+			await refresh();
+		} catch (value) {
+			error = message(value);
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function saveRecord() {
+		if (!selectedRecord || !recordReviewed || busy) return;
+		busy = true;
+		error = '';
+		try {
+			await recordCareNote(residentId, selectedRecord.id, editedRecord || selectedRecord.body);
+			await refresh();
+			mode = null;
+			notice = '本次记录已保存，后续咨询会沿用。可以继续补充，或更新分析与方案。';
+			await prepareCareDocument(residentId, 'guidance');
+			await refresh();
+		} catch (value) {
+			error = message(value);
+		} finally {
+			busy = false;
 		}
 	}
 
@@ -254,6 +309,11 @@
 	<div class="companion-heading">
 		<strong>康养管家</strong>
 		<div class="actions">
+			{#if data?.has_unrecorded_conversation || latestRecord}
+				<button type="button" disabled={busy} on:click={() => openRecord()}
+					>{data?.has_unrecorded_conversation ? '整理本次记录' : '查看会话记录'}</button
+				>
+			{/if}
 			<button type="button" disabled={!data} on:click={openIntake}>补充档案</button>
 			<button
 				type="button"
@@ -272,8 +332,7 @@
 			>
 		</div>
 	{:else if !data?.has_context}
-		<p>想先改善哪方面的健康状况？可以回答几组简短问题，也可以上传已有档案，或直接在下面说说。</p>
-		<button class="emphasis" type="button" on:click={openIntake}>开始了解情况</button>
+		<p>直接回复下面的问题，或上传已有档案。也可以用「补充档案」分次记录已知情况。</p>
 	{:else}
 		<p class="guide-text">
 			{guidance?.status === 'ready'
@@ -285,6 +344,9 @@
 				>下次跟进 {formatDate(pending[0].due_at)}</button
 			>
 		{/if}
+	{/if}
+	{#if data?.needs_plan_review}
+		<p class="muted">采用方案后有了新资料，可结合本次变化更新分析与方案。</p>
 	{/if}
 	{#if notice}<p class="muted" role="status">{notice}</p>{/if}
 	{#if error && !mode}<p class="error" role="alert">{error}</p>{/if}
@@ -302,9 +364,11 @@
 			<h2>
 				{mode === 'intake'
 					? '了解客户情况'
-					: mode === 'followup'
-						? '康养跟进'
-						: '健康分析与康养方案'}
+					: mode === 'record'
+						? '本次会话记录'
+						: mode === 'followup'
+							? '康养跟进'
+							: '健康分析与康养方案'}
 			</h2>
 			<button type="button" aria-label="关闭管家面板" on:click={() => (mode = null)}>×</button>
 		</header>
@@ -378,6 +442,79 @@
 						}}>读取最新版本</button
 					>{/if}
 			</form>
+		{:else if mode === 'record'}
+			{#if selectedRecord?.status === 'generating'}
+				<p role="status">正在整理本次对话，完成后请核对来源和内容。可以关闭面板继续咨询。</p>
+			{:else if selectedRecord?.status === 'failed'}
+				<p role="status">本次整理未完整完成，可以重试。</p>
+				{#if selectedRecord.body}<details>
+						<summary>查看本次保留的正文</summary>
+						<div class="document prose dark:prose-invert max-w-none">
+							<Markdown
+								content={selectedRecord.body}
+								allowHtml={false}
+								allowRemoteContent={false}
+								editCodeBlock={false}
+							/>
+						</div>
+					</details>{/if}
+				<button type="button" disabled={busy} on:click={() => openRecord(true)}>重试整理</button>
+			{:else if selectedRecord}
+				<p class="muted">
+					{selectedRecord.adopted_at ? '已核对保存的报告记录' : '待核对草稿'}，后续资料可继续补充。
+				</p>
+				<div class="document prose dark:prose-invert max-w-none">
+					<Markdown
+						content={selectedRecord.adopted_body ?? selectedRecord.body}
+						allowHtml={false}
+						allowRemoteContent={false}
+						editCodeBlock={false}
+					/>
+				</div>
+				<details>
+					<summary>查看引用的对话和档案</summary>
+					{#each selectedRecord.source_replies ?? [] as original (original.id)}
+						<article class="source-reply">
+							<small>{original.author || '团队成员'} · {formatDate(original.timestamp)}</small>
+							<p>{original.content}</p>
+						</article>
+					{/each}
+					{#each selectedRecord.source_files ?? [] as file (file.id)}<p>{file.name}</p>{/each}
+				</details>
+				{#if selectedRecord.adopted_at}
+					<p class="muted">
+						{selectedRecord.adopted_by} · {formatDate(selectedRecord.adopted_at)} 核对保存
+					</p>
+				{:else}
+					<form on:submit|preventDefault={saveRecord}>
+						<details>
+							<summary>修订记录正文</summary>
+							<label
+								>核对并修订记录<textarea
+									rows="8"
+									maxlength="20000"
+									value={editedRecord || selectedRecord.body}
+									on:input={(event) => (editedRecord = event.currentTarget.value)}
+								></textarea></label
+							>
+						</details>
+						<label class="checkbox"
+							><input
+								type="checkbox"
+								bind:checked={recordReviewed}
+							/>已核对报告来源、未知项及内容</label
+						>
+						<div class="form-actions">
+							<button type="button" disabled={busy} on:click={() => openRecord()}
+								>根据最新资料整理</button
+							>
+							<button type="submit" class="primary" disabled={busy || !recordReviewed}
+								>确认保存记录</button
+							>
+						</div>
+					</form>
+				{/if}
+			{:else}<p>直接对话后可以在这里整理本次记录。</p>{/if}
 		{:else if mode === 'plan'}
 			<div class="actions">
 				<button
@@ -645,6 +782,14 @@
 	}
 	.document {
 		overflow-wrap: anywhere;
+	}
+	.document :global(h1) {
+		font-size: 1.35rem;
+		line-height: 1.4;
+	}
+	.document :global(h2) {
+		font-size: 1.15rem;
+		line-height: 1.45;
 	}
 	.source-reply {
 		margin-top: 0.6rem;

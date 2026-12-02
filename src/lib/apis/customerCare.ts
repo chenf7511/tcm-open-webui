@@ -8,7 +8,7 @@ export type IntakeAnswer = {
 };
 export type CareDocument = {
 	id: string;
-	kind: 'guidance' | 'wellness';
+	kind: 'guidance' | 'wellness' | 'intake';
 	status: 'generating' | 'ready' | 'failed';
 	body: string;
 	adopted_body: string | null;
@@ -18,6 +18,8 @@ export type CareDocument = {
 	created_at: number;
 	methodology_version: string;
 	source_revision: number;
+	source_replies?: { id: string; content: string; author: string; timestamp: number }[];
+	source_files?: { id: string; name: string }[];
 };
 export type CareTask = {
 	id: string;
@@ -43,6 +45,9 @@ export type CareSnapshot = {
 	tasks: CareTask[];
 	server_time: number;
 	followup_candidates?: FollowupCandidate[];
+	current_guidance_id?: string | null;
+	has_unrecorded_conversation?: boolean;
+	needs_plan_review?: boolean;
 };
 export type FollowupCandidate = {
 	id: string;
@@ -62,8 +67,14 @@ export const readCare = (id: string) => hospitalRequest<CareSnapshot>(path(id));
 export const readTeamTasks = () => hospitalRequest<TeamTask[]>('/care/tasks');
 export const saveIntake = (id: string, revision: number, answers: Record<string, IntakeAnswer>) =>
 	hospitalRequest(path(id) + '/intake', 'PUT', { revision, answers });
-export const prepareCareDocument = (id: string, kind: 'guidance' | 'wellness', retry = false) =>
+export const prepareCareDocument = (id: string, kind: CareDocument['kind'], retry = false) =>
 	hospitalRequest<CareDocument>(path(id) + '/documents', 'POST', { kind, retry });
+export const startCareConversation = (id: string) => hospitalRequest(path(id) + '/start', 'POST');
+export const recordCareNote = (id: string, documentId: string, body: string) =>
+	hospitalRequest(path(id) + '/documents/' + encodeURIComponent(documentId) + '/record', 'POST', {
+		body,
+		reviewed: true
+	});
 export const adoptCarePlan = (
 	id: string,
 	documentId: string,

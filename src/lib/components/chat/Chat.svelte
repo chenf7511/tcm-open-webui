@@ -6503,7 +6503,13 @@
 							: 'overflow-auto'}"
 					>
 						<div class="sr-only" aria-live="polite" aria-atomic="true">{liveStatus}</div>
-						<slot name="guidance" />
+						<slot
+							name="guidance"
+							conversationId={history.currentId}
+							responseDone={history.currentId
+								? (history.messages[history.currentId]?.done ?? true)
+								: true}
+						/>
 						{#if (!embedded && $settings?.landingPageMode === 'chat' && !$selectedFolder) || (!contextOnly && createMessagesList(history, history.currentId).length > 0)}
 							<div
 								class=" pb-2.5 flex flex-col justify-between w-full flex-auto overflow-auto h-0 max-w-full z-10 scrollbar-hidden"

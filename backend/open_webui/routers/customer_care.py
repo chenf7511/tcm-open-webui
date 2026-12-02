@@ -15,7 +15,8 @@ from open_webui.models.chat_messages import ChatMessage, ChatMessages
 from open_webui.models.hospital import Resident, WORKSPACE_GROUP
 from open_webui.routers.hospital import get_resident, member
 from open_webui.utils.customer_care import (
-    FIELD_KEYS, catalogue, digest, document_card, followup_candidates, generate_document, source_snapshot, task_card,
+    FIELD_KEYS, catalogue, digest, document_card, followup_candidates, generate_document, source_snapshot,
+    start_conversation, task_card,
 )
 
 router = APIRouter()
@@ -33,7 +34,7 @@ class IntakeUpdate(BaseModel):
 
 
 class Generate(BaseModel):
-    kind: Literal['guidance', 'wellness'] = 'guidance'
+    kind: Literal['guidance', 'wellness', 'intake'] = 'guidance'
     retry: bool = False
 
 
@@ -50,6 +51,11 @@ class TaskAction(BaseModel):
     response: str = Field(default='', max_length=10000)
     next_at: datetime | None = None
     candidate_id: str | None = Field(default=None, max_length=80)
+
+
+class RecordNote(BaseModel):
+    body: str = Field(min_length=1, max_length=20000)
+    reviewed: Literal[True]
 
 
 def future(value):
@@ -94,12 +100,20 @@ async def read_care(resident_id: str, user=Depends(member)):
         ).values(status='failed', body='本次整理已中断，可以重试。'))
         await db.commit()
         documents = (await db.scalars(select(CareDocument).where(
-            CareDocument.resident_id == resident_id, CareDocument.kind.in_(['guidance', 'wellness'])
+            CareDocument.resident_id == resident_id, CareDocument.kind.in_(['guidance', 'wellness', 'intake'])
         ).order_by(CareDocument.created_at.desc(), CareDocument.id.desc()).limit(30))).all()
         tasks = (await db.scalars(select(CareTask).where(CareTask.resident_id == resident_id)
                                   .order_by(CareTask.created_at.desc(), CareTask.id.desc()).limit(50))).all()
         active = await db.get(CareDocument, state.active_plan_id) if state.active_plan_id else None
-        has_history = bool(await db.scalar(select(ChatMessage.id).where(ChatMessage.chat_id == resident.chat_id).limit(1)))
+        has_history = bool(await db.scalar(select(ChatMessage.id).where(
+            ChatMessage.chat_id == resident.chat_id, ChatMessage.role == 'user'
+        ).limit(1)))
+        source = await source_snapshot(resident, user.id)
+        fingerprint = digest(source)
+        latest_note = await db.scalar(select(CareDocument).where(
+            CareDocument.resident_id == resident_id, CareDocument.kind == 'intake',
+            CareDocument.adopted_at.is_not(None),
+        ).order_by(CareDocument.adopted_at.desc(), CareDocument.id.desc()).limit(1))
         candidates = await followup_candidates(resident, tasks, user)
         return {
             'revision': state.revision, 'intake': state.intake, 'catalogue': catalogue(),
@@ -109,7 +123,22 @@ async def read_care(resident_id: str, user=Depends(member)):
             'documents': [document_card(row) for row in documents],
             'tasks': [task_card(row) for row in tasks], 'server_time': int(time.time()),
             'followup_candidates': candidates,
+            'current_guidance_id': next((row.id for row in documents
+                                         if row.kind == 'guidance' and row.input_digest == fingerprint), None),
+            'has_unrecorded_conversation': has_history and (not latest_note or
+                latest_note.source.get('conversation_digest') != source['conversation_digest']),
+            'needs_plan_review': bool(active and (
+                active.source.get('conversation_digest') != source['conversation_digest'] or
+                active.source.get('intake_revision', 0) + 1 != state.revision or
+                active.source.get('summary_revision') != resident.revision)),
         }
+
+
+@router.post('/{resident_id}/start')
+async def begin_conversation(resident_id: str, user=Depends(member)):
+    async with get_async_db() as db:
+        resident = await get_resident(db, resident_id)
+    return await start_conversation(resident)
 
 
 @router.put('/{resident_id}/intake')
@@ -221,6 +250,34 @@ async def adopt_plan(resident_id: str, document_id: str, payload: Adopt, user=De
         ))
         await db.commit()
     return {'id': document_id, 'already_adopted': False}
+
+
+@router.post('/{resident_id}/documents/{document_id}/record')
+async def record_note(resident_id: str, document_id: str, payload: RecordNote, user=Depends(member)):
+    if not payload.body.strip():
+        raise HTTPException(422, '请核对并填写本次记录')
+    async with get_async_db() as db:
+        resident = await get_resident(db, resident_id)
+        state = await state_for(db, resident_id)
+        document = await db.scalar(select(CareDocument).where(
+            CareDocument.id == document_id, CareDocument.resident_id == resident_id,
+            CareDocument.kind == 'intake', CareDocument.status == 'ready',
+        ))
+        if not document:
+            raise HTTPException(404, '未找到可核对的记录草稿')
+        if document.adopted_at:
+            return {'id': document.id, 'already_recorded': True}
+        if document.input_digest != digest(await source_snapshot(resident, user.id)):
+            raise HTTPException(409, '档案或对话已有更新，请根据最新资料重新整理。当前输入仍保留。')
+        changed = await db.execute(update(CareState).where(
+            CareState.resident_id == resident_id, CareState.revision == state.revision
+        ).values(revision=CareState.revision + 1))
+        if changed.rowcount != 1:
+            raise HTTPException(409, '另一位成员已更新记录，请刷新后重新核对。当前输入仍保留。')
+        document.adopted_body = payload.body
+        document.adopted_at, document.adopted_by = int(time.time()), user.name
+        await db.commit()
+    return {'id': document_id, 'already_recorded': False}
 
 
 @router.post('/{resident_id}/tasks/{task_id}')

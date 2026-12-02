@@ -75,6 +75,11 @@ def document_card(row):
         'author': row.author_name, 'created_at': row.created_at,
         'methodology_version': row.source.get('methodology_version'),
         'source_revision': row.source.get('intake_revision'),
+        **({'source_replies': [message for message in row.source.get('recent_conversation', [])
+                             if message.get('role') == 'user'],
+            'source_files': [{'id': file['id'], 'name': file['name']}
+                             for file in row.source.get('attachment_excerpts', [])]}
+           if row.kind == 'intake' else {}),
     }
 
 
@@ -98,6 +103,49 @@ def conversation_branch(chat):
         branch.append({**message, 'id': current})
         current = message.get('parentId')
     return list(reversed(branch))
+
+
+def conversation_digest(branch):
+    return digest([
+        {'id': message['id'], 'content': message.get('content'), 'files': message.get('files') or []}
+        for message in branch if message.get('role') == 'user'
+    ][-24:])
+
+
+async def start_conversation(resident):
+    """Introduce an empty shared thread once, under the same lock as normal chat writes."""
+    async with Chats._chat_transaction(resident.chat_id) as (db, chat):
+        if not chat:
+            raise HTTPException(409, '共享会话暂不可用')
+        messages = await ChatMessages.get_messages_map_by_chat_id(resident.chat_id, db=db) or {}
+        if messages:
+            return {'started': False}
+        now = int(time.time())
+        state = await db.get(CareState, resident.id)
+        introduction = ('已有资料会继续沿用。最近有哪些变化，或有什么希望继续了解的事情？'
+                        if resident.summary or (state and state.intake) else
+                        '我们先从这次最希望改善或了解的事情开始。最近主要想关注什么，持续多久了？')
+        message_id = str(uuid5(NAMESPACE_URL, 'customer-care-introduction:' + resident.id))
+        await ChatMessages.upsert_message(message_id, resident.chat_id, WORKSPACE_OWNER, {
+            'id': message_id, 'role': 'assistant', 'parentId': None, 'childrenIds': [],
+            'content': introduction + '\n\n已有档案、检查报告或用药资料可以直接上传；不清楚的内容可以稍后补充。',
+            'done': True, 'timestamp': now, 'modelName': '康养管家',
+            'meta': {'source': 'care_introduction'},
+        }, db=db)
+        chat.current_message_id, chat.updated_at = message_id, now
+    return {'started': True}
+
+
+async def recorded_notes(db, resident_id):
+    rows = (await db.scalars(select(CareDocument).where(
+        CareDocument.resident_id == resident_id, CareDocument.kind == 'intake',
+        CareDocument.adopted_at.is_not(None),
+    ).order_by(CareDocument.adopted_at.desc(), CareDocument.id.desc()).limit(5))).all()
+    return [{
+        'id': row.id, 'body': row.adopted_body[:6000], 'excerpt': len(row.adopted_body) > 6000,
+        'recorded_by': row.adopted_by, 'recorded_at': row.adopted_at,
+        'source': 'reviewed_team_report', 'clinically_verified': False,
+    } for row in rows]
 
 
 async def followup_candidates(resident, tasks, user):
@@ -199,6 +247,7 @@ async def source_snapshot(resident, user_id):
             'verified_summary': resident.summary, 'summary_revision': resident.revision,
             'intake_revision': state.revision if state else 1,
             'reported_intake': state.intake if state else {},
+            'recorded_notes': await recorded_notes(db, resident.id),
             'field_labels': LABELS,
             'active_plan': {'id': plan.id, 'body': plan.adopted_body} if plan else None,
             'followups': [task_card(task) for task in tasks],
@@ -210,16 +259,21 @@ async def source_snapshot(resident, user_id):
     chat = await Chats.get_chat_by_id(resident.chat_id)
     if not chat:
         raise HTTPException(409, '共享会话暂不可用')
+    raw_branch = conversation_branch(chat)
+    author_ids = {message.get('user_id') for message in raw_branch if message.get('user_id')}
+    authors = {author.id: author.name for author in await Users.get_users_by_user_ids(list(author_ids))}
     branch = [
         {
             'id': message['id'], 'role': message.get('role'), 'content': message.get('content', ''),
             'files': message.get('files') or [], 'timestamp': message.get('timestamp'),
-            'author': (message.get('user') or {}).get('name'),
+            'author_id': message.get('user_id'),
+            'author': authors.get(message.get('user_id')) if message.get('role') == 'user' else '康养管家',
         }
-        for message in conversation_branch(chat)
+        for message in raw_branch
     ]
     source['history_scope'] = {'total_turns': len(branch), 'included_turns': min(24, len(branch))}
     source['recent_conversation'] = branch[-24:]
+    source['conversation_digest'] = conversation_digest(branch)
     # Include extracted source text, authorized through the shared chat's existing file rules.
     files = {}
     for message in branch:
@@ -252,6 +306,19 @@ def generation_prompt(kind):
             '用简短自然的一段话提问，不列举内部数据状态或说明系统流程。'
             '只有确有既往会话时才谈与上次对话的关系。'
             '不要生成诊断、方案、已执行结论或未经确认的安排。'
+        )
+    if kind == 'intake':
+        return role + (
+            '请把本次尚未整理的会话资料写成简短、可由医护核对的档案记录草稿，使用自然 Markdown 正文。'
+            '以已有记录为背景，优先整理其后新增或更正的客户目标、健康情况、用药、生活习惯及实际变化。'
+            '每项注明是谁在何时报告，必要时保留关键原话；档案摘录注明文件来源。'
+            '账号署名代表录入或报告者，不默认是档案本人；未明确是否代录时保留这个不确定性。'
+            '正文只整理实际新增或更正的信息，控制在几段短文；未涉及的问卷项目不逐项列出。'
+            '客户不知道、记不清、否认和稍后补充需照实区分，矛盾并列等待核对。'
+            '助手回复和模型猜测不能变成客户既往史、用药史、诊断或已执行事实。'
+            '不复述助手的提问、计算过程或内部记录状态说明。'
+            '不新增建议、诊断或处方，不声称已经入档或临床核实。没有可整理的信息就明确说明。'
+            '末尾用一句话提示下一项值得了解的信息，不要求填齐问卷。'
         )
     sections = '\n\n'.join(item['content'] for item in BASELINE['methodology_sections'])
     return role + (
@@ -287,7 +354,7 @@ async def generate_document(request, document_id, user):
         if kind == 'guidance' and not source['recent_conversation'] and not source['active_plan']:
             prompt += '当前是初次了解情况，尚无历史会话或采用的方案。直接围绕已报告的目标补问。'
         result = await generate_chat_completion(request, {
-            'model': WORKSPACE_MODEL, 'stream': False, 'max_tokens': 12000,
+            'model': WORKSPACE_MODEL, 'stream': False, 'max_tokens': 24000 if kind == 'wellness' else 12000,
             'messages': [
                 {'role': 'system', 'content': prompt},
                 {'role': 'user', 'content': json.dumps(source, ensure_ascii=False)},
@@ -332,6 +399,7 @@ async def companion_context(resident_id):
         )).all()
         return {
             'reported_intake': state.intake if state else {}, 'field_labels': LABELS,
+            'recorded_notes': await recorded_notes(db, resident_id),
             'adopted_wellness_plan': plan.adopted_body if plan else None,
             'followups': [task_card(task) for task in tasks],
         }
