@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import Modal from '$lib/components/common/Modal.svelte';
+	import CareIntakeCard from './CareIntakeCard.svelte';
 	import Markdown from '$lib/components/chat/Messages/Markdown.svelte';
 	import {
 		readCare,
-		saveIntake,
 		prepareCareDocument,
 		adoptCarePlan,
 		updateCareTask,
@@ -13,7 +13,6 @@
 		type CareSnapshot,
 		type CareDocument,
 		type CareTask,
-		type IntakeAnswer,
 		type FollowupCandidate
 	} from '$lib/apis/customerCare';
 
@@ -24,16 +23,15 @@
 	let seenConversation: string | null = null;
 	let data: CareSnapshot | null = null;
 	let error = '';
+	let refreshError = '';
+	let refreshPromise: Promise<void> | null = null;
 	let notice = '';
+	let collapsedInitial = false;
 	let busy = false;
 	let loading = true;
 	let destroyed = false;
 	let timer: ReturnType<typeof setTimeout>;
 	let mode: 'intake' | 'plan' | 'followup' | 'record' | null = null;
-	let groupIndex = 0;
-	let answers: Record<string, IntakeAnswer> = {};
-	let originalAnswers: Record<string, IntakeAnswer> = {};
-	let intakeRevision = 1;
 	let selectedDocument: CareDocument | null = null;
 	let selectedTask: CareTask | null = null;
 	let sourceCandidate: FollowupCandidate | null = null;
@@ -50,6 +48,8 @@
 	const message = (value: unknown) =>
 		value instanceof Error ? value.message : '操作未完成，请重试';
 
+	$: needsInitial = !data?.collection?.completed && !data?.active_plan;
+	$: inlineIntakeVisible = !!data && needsInitial && !collapsedInitial && mode !== 'intake';
 	$: pending = (data?.tasks ?? [])
 		.filter((task) => task.status === 'pending')
 		.sort((a, b) => a.due_at - b.due_at);
@@ -84,13 +84,24 @@
 	});
 
 	async function refresh() {
+		if (refreshPromise) return refreshPromise;
+		refreshPromise = refreshData();
+		try {
+			await refreshPromise;
+		} finally {
+			refreshPromise = null;
+		}
+	}
+
+	async function refreshData() {
 		clearTimeout(timer);
 		try {
 			const current = await readCare(residentId);
 			if (destroyed) return;
 			data = current;
+			refreshError = '';
 		} catch (value) {
-			if (!destroyed) error = message(value);
+			if (!destroyed) refreshError = '暂时无法读取档案，请稍后刷新。已保存的资料仍保留。';
 		} finally {
 			loading = false;
 			if (!destroyed) {
@@ -102,7 +113,7 @@
 
 	async function initialise() {
 		await refresh();
-		if (!destroyed && data?.has_context) {
+		if (!destroyed && data?.has_context && (data.collection?.completed || data.active_plan)) {
 			try {
 				await prepareCareDocument(residentId, 'guidance');
 				if (!destroyed) await refresh();
@@ -151,51 +162,26 @@
 	}
 
 	function openIntake() {
-		if (!data) return;
-		answers = structuredClone(data.intake);
-		originalAnswers = structuredClone(data.intake);
-		intakeRevision = data.revision;
-		groupIndex = 0;
 		error = '';
 		mode = 'intake';
 	}
 
-	function answerFor(key: string) {
-		return answers[key] ?? { value: '', state: 'reported' as const };
-	}
-
-	async function saveGroup(continueNext = false) {
-		if (!data || busy) return;
-		busy = true;
-		error = '';
-		try {
-			const changedAnswers = Object.fromEntries(
-				Object.entries(answers)
-					.filter(
-						([key, answer]) =>
-							answer.value !== originalAnswers[key]?.value ||
-							answer.state !== originalAnswers[key]?.state
-					)
-					.map(([key, answer]) => [key, { value: answer.value, state: answer.state }])
-			);
-			if (Object.keys(changedAnswers).length)
-				await saveIntake(residentId, intakeRevision, changedAnswers);
-			await refresh();
-			if (data) {
-				intakeRevision = data.revision;
-				originalAnswers = structuredClone(data.intake);
-			}
-			if (continueNext && groupIndex < data.catalogue.groups.length - 1) groupIndex++;
-			else {
-				mode = null;
-				notice = '本组信息已保存，可以随时继续补充。';
+	async function intakeSaved(event: CustomEvent<{ completed: boolean; deferred: boolean }>) {
+		await refresh();
+		if (event.detail.completed || event.detail.deferred) {
+			mode = null;
+			collapsedInitial = true;
+			notice = event.detail.completed
+				? '本次已知资料已保存，可继续补充或进入分析与方案。'
+				: '已暂存采集进度，可以随时继续。';
+		}
+		if (event.detail.completed) {
+			try {
 				await prepareCareDocument(residentId, 'guidance');
 				await refresh();
+			} catch (value) {
+				error = message(value);
 			}
-		} catch (value) {
-			error = message(value);
-		} finally {
-			busy = false;
 		}
 	}
 
@@ -305,7 +291,7 @@
 	}
 </script>
 
-<div class="companion">
+<div class="companion" class:initial-hidden={inlineIntakeVisible && !error && !refreshError}>
 	<div class="companion-heading">
 		<strong>康养管家</strong>
 		<div class="actions">
@@ -314,7 +300,9 @@
 					>{data?.has_unrecorded_conversation ? '整理本次记录' : '查看会话记录'}</button
 				>
 			{/if}
-			<button type="button" disabled={!data} on:click={openIntake}>补充档案</button>
+			<button type="button" disabled={!data} on:click={openIntake}
+				>{needsInitial ? '继续信息收集' : '补充资料'}</button
+			>
 			<button
 				type="button"
 				disabled={!data}
@@ -331,8 +319,8 @@
 				>{dueCandidate ? '核对聊天回复' : '记录执行反馈'}</button
 			>
 		</div>
-	{:else if !data?.has_context}
-		<p>直接回复下面的问题，或上传已有档案。也可以用「补充档案」分次记录已知情况。</p>
+	{:else if needsInitial}
+		<p>请先在信息收集卡片记录基本资料、主诉和本次健康目标，再按组补充已知情况。</p>
 	{:else}
 		<p class="guide-text">
 			{guidance?.status === 'ready'
@@ -350,7 +338,12 @@
 	{/if}
 	{#if notice}<p class="muted" role="status">{notice}</p>{/if}
 	{#if error && !mode}<p class="error" role="alert">{error}</p>{/if}
+	{#if refreshError && !mode}<p class="error" role="alert">{refreshError}</p>{/if}
 </div>
+
+{#if data && inlineIntakeVisible}
+	<CareIntakeCard {residentId} {data} on:saved={intakeSaved} />
+{/if}
 
 <Modal
 	show={mode !== null}
@@ -373,75 +366,7 @@
 			<button type="button" aria-label="关闭管家面板" on:click={() => (mode = null)}>×</button>
 		</header>
 		{#if mode === 'intake' && data}
-			<nav aria-label="采集分组">
-				{#each data.catalogue.groups as group, index}
-					<button
-						type="button"
-						class:chosen={index === groupIndex}
-						on:click={() => (groupIndex = index)}>{group.title}</button
-					>
-				{/each}
-			</nav>
-			<p class="muted">按已知情况记录，已有档案可以继续从对话框上传。</p>
-			<form on:submit|preventDefault={() => saveGroup(false)}>
-				{#each data.catalogue.groups[groupIndex].fields as field (field.key)}
-					<div class="question">
-						<label for={'care-answer-' + field.key}>{field.label}</label>
-						<select
-							aria-label={field.label + '记录状态'}
-							value={answerFor(field.key).state}
-							on:change={(event) => {
-								answers = {
-									...answers,
-									[field.key]: {
-										...answerFor(field.key),
-										state: event.currentTarget.value as IntakeAnswer['state']
-									}
-								};
-							}}
-						>
-							<option value="reported">记录情况</option>
-							<option value="unknown">不清楚</option>
-							<option value="deferred">稍后补充</option>
-						</select>
-						<textarea
-							id={'care-answer-' + field.key}
-							rows="2"
-							maxlength="3000"
-							value={answerFor(field.key).value}
-							on:input={(event) => {
-								answers = {
-									...answers,
-									[field.key]: { ...answerFor(field.key), value: event.currentTarget.value }
-								};
-							}}
-						></textarea>
-						{#if answerFor(field.key).recorded_by}<small
-								>{answerFor(field.key).recorded_by} · {formatDate(
-									answerFor(field.key).recorded_at ?? 0
-								)}</small
-							>{/if}
-					</div>
-				{/each}
-				<div class="form-actions">
-					<button type="submit" disabled={busy}>保存，稍后继续</button>
-					{#if groupIndex < data.catalogue.groups.length - 1}
-						<button type="button" class="primary" disabled={busy} on:click={() => saveGroup(true)}
-							>保存并继续</button
-						>
-					{:else}
-						<button type="submit" class="primary" disabled={busy}>保存本组</button>
-					{/if}
-				</div>
-				{#if error}<button
-						type="button"
-						on:click={async () => {
-							await refresh();
-							if (data) intakeRevision = data.revision;
-							error = '已读取最新版本，请核对输入后再保存。';
-						}}>读取最新版本</button
-					>{/if}
-			</form>
+			<CareIntakeCard {residentId} {data} on:saved={intakeSaved} />
 		{:else if mode === 'record'}
 			{#if selectedRecord?.status === 'generating'}
 				<p role="status">正在整理本次对话，完成后请核对来源和内容。可以关闭面板继续咨询。</p>
@@ -650,6 +575,9 @@
 </Modal>
 
 <style>
+	.initial-hidden {
+		display: none;
+	}
 	.companion {
 		margin: 0.7rem auto;
 		width: calc(100% - 2rem);
@@ -682,8 +610,7 @@
 		overflow-y: auto;
 		white-space: pre-wrap;
 	}
-	.actions,
-	nav {
+	.actions {
 		display: flex;
 		align-items: center;
 		flex-wrap: wrap;
@@ -703,19 +630,16 @@
 		cursor: default;
 	}
 	.primary,
-	.emphasis,
-	.chosen {
+	.emphasis {
 		background: #235d49;
 		color: white;
 		border-color: #235d49;
 	}
 	.primary:hover,
-	.emphasis:hover,
-	.chosen:hover {
+	.emphasis:hover {
 		background: #194735;
 	}
-	.muted,
-	.question small {
+	.muted {
 		color: #63766a;
 		font-size: 0.76rem;
 	}
@@ -736,8 +660,7 @@
 		font-size: 1.1rem;
 		font-weight: 650;
 	}
-	.care-sheet form,
-	.question {
+	.care-sheet form {
 		display: grid;
 		gap: 0.6rem;
 	}
@@ -746,18 +669,9 @@
 		gap: 0.4rem;
 		font-size: 0.85rem;
 	}
-	.question {
-		grid-template-columns: 1fr auto;
-		align-items: center;
-		margin-bottom: 0.65rem;
-	}
-	.question textarea,
-	.question small {
-		grid-column: 1 / -1;
-	}
+
 	textarea,
-	input,
-	select {
+	input {
 		padding: 0.55rem 0.65rem;
 		border: 1px solid #b9c9bf;
 		border-radius: 0.55rem;
@@ -768,10 +682,7 @@
 		resize: vertical;
 		line-height: 1.55;
 	}
-	select {
-		width: auto;
-		font-size: 0.76rem;
-	}
+
 	.check {
 		display: flex !important;
 		align-items: flex-start;
@@ -809,8 +720,7 @@
 		color: #d6eade;
 		border-color: #3b5445;
 	}
-	:global(.dark) .muted,
-	:global(.dark) .question small {
+	:global(.dark) .muted {
 		color: #a4bbae;
 	}
 	@media (max-width: 600px) {

@@ -22,45 +22,68 @@ BASELINE = json.loads(
     Path(__file__).with_name('customer_care_baseline.json').read_text(encoding='utf-8')
 )
 
-# Retain the source keys so future integration can map answers without matching labels.
-FIELD_GROUPS = [
-    ('目标与背景', [
-        ('patient.goal.primary', '最希望改善或了解什么'),
-        ('history.past_conditions', '既往健康情况'),
-        ('medications.current.complete_list', '正在使用的药物或保健品'),
-        ('allergies.presence', '已知过敏或不耐受'),
-        ('risk_screening', '近期需要优先关注的异常变化'),
-    ]),
-    ('日常生活', [
-        ('diet.intake_preferences.current', '饮食习惯与偏好'),
-        ('hydration.thirst_drinking.current', '饮水与口渴'),
-        ('history.personal_habits', '活动、作息及其他生活习惯'),
-        ('elimination.stool.current', '大便情况'),
-        ('elimination.urination.current', '小便情况'),
-    ]),
-    ('睡眠与补充', [
-        ('sleep.onset.current', '入睡情况'),
-        ('sleep.maintenance.current', '夜醒与早醒'),
-        ('sleep.duration_quality.current', '睡眠时长与感受'),
-        ('sleep.daytime.current', '白天精力'),
-        ('emotion.stress.current', '情绪与压力'),
-        ('examinations', '已有检查、测量或其他档案补充'),
-    ]),
+INTAKE_SOURCE = json.loads(Path(__file__).with_name('customer_care_intake.json').read_text(encoding='utf-8'))
+
+
+def profile_field(key, label, *, options=None, optional=True):
+    return {'key': 'profile.' + key, 'label': label, 'optional': optional,
+            'options': [{'value': value, 'label': text} for value, text in (options or [])]}
+
+
+PROFILE_FIELDS = [
+    profile_field('sex', '登记性别', options=[('female', '女'), ('male', '男')], optional=False),
+    profile_field('birth_date', '出生日期', optional=False),
+    profile_field('calendar_type', '出生日期历法', options=[('solar', '公历'), ('lunar', '农历')]),
+    profile_field('is_leap_lunar_month', '是否农历闰月', options=[('true', '是'), ('false', '否')]),
+    profile_field('birth_time', '出生时间'),
+    profile_field('birth_time_precision', '出生时间准确程度', options=[('exact', '准确'), ('approximate', '大约'), ('unknown', '不清楚')]),
+    profile_field('birthplace', '出生地'),
+    profile_field('current_residence', '现居住地'),
+    profile_field('residence_history', '长期居住经历'),
 ]
+CHIEF_FIELDS = [{'key': 'chief_complaint.' + str(index),
+                 'label': '主诉（主要不适或本次健康关注）' if index == 1 else f'其他主诉 {index}',
+                 'guidance': '用自己的话写清主要情况、具体表现和持续时间。没有不适也可以记录本次健康关注。',
+                 'optional': index != 1} for index in range(1, 4)]
 
 
 def catalogue():
+    groups = []
+    goal = next(field for group in INTAKE_SOURCE['catalogue']['groups'] for field in group['fields']
+                if field['key'] == 'patient.goal.primary')
+    groups.append({'id': 'basics', 'title': '基本资料与主诉',
+                   'fields': [*PROFILE_FIELDS[:2], CHIEF_FIELDS[0],
+                              {**goal, 'label': '本次健康目标', 'guidance': goal['guidance'].replace('患者', '客户')},
+                              *PROFILE_FIELDS[2:], *CHIEF_FIELDS[1:]]})
+    for group in INTAKE_SOURCE['catalogue']['groups']:
+        groups.append({**group, 'title': '现状与变化' if group['id'] == 'problem' else group['title'].replace('患者', '客户'),
+                       'followup_only': group['id'] == 'followup',
+                       'fields': [{**field,
+                                   'label': {'patient.treatment_preferences_constraints': '服务偏好与现实约束',
+                                             'response_to_care': '执行后变化与感受'}.get(field['key'], field['label'].replace('患者', '客户')),
+                                   'guidance': field['guidance'].replace('患者', '客户'),
+                                   'optional': field['requirement_level'] == 'population_specific' or
+                                               field['key'] == 'anthropometrics.height_weight.current'}
+                                  for field in group['fields'] if field['key'] != 'patient.goal.primary']})
     return {
-        'version': BASELINE['intake_version'],
-        'groups': [
-            {'title': title, 'fields': [{'key': key, 'label': label} for key, label in fields]}
-            for title, fields in FIELD_GROUPS
-        ],
+        'version': INTAKE_SOURCE['catalogue']['schema_version'],
+        'layout_version': 'first-stage-cards-20261202-v1',
+        'source_commit': INTAKE_SOURCE['source_commit'], 'groups': groups,
     }
 
 
-FIELD_KEYS = {key for _, fields in FIELD_GROUPS for key, _ in fields}
-LABELS = {key: label for _, fields in FIELD_GROUPS for key, label in fields}
+FIELD_KEYS = {field['key'] for group in catalogue()['groups'] for field in group['fields']}
+LABELS = {field['key']: field['label'] for group in catalogue()['groups'] for field in group['fields']}
+
+
+def intake_progress_id(resident_id):
+    return str(uuid5(NAMESPACE_URL, 'customer-care-intake-progress:' + resident_id))
+
+
+def collection_card(progress):
+    return {'completed': bool(progress and progress.source.get('completed')),
+            'group_id': progress.source.get('group_id', 'basics') if progress else 'basics',
+            'started': progress is not None}
 
 
 def digest(value):
@@ -122,9 +145,9 @@ async def start_conversation(resident):
             return {'started': False}
         now = int(time.time())
         state = await db.get(CareState, resident.id)
-        introduction = ('已有资料会继续沿用。最近有哪些变化，或有什么希望继续了解的事情？'
+        introduction = ('已有资料会继续沿用，可以从信息收集卡片继续补充本次情况。'
                         if resident.summary or (state and state.intake) else
-                        '我们先从这次最希望改善或了解的事情开始。最近主要想关注什么，持续多久了？')
+                        '请先填写上方的信息收集卡片，记录基本资料、主诉和本次健康目标，再分组补充已知情况。')
         message_id = str(uuid5(NAMESPACE_URL, 'customer-care-introduction:' + resident.id))
         await ChatMessages.upsert_message(message_id, resident.chat_id, WORKSPACE_OWNER, {
             'id': message_id, 'role': 'assistant', 'parentId': None, 'childrenIds': [],
@@ -399,6 +422,7 @@ async def companion_context(resident_id):
         )).all()
         return {
             'reported_intake': state.intake if state else {}, 'field_labels': LABELS,
+            'initial_collection': collection_card(await db.get(CareDocument, intake_progress_id(resident_id))),
             'recorded_notes': await recorded_notes(db, resident_id),
             'adopted_wellness_plan': plan.adopted_body if plan else None,
             'followups': [task_card(task) for task in tasks],

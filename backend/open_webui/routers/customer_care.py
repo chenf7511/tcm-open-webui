@@ -16,7 +16,7 @@ from open_webui.models.hospital import Resident, WORKSPACE_GROUP
 from open_webui.routers.hospital import get_resident, member
 from open_webui.utils.customer_care import (
     FIELD_KEYS, catalogue, digest, document_card, followup_candidates, generate_document, source_snapshot,
-    start_conversation, task_card,
+    start_conversation, task_card, collection_card, intake_progress_id,
 )
 
 router = APIRouter()
@@ -25,12 +25,15 @@ router = APIRouter()
 class Answer(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra='forbid')
     value: str = Field(default='', max_length=3000)
-    state: Literal['reported', 'unknown', 'deferred'] = 'reported'
+    state: Literal['reported', 'unknown', 'deferred', 'not_applicable', 'unavailable', 'declined'] = 'reported'
+    reason: str = Field(default='', max_length=1000)
 
 
 class IntakeUpdate(BaseModel):
     revision: int = Field(ge=1)
-    answers: dict[str, Answer] = Field(max_length=16)
+    answers: dict[str, Answer] = Field(max_length=80)
+    group_id: str | None = None
+    completed: bool | None = None
 
 
 class Generate(BaseModel):
@@ -67,11 +70,15 @@ def future(value):
 async def state_for(db, resident_id):
     row = await db.get(CareState, resident_id)
     if row is None:
-        db.add(CareState(resident_id=resident_id, intake={}, revision=1))
         try:
-            await db.commit()
+            # A competing first reader may create this row. Keep the caller's
+            # already loaded resident alive when that insert loses the race.
+            async with db.begin_nested():
+                db.add(CareState(resident_id=resident_id, intake={}, revision=1))
+                await db.flush()
         except IntegrityError:
-            await db.rollback()
+            pass
+        await db.commit()
         row = await db.get(CareState, resident_id)
     return row
 
@@ -114,9 +121,11 @@ async def read_care(resident_id: str, user=Depends(member)):
             CareDocument.resident_id == resident_id, CareDocument.kind == 'intake',
             CareDocument.adopted_at.is_not(None),
         ).order_by(CareDocument.adopted_at.desc(), CareDocument.id.desc()).limit(1))
+        progress = await db.get(CareDocument, intake_progress_id(resident_id))
         candidates = await followup_candidates(resident, tasks, user)
         return {
             'revision': state.revision, 'intake': state.intake, 'catalogue': catalogue(),
+            'client': source['client'], 'collection': collection_card(progress),
             'active_plan_id': state.active_plan_id,
             'active_plan': document_card(active) if active else None,
             'has_context': bool(state.intake or resident.summary or has_history),
@@ -145,6 +154,8 @@ async def begin_conversation(resident_id: str, user=Depends(member)):
 async def save_intake(resident_id: str, payload: IntakeUpdate, user=Depends(member)):
     if not set(payload.answers) <= FIELD_KEYS:
         raise HTTPException(422, '包含未识别的采集项目')
+    if payload.group_id and payload.group_id not in {group['id'] for group in catalogue()['groups']}:
+        raise HTTPException(422, '未找到该采集分组')
     async with get_async_db() as db:
         await get_resident(db, resident_id)
         state = await state_for(db, resident_id)
@@ -156,7 +167,8 @@ async def save_intake(resident_id: str, payload: IntakeUpdate, user=Depends(memb
             for key, answer in payload.answers.items()
             if answer.state != 'reported' or answer.value
         }
-        revised = {**previous, **answers}
+        cleared = [key for key, answer in payload.answers.items() if answer.state == 'reported' and not answer.value]
+        revised = {**{key: value for key, value in previous.items() if key not in cleared}, **answers}
         changed = await db.execute(update(CareState).where(
             CareState.resident_id == resident_id, CareState.revision == payload.revision
         ).values(intake=revised, revision=CareState.revision + 1))
@@ -164,12 +176,26 @@ async def save_intake(resident_id: str, payload: IntakeUpdate, user=Depends(memb
             raise HTTPException(409, '另一位成员已更新档案，请读取最新版本后再保存。当前输入仍保留。')
         db.add(CareDocument(
             id=str(uuid4()), resident_id=resident_id, kind='intake_record',
-            input_digest=str(payload.revision), source={'previous_intake': previous},
+            input_digest=str(payload.revision), source={'previous_intake': previous, 'cleared_fields': cleared,
+                                                      'group_id': payload.group_id, 'completed': payload.completed},
             status='ready', body=json.dumps(answers, ensure_ascii=False),
             author_id=user.id, author_name=user.name, created_at=now, updated_at=now,
         ))
+        progress = await db.get(CareDocument, intake_progress_id(resident_id))
+        if payload.group_id is not None or payload.completed is not None:
+            if progress is None:
+                progress = CareDocument(id=intake_progress_id(resident_id), resident_id=resident_id,
+                                        kind='intake_progress', input_digest='first-stage-v1', source={},
+                                        status='ready', body='', author_id=user.id, author_name=user.name,
+                                        created_at=now, updated_at=now)
+                db.add(progress)
+            progress.source = {**progress.source, 'group_id': payload.group_id or progress.source.get('group_id', 'basics'),
+                               'completed': payload.completed if payload.completed is not None else progress.source.get('completed', False),
+                               'saved_by': user.name, 'saved_at': now}
+            progress.updated_at = now
         await db.commit()
-    return {'revision': payload.revision + 1, 'intake': revised}
+        collection = collection_card(progress)
+    return {'revision': payload.revision + 1, 'intake': revised, 'collection': collection}
 
 
 @router.post('/{resident_id}/documents')

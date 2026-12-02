@@ -2,7 +2,8 @@ import { hospitalRequest } from './hospital';
 
 export type IntakeAnswer = {
 	value: string;
-	state: 'reported' | 'unknown' | 'deferred';
+	state: 'reported' | 'unknown' | 'deferred' | 'not_applicable' | 'unavailable' | 'declined';
+	reason?: string;
 	recorded_by?: string;
 	recorded_at?: number;
 };
@@ -36,8 +37,21 @@ export type CareSnapshot = {
 	intake: Record<string, IntakeAnswer>;
 	catalogue: {
 		version: string;
-		groups: { title: string; fields: { key: string; label: string }[] }[];
+		groups: {
+			id: string;
+			title: string;
+			followup_only?: boolean;
+			fields: {
+				key: string;
+				label: string;
+				guidance?: string;
+				optional?: boolean;
+				options?: { value: string; label: string }[];
+			}[];
+		}[];
 	};
+	client?: { name: string; number: string };
+	collection?: { completed: boolean; group_id: string; started: boolean };
 	active_plan_id: string | null;
 	active_plan: CareDocument | null;
 	has_context: boolean;
@@ -65,8 +79,17 @@ export type TeamTask = CareTask & { resident_id: string; name: string; number: s
 const path = (id: string) => '/care/' + encodeURIComponent(id);
 export const readCare = (id: string) => hospitalRequest<CareSnapshot>(path(id));
 export const readTeamTasks = () => hospitalRequest<TeamTask[]>('/care/tasks');
-export const saveIntake = (id: string, revision: number, answers: Record<string, IntakeAnswer>) =>
-	hospitalRequest(path(id) + '/intake', 'PUT', { revision, answers });
+export const saveIntake = (
+	id: string,
+	revision: number,
+	answers: Record<string, IntakeAnswer>,
+	progress?: { group_id?: string; completed?: boolean }
+) =>
+	hospitalRequest<{
+		revision: number;
+		intake: Record<string, IntakeAnswer>;
+		collection: CareSnapshot['collection'];
+	}>(path(id) + '/intake', 'PUT', { revision, answers, ...progress });
 export const prepareCareDocument = (id: string, kind: CareDocument['kind'], retry = false) =>
 	hospitalRequest<CareDocument>(path(id) + '/documents', 'POST', { kind, retry });
 export const startCareConversation = (id: string) => hospitalRequest(path(id) + '/start', 'POST');

@@ -36,7 +36,7 @@ def verify(base_url, accounts):
         chat = call('nurse', 'GET', chat_path).raise_for_status().json()['chat']
         messages = list(chat['history']['messages'].values())
         assert len(messages) == 1 and messages[0]['role'] == 'assistant'
-        assert '持续多久' in messages[0]['content']
+        assert '信息收集卡片' in messages[0]['content']
         initial = call('doctor', 'GET', path).raise_for_status().json()
         assert not initial['has_context'] and not initial['has_unrecorded_conversation']
 
