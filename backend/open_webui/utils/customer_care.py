@@ -365,6 +365,12 @@ async def generate_document(request, document_id, user):
         document = await db.get(CareDocument, document_id)
         if not document or document.status != 'generating':
             return
+        resident = await db.get(Resident, document.resident_id)
+        if not resident or resident.deleted_at is not None:
+            document.status = 'failed'
+            document.body = '档案已移入回收站，本次整理已停止。'
+            await db.commit()
+            return
         source, kind, attempt_started = document.source, document.kind, document.updated_at
         resident_id = document.resident_id
     raw_result = None
@@ -438,14 +444,19 @@ async def dispatch_due_followups(app):
     async with get_async_db() as db:
         rows = (await db.execute(
             select(CareTask.id, Resident.chat_id).join(Resident, CareTask.resident_id == Resident.id)
-            .where(Resident.group_id == WORKSPACE_GROUP, CareTask.status == 'pending',
+            .where(Resident.group_id == WORKSPACE_GROUP, Resident.deleted_at.is_(None), CareTask.status == 'pending',
                    CareTask.due_at <= now, CareTask.announced_at.is_(None)).limit(20)
         )).all()
     for task_id, chat_id in rows:
         if await has_active_tasks(app.state.redis, chat_id):
             continue
-        async with Chats._chat_transaction(chat_id) as (db, chat):
+        async with Chats._chat_transaction(chat_id, allow_deleted_resident=True) as (db, chat):
             if not chat:
+                continue
+            active = await db.scalar(select(Resident.id).where(
+                Resident.chat_id == chat_id, Resident.deleted_at.is_(None),
+            ))
+            if not active:
                 continue
             changed = await db.execute(update(CareTask).where(
                 CareTask.id == task_id, CareTask.status == 'pending', CareTask.due_at <= now,

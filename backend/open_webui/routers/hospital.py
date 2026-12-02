@@ -1,22 +1,24 @@
 import time
 import unicodedata
+import logging
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from open_webui.internal.db import get_async_session
+from open_webui.internal.db import get_async_session, get_async_db
 from open_webui.models.access_grants import AccessGrant
 from open_webui.models.chats import Chat, Chats
 from open_webui.models.folders import Folder
-from open_webui.models.hospital import Feedback, Resident, WORKSPACE_GROUP, WORKSPACE_MODEL, WORKSPACE_OWNER, is_workspace_member
+from open_webui.models.hospital import Feedback, Resident, ResidentEvent, WORKSPACE_GROUP, WORKSPACE_MODEL, WORKSPACE_OWNER, is_workspace_member
 from open_webui.models.users import Users
 from open_webui.utils.auth import get_verified_user
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 
 class NewResident(BaseModel):
@@ -48,6 +50,13 @@ class NewFeedback(BaseModel):
     body: str = Field(min_length=1, max_length=10000)
 
 
+class RecycleAction(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    revision: int = Field(ge=1)
+    number: str = Field(min_length=1, max_length=40)
+    reason: str = Field(default='', max_length=500)
+
+
 def normalize_number(value: str) -> str:
     return unicodedata.normalize('NFKC', value).strip().upper()
 
@@ -60,25 +69,29 @@ async def member(response: Response, user=Depends(get_verified_user)):
 
 
 def card(row: Resident) -> dict:
-    return {'id': row.id, 'name': row.name, 'number': row.number, 'chat_id': row.chat_id}
+    return {'id': row.id, 'name': row.name, 'number': row.number, 'chat_id': row.chat_id,
+            'revision': row.revision, 'deleted_at': row.deleted_at}
 
 
 def feedback_card(row: Feedback) -> dict:
     return {'id': row.id, 'body': row.body, 'author': row.author_name, 'created_at': row.created_at}
 
 
-async def get_resident(db: AsyncSession, resident_id: str) -> Resident:
+async def get_resident(db: AsyncSession, resident_id: str, *, include_deleted: bool = False) -> Resident:
     row = await db.scalar(
         select(Resident).where(Resident.id == resident_id, Resident.group_id == WORKSPACE_GROUP)
     )
     if row is None:
         raise HTTPException(404, '未找到客户档案')
+    if row.deleted_at is not None and not include_deleted:
+        raise HTTPException(410, '档案已移入回收站，可在回收站恢复。')
     return row
 
 
 @router.get('/residents')
-async def list_residents(q: str = Query('', max_length=80), user=Depends(member), db=Depends(get_async_session)):
+async def list_residents(q: str = Query('', max_length=80), deleted: bool = False, user=Depends(member), db=Depends(get_async_session)):
     stmt = select(Resident).where(Resident.group_id == WORKSPACE_GROUP)
+    stmt = stmt.where(Resident.deleted_at.is_not(None) if deleted else Resident.deleted_at.is_(None))
     if q.strip():
         stmt = stmt.where(
             or_(Resident.name.contains(q.strip(), autoescape=True), Resident.number.contains(normalize_number(q), autoescape=True))
@@ -141,6 +154,60 @@ async def open_or_create(payload: NewResident, user=Depends(member), db=Depends(
             raise
         return {'created': False, 'resident': card(existing)}
     return {'created': True, 'resident': card(resident)}
+
+
+async def recycle_resident(request, resident_id, payload, user, restore):
+    async with get_async_db() as db:
+        resident = await get_resident(db, resident_id, include_deleted=True)
+        chat_id = resident.chat_id
+    async with Chats._chat_transaction(chat_id, allow_deleted_resident=True) as (db, chat):
+        resident = await get_resident(db, resident_id, include_deleted=True)
+        if normalize_number(payload.number) != resident.number:
+            raise HTTPException(422, '客户编号不一致，请重新核对目标档案。')
+        if (resident.deleted_at is None) == restore:
+            return {'resident': card(resident), 'already_processed': True}
+        if resident.revision != payload.revision:
+            raise HTTPException(409, '档案已有更新，请读取最新版本后重新核对。')
+        if not chat:
+            raise HTTPException(409, '关联会话暂不可用，请联系管理员检查。')
+        now = int(time.time())
+        changed = await db.execute(update(Resident).where(
+            Resident.id == resident_id, Resident.group_id == WORKSPACE_GROUP,
+            Resident.revision == payload.revision,
+        ).values(deleted_at=None if restore else now, deleted_by=None if restore else user.id,
+                 revision=Resident.revision + 1, updated_at=now, updated_by=user.id))
+        if changed.rowcount != 1:
+            raise HTTPException(409, '档案已被其他成员处理，请刷新查看。')
+        chat.archived, chat.updated_at = not restore, now
+        db.add(ResidentEvent(
+            id=str(uuid4()), resident_id=resident_id, action='restore' if restore else 'delete',
+            actor_id=user.id, actor_name=user.name, reason=payload.reason,
+            revision=payload.revision + 1, created_at=now,
+        ))
+        await db.flush()
+        await db.refresh(resident)
+        result = card(resident)
+    if not restore:
+        from open_webui.tasks import list_task_ids_by_item_id, stop_task
+
+        for task_id in await list_task_ids_by_item_id(request.app.state.redis, chat_id):
+            try:
+                await stop_task(request.app.state.redis, task_id)
+            except Exception as error:
+                # Task cleanup may try one last write after the archive guard closes.
+                if not isinstance(error, HTTPException) or error.status_code != 410:
+                    log.warning('Task cancellation after customer deletion: %s', type(error).__name__)
+    return {'resident': result, 'already_processed': False}
+
+
+@router.delete('/residents/{resident_id}')
+async def delete_resident(request: Request, resident_id: str, payload: RecycleAction, user=Depends(member)):
+    return await recycle_resident(request, resident_id, payload, user, False)
+
+
+@router.post('/residents/{resident_id}/restore')
+async def restore_resident(request: Request, resident_id: str, payload: RecycleAction, user=Depends(member)):
+    return await recycle_resident(request, resident_id, payload, user, True)
 
 
 @router.get('/residents/{resident_id}')

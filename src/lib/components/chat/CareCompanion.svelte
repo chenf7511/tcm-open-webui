@@ -101,7 +101,11 @@
 			data = current;
 			refreshError = '';
 		} catch (value) {
-			if (!destroyed) refreshError = '暂时无法读取档案，请稍后刷新。已保存的资料仍保留。';
+			if (!destroyed)
+				refreshError =
+					value instanceof Error && value.message.includes('回收站')
+						? value.message
+						: '暂时无法读取档案，请稍后刷新。已保存的资料仍保留。';
 		} finally {
 			loading = false;
 			if (!destroyed) {

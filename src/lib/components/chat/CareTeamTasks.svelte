@@ -26,7 +26,12 @@
 			if (!closed) timer = setTimeout(() => void refresh(), 20000);
 		}
 	}
-	onMount(() => void refresh());
+	onMount(() => {
+		void refresh();
+		const changed = () => void refresh();
+		window.addEventListener('care:directory-changed', changed);
+		return () => window.removeEventListener('care:directory-changed', changed);
+	});
 	onDestroy(() => {
 		closed = true;
 		clearTimeout(timer);

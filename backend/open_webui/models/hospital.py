@@ -19,6 +19,8 @@ class Resident(Base):
     revision = Column(Integer, nullable=False, default=1)
     updated_at = Column(BigInteger, nullable=False)
     updated_by = Column(Text, nullable=False)
+    deleted_at = Column(BigInteger, nullable=True)
+    deleted_by = Column(Text, nullable=True)
 
     __table_args__ = (UniqueConstraint('group_id', 'number', name='uq_hospital_resident_number'),)
 
@@ -31,6 +33,18 @@ class Feedback(Base):
     body = Column(Text, nullable=False)
     author_id = Column(Text, nullable=False)
     author_name = Column(Text, nullable=False)
+    created_at = Column(BigInteger, nullable=False)
+
+
+class ResidentEvent(Base):
+    __tablename__ = 'hospital_resident_event'
+    id = Column(Text, primary_key=True)
+    resident_id = Column(Text, ForeignKey('hospital_resident.id'), nullable=False)
+    action = Column(Text, nullable=False)
+    actor_id = Column(Text, nullable=False)
+    actor_name = Column(Text, nullable=False)
+    reason = Column(Text, nullable=False)
+    revision = Column(Integer, nullable=False)
     created_at = Column(BigInteger, nullable=False)
 
 
@@ -68,6 +82,10 @@ async def get_resident_context(chat_id: str, user_id: str) -> str | None:
             from fastapi import HTTPException
 
             raise HTTPException(404, '未找到客户档案')
+        if resident.deleted_at is not None:
+            from fastapi import HTTPException
+
+            raise HTTPException(410, '档案已移入回收站，请恢复后继续使用。')
         recent = (
             await db.scalars(
                 select(Feedback)

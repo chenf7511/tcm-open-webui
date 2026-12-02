@@ -15,6 +15,7 @@
 		openOrCreateResident,
 		saveResidentSummary,
 		saveResidentFeedback,
+		recycleResident,
 		type Resident,
 		type ResidentDetail
 	} from '$lib/apis/hospital';
@@ -34,6 +35,15 @@
 	let mobileDirectory = false;
 	let showCreate = false;
 	let showRecord = false;
+	let showTrash = false;
+	let trash: Resident[] = [];
+	let trashLoading = false;
+	let trashError = '';
+	let recycleTarget: Resident | null = null;
+	let recycleRestore = false;
+	let recycleReason = '';
+	let recycleError = '';
+	let recycling = false;
 	let name = '';
 	let number = '';
 	let candidates: Resident[] = [];
@@ -139,6 +149,11 @@
 		try {
 			const result = await openOrCreateResident(name, number, confirmDistinct);
 			if (result.resident) {
+				if (result.resident.deleted_at != null) {
+					showCreate = false;
+					beginRecycle(result.resident, true);
+					return;
+				}
 				const sameName = result.resident.name === name.trim();
 				const message = result.created
 					? '已建档，可以开始记录。'
@@ -153,6 +168,68 @@
 			createError = errorText(error);
 		} finally {
 			creating = false;
+		}
+	}
+
+	async function loadTrash() {
+		trashLoading = true;
+		trashError = '';
+		try {
+			trash = await searchResidents('', true);
+		} catch (error) {
+			trashError = errorText(error);
+		} finally {
+			trashLoading = false;
+		}
+	}
+
+	function beginRecycle(record: Resident, restore: boolean) {
+		recycleTarget = { ...record };
+		recycleRestore = restore;
+		recycleReason = '';
+		recycleError = '';
+	}
+
+	async function confirmRecycle() {
+		if (!recycleTarget || recycling) return;
+		recycling = true;
+		recycleError = '';
+		const target = recycleTarget;
+		try {
+			const result = await recycleResident(target, recycleRestore, recycleReason);
+			recycleTarget = null;
+			showRecord = false;
+			if (recycleRestore) {
+				showTrash = false;
+				await openResident(result.resident, '档案已恢复，可继续使用原会话和资料。');
+			} else {
+				if (selectedId === target.id) await goto('/care', { noScroll: true });
+				notice = '档案已移入回收站，可在回收站恢复。';
+			}
+			await refreshDirectory(query);
+			if (showTrash) await loadTrash();
+			window.dispatchEvent(new Event('care:directory-changed'));
+		} catch (error) {
+			recycleError = errorText(error);
+		} finally {
+			recycling = false;
+		}
+	}
+
+	async function reloadRecycleTarget() {
+		if (!recycleTarget || recycling) return;
+		recycling = true;
+		try {
+			const records = await searchResidents(recycleTarget.number, recycleRestore);
+			const current = records.find((record) => record.id === recycleTarget?.id);
+			if (current) {
+				recycleTarget = current;
+				recycleError = '已读取最新版本，请重新核对后确认。';
+			} else recycleError = '档案已被其他成员处理，请关闭面板并刷新目录。';
+		} catch (error) {
+			recycleError = errorText(error);
+		} finally {
+			recycling = false;
 		}
 	}
 
@@ -268,6 +345,14 @@
 				{/each}
 			{/if}
 		</div>
+		<button
+			type="button"
+			class="trash-entry"
+			on:click={() => {
+				showTrash = true;
+				void loadTrash();
+			}}>回收站</button
+		>
 		<div class="directory-footer">
 			<span class="presence" aria-hidden="true"></span>
 			<div>
@@ -303,6 +388,28 @@
 						recordError = '';
 					}}>档案与反馈</button
 				>
+				<button
+					type="button"
+					class="icon-button delete-record"
+					aria-label="删除当前档案"
+					title="删除档案"
+					on:click={() => selected && beginRecycle(selected, false)}
+				>
+					<svg
+						aria-hidden="true"
+						width="18"
+						height="18"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="1.6"
+						><path
+							d="M4 6h16M9 6V4h6v2M6 6l1 14h10l1-14M10 10v6m4-6v6"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+						/></svg
+					>
+				</button>
 			{/if}
 		</header>
 
@@ -407,8 +514,15 @@
 			{#if candidates.length}
 				<p class="warning" role="status">已有同名档案，请核对客户编号。</p>
 				{#each candidates as row (row.id)}
-					<button class="candidate" type="button" on:click={() => openResident(row)}
-						>打开 {row.name} · {row.number}</button
+					<button
+						class="candidate"
+						type="button"
+						on:click={() => {
+							if (row.deleted_at != null) {
+								showCreate = false;
+								beginRecycle(row, true);
+							} else void openResident(row);
+						}}>{row.deleted_at != null ? '恢复' : '打开'} {row.name} · {row.number}</button
 					>
 				{/each}
 			{/if}
@@ -427,6 +541,87 @@
 			</div>
 		</form>
 	</div>
+</Modal>
+
+<Modal bind:show={showTrash} size="md" ariaLabel="回收站">
+	<div class="care-dialog">
+		<div class="dialog-heading">
+			<h2>回收站</h2>
+			<button
+				class="icon-button"
+				type="button"
+				aria-label="关闭回收站"
+				on:click={() => (showTrash = false)}>×</button
+			>
+		</div>
+		<p class="subtle">已删除的档案保留原会话和资料，恢复后可继续使用。</p>
+		{#if trashError}<p class="error" role="alert">{trashError}</p>{/if}
+		<div class="trash-list">
+			{#if trashLoading}<p role="status">正在读取…</p>{:else if !trash.length}<p>
+					回收站为空。
+				</p>{/if}
+			{#each trash as row (row.id)}
+				<div class="trash-row" id={'trash-' + row.id}>
+					<div>
+						<strong>{row.name}</strong><small
+							>{row.number} · {row.deleted_at
+								? dateFormatter.format(row.deleted_at * 1000)
+								: ''}</small
+						>
+					</div>
+					<button class="outline-button" type="button" on:click={() => beginRecycle(row, true)}
+						>恢复</button
+					>
+				</div>
+			{/each}
+		</div>
+	</div>
+</Modal>
+
+<Modal
+	show={recycleTarget !== null}
+	on:close={() => {
+		if (!recycling) recycleTarget = null;
+	}}
+	onRequestClose={() => {
+		if (!recycling) recycleTarget = null;
+	}}
+	size="sm"
+	ariaLabel={recycleRestore ? '恢复档案' : '删除档案'}
+>
+	{#if recycleTarget}
+		<div class="care-dialog recycle-confirm">
+			<h2>{recycleRestore ? '恢复这份档案？' : '删除这份档案？'}</h2>
+			<strong>{recycleTarget.name} · {recycleTarget.number}</strong>
+			<p>
+				{recycleRestore
+					? '恢复后回到团队目录，原会话、资料及未完成跟进继续使用。'
+					: '此操作对整个团队生效。档案将移入回收站，未完成跟进暂停；原会话和资料保留，可恢复。'}
+			</p>
+			<label>原因（可选）<input bind:value={recycleReason} maxlength="500" /></label>
+			{#if recycleError}<p class="error" role="alert">{recycleError}</p>{/if}
+			{#if recycleError}<button
+					class="outline-button"
+					type="button"
+					disabled={recycling}
+					on:click={reloadRecycleTarget}>读取最新档案</button
+				>{/if}
+			<div class="dialog-actions">
+				<button
+					class="outline-button"
+					type="button"
+					disabled={recycling}
+					on:click={() => (recycleTarget = null)}>取消</button
+				><button
+					class:danger-button={!recycleRestore}
+					class="primary-button"
+					type="button"
+					disabled={recycling}
+					on:click={confirmRecycle}>{recycleRestore ? '恢复档案' : '移入回收站'}</button
+				>
+			</div>
+		</div>
+	{/if}
 </Modal>
 
 <Modal bind:show={showRecord} size="sm" ariaLabel="档案与反馈">
@@ -526,6 +721,48 @@
 </Modal>
 
 <style>
+	.trash-entry {
+		margin: 0.4rem 1rem;
+		padding: 0.6rem;
+		text-align: left;
+		color: var(--care-muted);
+		border-radius: 0.6rem;
+	}
+	.trash-entry:hover {
+		background: var(--care-soft);
+	}
+	.delete-record {
+		color: #a1463d;
+		flex: 0 0 auto;
+	}
+	.danger-button {
+		background: #a8463b !important;
+		border-color: #a8463b !important;
+	}
+	.trash-list {
+		max-height: 60dvh;
+		overflow-y: auto;
+	}
+	.trash-row {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 0.7rem;
+		padding: 0.8rem 0;
+		border-bottom: 1px solid var(--care-line);
+	}
+	.trash-row small {
+		display: block;
+		color: var(--care-muted);
+		margin-top: 0.3rem;
+	}
+	.trash-row > div {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.recycle-confirm {
+		line-height: 1.65;
+	}
 	.care-shell {
 		--care-rail: #f6f8f6;
 		--care-accent: #235d49;

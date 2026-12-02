@@ -460,12 +460,19 @@ class ChatStatsExport(BaseModel):
 
 class ChatTable:
     @asynccontextmanager
-    async def _chat_transaction(self, id: str):
+    async def _chat_transaction(self, id: str, *, allow_deleted_resident: bool = False):
         # Own the transaction; callers may already have a read session.
         async with get_async_db() as session:
             if session.bind.dialect.name == 'sqlite':
                 await session.execute(text('BEGIN IMMEDIATE'))
             chat = await session.get(Chat, id, with_for_update=True)
+            if chat and not allow_deleted_resident:
+                from fastapi import HTTPException
+                from open_webui.models.hospital import Resident
+
+                deleted = await session.scalar(select(Resident.deleted_at).where(Resident.chat_id == id))
+                if deleted is not None:
+                    raise HTTPException(410, '档案已移入回收站，请恢复后继续使用。')
             yield session, chat
             await session.commit()
 

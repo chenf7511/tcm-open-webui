@@ -6,13 +6,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import uuid4
 
-import httpx
+from care_test_support import synthetic_client
 
 
 def verify(base_url, accounts, catalogue_path):
     source = json.loads(catalogue_path.read_text(encoding='utf-8'))
     source_keys = {field['key'] for group in source['catalogue']['groups'] for field in group['fields']}
-    with httpx.Client(base_url=base_url, timeout=30) as client:
+    with synthetic_client(base_url, timeout=30) as client:
         headers = {}
         for role in ('doctor', 'nurse', 'outsider'):
             auth = client.post('/api/v1/auths/signin', json={

@@ -88,7 +88,7 @@ async def team_tasks(user=Depends(member)):
     async with get_async_db() as db:
         rows = (await db.execute(
             select(CareTask, Resident).join(Resident, Resident.id == CareTask.resident_id)
-            .where(Resident.group_id == WORKSPACE_GROUP, CareTask.status == 'pending')
+            .where(Resident.group_id == WORKSPACE_GROUP, Resident.deleted_at.is_(None), CareTask.status == 'pending')
             .order_by(CareTask.due_at).limit(100)
         )).all()
         return [{'resident_id': resident.id, 'name': resident.name, 'number': resident.number,

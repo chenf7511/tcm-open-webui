@@ -1,6 +1,13 @@
 import { WEBUI_API_BASE_URL } from '$lib/constants';
 
-export type Resident = { id: string; number: string; name: string; chat_id: string };
+export type Resident = {
+	id: string;
+	number: string;
+	name: string;
+	chat_id: string;
+	revision: number;
+	deleted_at: number | null;
+};
 export type Feedback = { id: string; body: string; author: string; created_at: number };
 export type ResidentDetail = Resident & { summary: string; revision: number; feedback: Feedback[] };
 type SavedSummary = Pick<ResidentDetail, 'summary' | 'revision'>;
@@ -16,7 +23,12 @@ export async function hospitalRequest<T>(path: string, method = 'GET', body?: un
 		},
 		body: body === undefined ? undefined : JSON.stringify(body)
 	});
-	const result = await response.json();
+	let result;
+	try {
+		result = await response.json();
+	} catch {
+		throw new Error('服务暂时无法返回完整数据，请稍后重试。');
+	}
 	if (!response.ok) {
 		const validation = Array.isArray(result.detail);
 		throw new Error(
@@ -30,8 +42,18 @@ export async function hospitalRequest<T>(path: string, method = 'GET', body?: un
 	return result as T;
 }
 
-export const searchResidents = (q = '') =>
-	hospitalRequest<Resident[]>(`/residents?${new URLSearchParams({ q })}`);
+export const searchResidents = (q = '', deleted = false) =>
+	hospitalRequest<Resident[]>(`/residents?${new URLSearchParams({ q, deleted: String(deleted) })}`);
+export const recycleResident = (record: Resident, restore = false, reason = '') =>
+	hospitalRequest<{ resident: Resident; already_processed: boolean }>(
+		`/residents/${encodeURIComponent(record.id)}${restore ? '/restore' : ''}`,
+		restore ? 'POST' : 'DELETE',
+		{
+			revision: record.revision,
+			number: record.number,
+			reason
+		}
+	);
 export const readResident = (id: string) =>
 	hospitalRequest<ResidentDetail>(`/residents/${encodeURIComponent(id)}`);
 export const openOrCreateResident = (name: string, number: string, confirm_distinct: boolean) =>
