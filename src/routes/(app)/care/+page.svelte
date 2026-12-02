@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
 	import { onDestroy, onMount, tick } from 'svelte';
+	import { v4 as uuidv4 } from 'uuid';
 	import Chat from '$lib/components/chat/Chat.svelte';
 	import CareCompanion from '$lib/components/chat/CareCompanion.svelte';
 	import CareTeamTasks from '$lib/components/chat/CareTeamTasks.svelte';
@@ -16,6 +17,9 @@
 		saveResidentSummary,
 		saveResidentFeedback,
 		recycleResident,
+		readRecycleBin,
+		permanentlyDeleteResident,
+		emptyRecycleBin,
 		type Resident,
 		type ResidentDetail
 	} from '$lib/apis/hospital';
@@ -39,6 +43,18 @@
 	let trash: Resident[] = [];
 	let trashLoading = false;
 	let trashError = '';
+	let trashSnapshot = '';
+	let trashNotice = '';
+	let purgeTarget: {
+		record: Resident | null;
+		snapshot: string;
+		count: number;
+		requestId: string;
+	} | null = null;
+	let purgeAcknowledged = false;
+	let purgePhrase = '';
+	let purging = false;
+	let purgeError = '';
 	let recycleTarget: Resident | null = null;
 	let recycleRestore = false;
 	let recycleReason = '';
@@ -175,11 +191,80 @@
 		trashLoading = true;
 		trashError = '';
 		try {
-			trash = await searchResidents('', true);
+			const result = await readRecycleBin();
+			trash = result.records;
+			trashSnapshot = result.snapshot;
+			return true;
 		} catch (error) {
 			trashError = errorText(error);
+			return false;
 		} finally {
 			trashLoading = false;
+		}
+	}
+
+	function beginPurge(record: Resident | null = null) {
+		purgeTarget = {
+			record: record ? { ...record } : null,
+			snapshot: trashSnapshot,
+			count: record ? 1 : trash.length,
+			requestId: uuidv4()
+		};
+		purgeAcknowledged = false;
+		purgePhrase = '';
+		purgeError = '';
+	}
+
+	async function reloadPurgeTarget() {
+		if (!purgeTarget || purging) return;
+		const target = purgeTarget;
+		purging = true;
+		try {
+			if (!(await loadTrash())) {
+				purgeError = trashError;
+				return;
+			}
+			const current = target.record ? trash.find((row) => row.id === target.record?.id) : null;
+			if ((target.record && !current) || (!target.record && !trash.length)) {
+				purgeTarget = null;
+				trashNotice = '列表已更新，原目标已被其他成员处理。';
+				return;
+			}
+			beginPurge(current ?? null);
+			purgeError = '已刷新列表，请重新核对并确认。';
+		} finally {
+			purging = false;
+		}
+	}
+
+	async function confirmPurge() {
+		if (!purgeTarget || purging || !purgeAcknowledged) return;
+		if (!purgeTarget.record && purgePhrase !== '清空回收站') return;
+		purging = true;
+		purgeError = '';
+		const target = purgeTarget;
+		try {
+			const result = target.record
+				? await permanentlyDeleteResident(target.record, target.requestId)
+				: await emptyRecycleBin(target.snapshot, target.requestId);
+			purgeTarget = null;
+			trashNotice =
+				`已彻底删除 ${result.purged_count} 份档案。` +
+				(result.files_pending ? `另有 ${result.files_pending} 个附件正在后台清理。` : '');
+			notice = trashNotice;
+			if (
+				selectedId &&
+				(target.record?.id === selectedId || trash.some((row) => row.id === selectedId))
+			) {
+				await goto('/care', { noScroll: true });
+			}
+			await loadTrash();
+			await refreshDirectory(query);
+			window.dispatchEvent(new Event('care:directory-changed'));
+		} catch (error) {
+			purgeError = errorText(error);
+		} finally {
+			purging = false;
 		}
 	}
 
@@ -555,6 +640,16 @@
 			>
 		</div>
 		<p class="subtle">已删除的档案保留原会话和资料，恢复后可继续使用。</p>
+		<div class="trash-toolbar">
+			<span>{trashLoading ? '正在读取…' : `共 ${trash.length} 份档案`}</span>
+			<button
+				class="outline-button empty-trash"
+				type="button"
+				disabled={trashLoading || !!trashError || !trash.length}
+				on:click={() => beginPurge()}>清空回收站</button
+			>
+		</div>
+		{#if trashNotice}<p class="subtle" role="status">{trashNotice}</p>{/if}
 		{#if trashError}<p class="error" role="alert">{trashError}</p>{/if}
 		<div class="trash-list">
 			{#if trashLoading}<p role="status">正在读取…</p>{:else if !trash.length}<p>
@@ -569,13 +664,90 @@
 								: ''}</small
 						>
 					</div>
-					<button class="outline-button" type="button" on:click={() => beginRecycle(row, true)}
-						>恢复</button
-					>
+					<div class="trash-actions">
+						<button class="outline-button" type="button" on:click={() => beginRecycle(row, true)}
+							>恢复</button
+						>
+						<button
+							class="outline-button purge-record"
+							type="button"
+							on:click={() => beginPurge(row)}>彻底删除</button
+						>
+					</div>
 				</div>
 			{/each}
 		</div>
 	</div>
+</Modal>
+
+<Modal
+	show={purgeTarget !== null}
+	on:close={() => {
+		if (!purging) purgeTarget = null;
+	}}
+	onRequestClose={() => {
+		if (!purging) purgeTarget = null;
+	}}
+	size="sm"
+	ariaLabel={purgeTarget?.record ? '彻底删除档案' : '清空回收站'}
+>
+	{#if purgeTarget}
+		<div class="care-dialog purge-confirm">
+			<h2>{purgeTarget.record ? '彻底删除这份档案？' : '清空回收站？'}</h2>
+			<strong
+				>{purgeTarget.record
+					? `${purgeTarget.record.name} · ${purgeTarget.record.number}`
+					: `将彻底删除 ${purgeTarget.count} 份档案`}</strong
+			>
+			<p>
+				此操作对整个团队生效，且无法在回收站恢复。档案、原会话、采集、方案、反馈和专属附件将被删除；仍被其他内容引用的附件保留。
+			</p>
+			<label class="purge-ack"
+				><input
+					type="checkbox"
+					bind:checked={purgeAcknowledged}
+					disabled={purging}
+				/>我已核对，确认这些内容不再需要，并知悉删除后不可恢复。</label
+			>
+			{#if !purgeTarget.record}
+				<label
+					>请输入“清空回收站”以确认<input
+						class="purge-phrase"
+						bind:value={purgePhrase}
+						disabled={purging}
+						autocomplete="off"
+					/></label
+				>
+			{/if}
+			{#if purgeError}
+				<p class="error" role="alert">{purgeError}</p>
+				<button class="outline-button" type="button" disabled={purging} on:click={reloadPurgeTarget}
+					>刷新列表并重新核对</button
+				>
+			{/if}
+			<div class="dialog-actions">
+				<button
+					class="outline-button"
+					type="button"
+					disabled={purging}
+					on:click={() => (purgeTarget = null)}>取消</button
+				>
+				<button
+					class="primary-button danger-button"
+					type="button"
+					disabled={purging ||
+						!purgeAcknowledged ||
+						(!purgeTarget.record && purgePhrase !== '清空回收站')}
+					on:click={confirmPurge}
+					>{purging
+						? '正在删除…'
+						: purgeTarget.record
+							? '彻底删除'
+							: `彻底删除 ${purgeTarget.count} 份档案`}</button
+				>
+			</div>
+		</div>
+	{/if}
 </Modal>
 
 <Modal
@@ -743,11 +915,49 @@
 		max-height: 60dvh;
 		overflow-y: auto;
 	}
+	.trash-toolbar,
+	.trash-actions {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+	}
+	.trash-toolbar {
+		justify-content: space-between;
+		margin: 0.75rem 0;
+	}
+	.trash-actions {
+		flex: 0 0 auto;
+		justify-content: flex-end;
+	}
+	.purge-record,
+	.empty-trash {
+		color: #a1463d;
+	}
+	.purge-confirm {
+		line-height: 1.65;
+	}
+	.care-dialog label.purge-ack {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.6rem;
+	}
+	.care-dialog .purge-ack input {
+		appearance: auto;
+		accent-color: #a8463b;
+		width: 1.1rem;
+		height: 1.1rem;
+		padding: 0;
+		border-radius: 0.2rem;
+		flex: 0 0 auto;
+		margin-top: 0.4rem;
+	}
 	.trash-row {
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
 		gap: 0.7rem;
+		flex-wrap: wrap;
 		padding: 0.8rem 0;
 		border-bottom: 1px solid var(--care-line);
 	}
@@ -762,6 +972,11 @@
 	}
 	.recycle-confirm {
 		line-height: 1.65;
+	}
+	.recycle-confirm h2,
+	.purge-confirm h2 {
+		font-size: 1.16rem;
+		font-weight: 650;
 	}
 	.care-shell {
 		--care-rail: #f6f8f6;

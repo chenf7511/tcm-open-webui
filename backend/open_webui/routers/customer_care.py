@@ -78,7 +78,7 @@ async def state_for(db, resident_id):
                 await db.flush()
         except IntegrityError:
             pass
-        await db.commit()
+        await db.flush()
         row = await db.get(CareState, resident_id)
     return row
 
@@ -98,7 +98,7 @@ async def team_tasks(user=Depends(member)):
 @router.get('/{resident_id}')
 async def read_care(resident_id: str, user=Depends(member)):
     async with get_async_db() as db:
-        resident = await get_resident(db, resident_id)
+        resident = await get_resident(db, resident_id, lock=True)
         state = await state_for(db, resident_id)
         # Interrupted background work is retryable after its bounded generation window.
         await db.execute(update(CareDocument).where(
@@ -157,7 +157,7 @@ async def save_intake(resident_id: str, payload: IntakeUpdate, user=Depends(memb
     if payload.group_id and payload.group_id not in {group['id'] for group in catalogue()['groups']}:
         raise HTTPException(422, '未找到该采集分组')
     async with get_async_db() as db:
-        await get_resident(db, resident_id)
+        await get_resident(db, resident_id, lock=True)
         state = await state_for(db, resident_id)
         previous = dict(state.intake)
         now = int(time.time())
@@ -203,7 +203,7 @@ async def prepare_document(
     request: Request, resident_id: str, payload: Generate, background_tasks: BackgroundTasks, user=Depends(member),
 ):
     async with get_async_db() as db:
-        resident = await get_resident(db, resident_id)
+        resident = await get_resident(db, resident_id, lock=True)
         await state_for(db, resident_id)
         source = await source_snapshot(resident, user.id)
         fingerprint = digest(source)
@@ -215,6 +215,7 @@ async def prepare_document(
         now = int(time.time())
         if existing:
             if existing.status != 'failed' or not payload.retry:
+                await db.commit()
                 return document_card(existing)
             changed = await db.execute(update(CareDocument).where(
                 CareDocument.id == existing.id, CareDocument.status == 'failed'
@@ -245,7 +246,7 @@ async def adopt_plan(resident_id: str, document_id: str, payload: Adopt, user=De
     if not payload.body.strip() or not payload.question.strip():
         raise HTTPException(422, '请填写方案正文和跟进问题')
     async with get_async_db() as db:
-        resident = await get_resident(db, resident_id)
+        resident = await get_resident(db, resident_id, lock=True)
         state = await state_for(db, resident_id)
         document = await db.scalar(select(CareDocument).where(
             CareDocument.id == document_id, CareDocument.resident_id == resident_id,
@@ -283,7 +284,7 @@ async def record_note(resident_id: str, document_id: str, payload: RecordNote, u
     if not payload.body.strip():
         raise HTTPException(422, '请核对并填写本次记录')
     async with get_async_db() as db:
-        resident = await get_resident(db, resident_id)
+        resident = await get_resident(db, resident_id, lock=True)
         state = await state_for(db, resident_id)
         document = await db.scalar(select(CareDocument).where(
             CareDocument.id == document_id, CareDocument.resident_id == resident_id,
@@ -314,7 +315,7 @@ async def act_on_task(resident_id: str, task_id: str, payload: TaskAction, user=
     if payload.action == 'respond' and not payload.response.strip():
         raise HTTPException(422, '请记录实际执行、变化或遇到的困难')
     async with get_async_db() as db:
-        resident = await get_resident(db, resident_id)
+        resident = await get_resident(db, resident_id, lock=True)
         task = await db.scalar(select(CareTask).where(
             CareTask.id == task_id, CareTask.resident_id == resident_id
         ))
@@ -375,7 +376,7 @@ async def act_on_task(resident_id: str, task_id: str, payload: TaskAction, user=
 @router.post('/{resident_id}/candidates/{candidate_id}/dismiss')
 async def dismiss_candidate(resident_id: str, candidate_id: str, user=Depends(member)):
     async with get_async_db() as db:
-        await get_resident(db, resident_id)
+        await get_resident(db, resident_id, lock=True)
         candidate = await db.scalar(select(CareDocument).where(
             CareDocument.id == candidate_id, CareDocument.resident_id == resident_id,
             CareDocument.kind == 'followup_candidate',

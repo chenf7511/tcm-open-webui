@@ -402,6 +402,13 @@ async def generate_document(request, document_id, user):
         log.warning('Customer care generation failed for %s (%s, frames=%s)', document_id, type(error).__name__, frames)
         body, status = '本次整理未完成，已保存的信息仍可使用。请稍后重试。', 'failed'
     async with get_async_db() as db:
+        # A generation accepted before permanent deletion must not recreate
+        # a document/attempt after its customer has been removed.
+        if db.bind.dialect.name == 'sqlite':
+            from sqlalchemy import text
+            await db.execute(text('BEGIN IMMEDIATE'))
+        if await db.scalar(select(Resident.id).where(Resident.id == resident_id).with_for_update()) is None:
+            return
         if raw_result is not None:
             db.add(CareDocument(
                 id=str(uuid4()), resident_id=resident_id, kind='generation_attempt',
@@ -439,6 +446,9 @@ async def dispatch_due_followups(app):
     """Use the existing scheduler. A fixed task message is committed once with its marker."""
     from open_webui.socket.main import sio
     from open_webui.tasks import has_active_tasks
+    from open_webui.utils.customer_purge import process_file_cleanup
+
+    await process_file_cleanup()
 
     now = int(time.time())
     async with get_async_db() as db:

@@ -12,6 +12,8 @@ export type Feedback = { id: string; body: string; author: string; created_at: n
 export type ResidentDetail = Resident & { summary: string; revision: number; feedback: Feedback[] };
 type SavedSummary = Pick<ResidentDetail, 'summary' | 'revision'>;
 type OpenResult = { created: boolean; resident?: Resident; candidates?: Resident[] };
+export type RecycleBin = { records: Resident[]; count: number; snapshot: string };
+type PurgeResult = { request_id: string; purged_count: number; files_pending: number };
 
 export async function hospitalRequest<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
 	const response = await fetch(`${WEBUI_API_BASE_URL}/hospital${path}`, {
@@ -44,6 +46,20 @@ export async function hospitalRequest<T>(path: string, method = 'GET', body?: un
 
 export const searchResidents = (q = '', deleted = false) =>
 	hospitalRequest<Resident[]>(`/residents?${new URLSearchParams({ q, deleted: String(deleted) })}`);
+export const readRecycleBin = () => hospitalRequest<RecycleBin>('/recycle-bin');
+export const permanentlyDeleteResident = (record: Resident, requestId: string) =>
+	hospitalRequest<PurgeResult>(`/residents/${encodeURIComponent(record.id)}/purge`, 'DELETE', {
+		revision: record.revision,
+		number: record.number,
+		confirmed: true,
+		request_id: requestId
+	});
+export const emptyRecycleBin = (snapshot: string, requestId: string) =>
+	hospitalRequest<PurgeResult>('/recycle-bin/empty', 'POST', {
+		snapshot,
+		confirmation: '清空回收站',
+		request_id: requestId
+	});
 export const recycleResident = (record: Resident, restore = false, reason = '') =>
 	hospitalRequest<{ resident: Resident; already_processed: boolean }>(
 		`/residents/${encodeURIComponent(record.id)}${restore ? '/restore' : ''}`,

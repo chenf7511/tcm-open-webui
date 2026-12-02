@@ -79,7 +79,7 @@ def verify_failed_test_cleanup(base_url, headers):
         assert str(error) == 'intentional_synthetic_failure'
     assert created_id
     with synthetic_client(base_url, timeout=30) as check:
-        assert check.get('/api/v1/hospital/residents/' + created_id, headers=headers).status_code == 410
+        assert check.get('/api/v1/hospital/residents/' + created_id, headers=headers).status_code == 404
 
 
 def verify(base_url, accounts):

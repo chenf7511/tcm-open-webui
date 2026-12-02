@@ -2,10 +2,12 @@ import time
 import unicodedata
 import logging
 from uuid import uuid4
+from uuid import UUID
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import or_, select, update
+from sqlalchemy import or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -57,6 +59,21 @@ class RecycleAction(BaseModel):
     reason: str = Field(default='', max_length=500)
 
 
+class PermanentDelete(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    revision: int = Field(ge=1)
+    number: str = Field(min_length=1, max_length=40)
+    confirmed: Literal[True]
+    request_id: UUID
+
+
+class EmptyRecycleBin(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    snapshot: str = Field(pattern=r'^[0-9a-f]{64}$')
+    confirmation: Literal['清空回收站']
+    request_id: UUID
+
+
 def normalize_number(value: str) -> str:
     return unicodedata.normalize('NFKC', value).strip().upper()
 
@@ -77,10 +94,11 @@ def feedback_card(row: Feedback) -> dict:
     return {'id': row.id, 'body': row.body, 'author': row.author_name, 'created_at': row.created_at}
 
 
-async def get_resident(db: AsyncSession, resident_id: str, *, include_deleted: bool = False) -> Resident:
-    row = await db.scalar(
-        select(Resident).where(Resident.id == resident_id, Resident.group_id == WORKSPACE_GROUP)
-    )
+async def get_resident(db: AsyncSession, resident_id: str, *, include_deleted: bool = False, lock: bool = False) -> Resident:
+    if lock and db.bind.dialect.name == 'sqlite' and not db.in_transaction():
+        await db.execute(text('BEGIN IMMEDIATE'))
+    query = select(Resident).where(Resident.id == resident_id, Resident.group_id == WORKSPACE_GROUP)
+    row = await db.scalar(query.with_for_update() if lock else query)
     if row is None:
         raise HTTPException(404, '未找到客户档案')
     if row.deleted_at is not None and not include_deleted:
@@ -210,6 +228,30 @@ async def restore_resident(request: Request, resident_id: str, payload: RecycleA
     return await recycle_resident(request, resident_id, payload, user, True)
 
 
+@router.get('/recycle-bin')
+async def recycle_bin(user=Depends(member), db=Depends(get_async_session)):
+    from open_webui.utils.customer_purge import trash_rows, trash_snapshot
+
+    rows = await trash_rows(db)
+    return {'records': [card(row) for row in rows], 'count': len(rows), 'snapshot': trash_snapshot(rows)}
+
+
+@router.delete('/residents/{resident_id}/purge')
+async def permanently_delete(resident_id: str, payload: PermanentDelete, user=Depends(member)):
+    from open_webui.utils.customer_purge import purge_records
+
+    return await purge_records(user, str(payload.request_id), target={
+        'id': resident_id, 'revision': payload.revision, 'number': normalize_number(payload.number),
+    })
+
+
+@router.post('/recycle-bin/empty')
+async def empty_recycle_bin(payload: EmptyRecycleBin, user=Depends(member)):
+    from open_webui.utils.customer_purge import purge_records
+
+    return await purge_records(user, str(payload.request_id), snapshot=payload.snapshot)
+
+
 @router.get('/residents/{resident_id}')
 async def detail(resident_id: str, user=Depends(member), db=Depends(get_async_session)):
     row = await get_resident(db, resident_id)
@@ -227,7 +269,7 @@ async def detail(resident_id: str, user=Depends(member), db=Depends(get_async_se
 
 @router.put('/residents/{resident_id}/summary')
 async def update_summary(resident_id: str, payload: SummaryUpdate, user=Depends(member), db=Depends(get_async_session)):
-    await get_resident(db, resident_id)
+    await get_resident(db, resident_id, lock=True)
     result = await db.execute(
         update(Resident)
         .where(Resident.id == resident_id, Resident.group_id == WORKSPACE_GROUP, Resident.revision == payload.revision)
@@ -242,7 +284,7 @@ async def update_summary(resident_id: str, payload: SummaryUpdate, user=Depends(
 
 @router.post('/residents/{resident_id}/feedback')
 async def add_feedback(resident_id: str, payload: NewFeedback, user=Depends(member), db=Depends(get_async_session)):
-    await get_resident(db, resident_id)
+    await get_resident(db, resident_id, lock=True)
     entry = Feedback(
         id=str(uuid4()), resident_id=resident_id, body=payload.body,
         author_id=user.id, author_name=user.name, created_at=int(time.time()),

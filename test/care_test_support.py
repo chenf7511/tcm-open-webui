@@ -1,7 +1,8 @@
-"""Recycle only the synthetic records created by this test invocation."""
+"""Remove only the synthetic records created by this test invocation."""
 
 import sys
 from contextlib import contextmanager
+from uuid import uuid4
 
 import httpx
 
@@ -27,12 +28,20 @@ class SyntheticClient(httpx.Client):
             headers = {'Authorization': authorization}
             try:
                 current = super().request('GET', path, headers=headers)
-                if current.status_code in (404, 410):
+                if current.status_code == 404:
                     continue
-                row = current.raise_for_status().json()
+                if current.status_code == 410:
+                    records = super().request('GET', '/api/v1/hospital/recycle-bin', headers=headers).raise_for_status().json()['records']
+                    row = next(record for record in records if record['id'] == resident_id)
+                else:
+                    row = current.raise_for_status().json()
                 assert row['number'] == number, 'Synthetic record identity changed'
-                super().request('DELETE', path, headers=headers, json={
-                    'revision': row['revision'], 'number': number, 'reason': '自动回收本次验证创建的合成档案',
+                if row.get('deleted_at') is None:
+                    row = super().request('DELETE', path, headers=headers, json={
+                        'revision': row['revision'], 'number': number, 'reason': '自动回收本次验证创建的合成档案',
+                    }).raise_for_status().json()['resident']
+                super().request('DELETE', path + '/purge', headers=headers, json={
+                    'revision': row['revision'], 'number': number, 'confirmed': True, 'request_id': str(uuid4()),
                 }).raise_for_status()
             except Exception as error:
                 failures.append(resident_id + ':' + type(error).__name__)
