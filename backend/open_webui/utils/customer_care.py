@@ -87,6 +87,97 @@ def task_card(row):
     }
 
 
+def conversation_branch(chat):
+    history = (chat.chat or {}).get('history') or {}
+    messages = history.get('messages') or {}
+    branch, visited = [], set()
+    current = history.get('currentId')
+    while current in messages and current not in visited:
+        visited.add(current)
+        message = messages[current]
+        branch.append({**message, 'id': current})
+        current = message.get('parentId')
+    return list(reversed(branch))
+
+
+async def followup_candidates(resident, tasks, user):
+    pending = [task for task in tasks if task.status == 'pending' and task.announced_at is not None]
+    if not pending:
+        return []
+    chat = await Chats.get_chat_by_id(resident.chat_id)
+    if not chat:
+        return []
+    branch = conversation_branch(chat)
+    async with Chats._chat_transaction(resident.chat_id) as (db, current_chat):
+        if not current_chat:
+            return []
+        return await collect_followup_candidates(resident, pending, user, branch, db)
+
+
+async def collect_followup_candidates(resident, pending, user, branch, db):
+    from open_webui.models.users import Users
+
+    author_ids = {message.get('user_id') for message in branch if message.get('role') == 'user'}
+    authors = {author.id: author.name for author in await Users.get_users_by_user_ids(
+        [author_id for author_id in author_ids if author_id], db=db
+    )} if author_ids else {}
+    candidates = []
+    for previous in pending:
+        task = await db.get(CareTask, previous.id)
+        if not task or task.status != 'pending' or task.announced_at is None:
+            continue
+        marker = next((index for index in range(len(branch) - 1, -1, -1)
+                       if (branch[index].get('meta') or {}).get('care_task_id') == task.id), None)
+        if marker is None:
+            continue
+        dismissed = (await db.scalars(select(CareDocument).where(
+            CareDocument.resident_id == resident.id, CareDocument.kind == 'followup_candidate',
+            CareDocument.status == 'dismissed',
+            CareDocument.source['task_id'].as_string() == task.id,
+        ))).all()
+        ignored = {(message['id'], message['content'])
+                   for candidate in dismissed for message in candidate.source.get('messages', [])}
+        replies = []
+        for message in branch[marker + 1:]:
+            if (message.get('meta') or {}).get('care_task_id'):
+                break
+            text = message.get('content')
+            if message.get('role') == 'user' and isinstance(text, str) and text.strip():
+                if (message['id'], text) in ignored:
+                    continue
+                replies.append({
+                    'id': message['id'], 'content': text,
+                    'author_id': message.get('user_id'),
+                    'author': authors.get(message.get('user_id')) or '团队成员',
+                    'timestamp': message.get('timestamp'),
+                })
+        body = '\n\n'.join(message['content'] for message in replies)
+        # Longer conversations remain available in the thread and the existing feedback form.
+        if not body or len(body) > 10000:
+            continue
+        source = {'chat_id': resident.chat_id, 'task_id': task.id, 'task_revision': task.revision,
+                  'messages': replies}
+        fingerprint = digest(source)
+        query = select(CareDocument).where(
+            CareDocument.resident_id == resident.id, CareDocument.kind == 'followup_candidate',
+            CareDocument.input_digest == fingerprint,
+        )
+        candidate = await db.scalar(query)
+        if candidate is None:
+            now = int(time.time())
+            candidate = CareDocument(
+                id=str(uuid4()), resident_id=resident.id, kind='followup_candidate',
+                input_digest=fingerprint, source=source, status='proposed', body=body,
+                author_id=user.id, author_name=user.name, created_at=now, updated_at=now,
+            )
+            db.add(candidate)
+            await db.flush()
+        if candidate.status == 'proposed':
+            candidates.append({'id': candidate.id, 'task_id': task.id, 'body': candidate.body,
+                               'messages': candidate.source['messages']})
+    return candidates
+
+
 async def source_snapshot(resident, user_id):
     from open_webui.models.files import Files
     from open_webui.models.users import Users
@@ -119,20 +210,14 @@ async def source_snapshot(resident, user_id):
     chat = await Chats.get_chat_by_id(resident.chat_id)
     if not chat:
         raise HTTPException(409, '共享会话暂不可用')
-    history = (chat.chat or {}).get('history') or {}
-    messages = history.get('messages') or {}
-    branch, visited = [], set()
-    current = history.get('currentId')
-    while current in messages and current not in visited:
-        visited.add(current)
-        message = messages[current]
-        branch.append({
-            'id': current, 'role': message.get('role'), 'content': message.get('content', ''),
+    branch = [
+        {
+            'id': message['id'], 'role': message.get('role'), 'content': message.get('content', ''),
             'files': message.get('files') or [], 'timestamp': message.get('timestamp'),
             'author': (message.get('user') or {}).get('name'),
-        })
-        current = message.get('parentId')
-    branch.reverse()
+        }
+        for message in conversation_branch(chat)
+    ]
     source['history_scope'] = {'total_turns': len(branch), 'included_turns': min(24, len(branch))}
     source['recent_conversation'] = branch[-24:]
     # Include extracted source text, authorized through the shared chat's existing file rules.

@@ -42,6 +42,19 @@ export type CareSnapshot = {
 	documents: CareDocument[];
 	tasks: CareTask[];
 	server_time: number;
+	followup_candidates?: FollowupCandidate[];
+};
+export type FollowupCandidate = {
+	id: string;
+	task_id: string;
+	body: string;
+	messages: {
+		id: string;
+		content: string;
+		author: string;
+		author_id?: string;
+		timestamp: number;
+	}[];
 };
 export type TeamTask = CareTask & { resident_id: string; name: string; number: string };
 const path = (id: string) => '/care/' + encodeURIComponent(id);
@@ -69,11 +82,15 @@ export const updateCareTask = (
 	task: CareTask,
 	action: 'respond' | 'snooze' | 'cancel',
 	response: string,
-	next_at?: string
+	next_at?: string,
+	candidate_id?: string
 ) =>
 	hospitalRequest(path(id) + '/tasks/' + encodeURIComponent(task.id), 'POST', {
 		revision: task.revision,
 		action,
 		response,
-		next_at: next_at || null
+		next_at: next_at || null,
+		candidate_id
 	});
+export const dismissFollowupCandidate = (id: string, candidateId: string) =>
+	hospitalRequest(path(id) + '/candidates/' + encodeURIComponent(candidateId) + '/dismiss', 'POST');

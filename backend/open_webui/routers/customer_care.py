@@ -11,11 +11,11 @@ from sqlalchemy.exc import IntegrityError
 
 from open_webui.internal.db import get_async_db
 from open_webui.models.customer_care import CareDocument, CareState, CareTask
-from open_webui.models.chat_messages import ChatMessage
+from open_webui.models.chat_messages import ChatMessage, ChatMessages
 from open_webui.models.hospital import Resident, WORKSPACE_GROUP
 from open_webui.routers.hospital import get_resident, member
 from open_webui.utils.customer_care import (
-    FIELD_KEYS, catalogue, digest, document_card, generate_document, source_snapshot, task_card,
+    FIELD_KEYS, catalogue, digest, document_card, followup_candidates, generate_document, source_snapshot, task_card,
 )
 
 router = APIRouter()
@@ -49,6 +49,7 @@ class TaskAction(BaseModel):
     action: Literal['respond', 'snooze', 'cancel']
     response: str = Field(default='', max_length=10000)
     next_at: datetime | None = None
+    candidate_id: str | None = Field(default=None, max_length=80)
 
 
 def future(value):
@@ -99,6 +100,7 @@ async def read_care(resident_id: str, user=Depends(member)):
                                   .order_by(CareTask.created_at.desc(), CareTask.id.desc()).limit(50))).all()
         active = await db.get(CareDocument, state.active_plan_id) if state.active_plan_id else None
         has_history = bool(await db.scalar(select(ChatMessage.id).where(ChatMessage.chat_id == resident.chat_id).limit(1)))
+        candidates = await followup_candidates(resident, tasks, user)
         return {
             'revision': state.revision, 'intake': state.intake, 'catalogue': catalogue(),
             'active_plan_id': state.active_plan_id,
@@ -106,6 +108,7 @@ async def read_care(resident_id: str, user=Depends(member)):
             'has_context': bool(state.intake or resident.summary or has_history),
             'documents': [document_card(row) for row in documents],
             'tasks': [task_card(row) for row in tasks], 'server_time': int(time.time()),
+            'followup_candidates': candidates,
         }
 
 
@@ -228,12 +231,27 @@ async def act_on_task(resident_id: str, task_id: str, payload: TaskAction, user=
     if payload.action == 'respond' and not payload.response.strip():
         raise HTTPException(422, '请记录实际执行、变化或遇到的困难')
     async with get_async_db() as db:
-        await get_resident(db, resident_id)
+        resident = await get_resident(db, resident_id)
         task = await db.scalar(select(CareTask).where(
             CareTask.id == task_id, CareTask.resident_id == resident_id
         ))
         if not task:
             raise HTTPException(404, '未找到跟进事项')
+        candidate = None
+        if payload.candidate_id:
+            candidate = await db.scalar(select(CareDocument).where(
+                CareDocument.id == payload.candidate_id, CareDocument.resident_id == resident_id,
+                CareDocument.kind == 'followup_candidate', CareDocument.status == 'proposed',
+            ))
+            if (not candidate or payload.action != 'respond' or candidate.source.get('task_id') != task.id
+                    or candidate.source.get('task_revision') != task.revision):
+                raise HTTPException(409, '这段回复或跟进事项已有更新，请刷新后重新核对。')
+            originals = candidate.source['messages']
+            current = await ChatMessages.get_messages_map_by_message_ids(
+                resident.chat_id, [message['id'] for message in originals], db=db
+            )
+            if any(current.get(message['id'], {}).get('content') != message['content'] for message in originals):
+                raise HTTPException(409, '引用的聊天原文已修改或删除，请刷新后重新核对。')
         now = int(time.time())
         values = {'updated_at': now, 'revision': CareTask.revision + 1}
         if payload.action == 'snooze':
@@ -242,11 +260,23 @@ async def act_on_task(resident_id: str, task_id: str, payload: TaskAction, user=
             values.update(status='completed' if payload.action == 'respond' else 'cancelled',
                           response={'body': payload.response, 'author': user.name, 'recorded_at': now,
                                     'source': 'team_report', 'causal_claim': 'not_established'})
+        if candidate:
+            values['response'].update(
+                source='conversation_confirmed', candidate_id=candidate.id,
+                source_messages=candidate.source['messages'],
+                edited=payload.response != candidate.body,
+            )
         changed = await db.execute(update(CareTask).where(
             CareTask.id == task.id, CareTask.status == 'pending', CareTask.revision == payload.revision
         ).values(**values))
         if changed.rowcount != 1:
             raise HTTPException(409, '该事项已被其他成员处理，请刷新查看。当前输入仍保留。')
+        if candidate:
+            accepted = await db.execute(update(CareDocument).where(
+                CareDocument.id == candidate.id, CareDocument.status == 'proposed'
+            ).values(status='accepted', updated_at=now))
+            if accepted.rowcount != 1:
+                raise HTTPException(409, '这段回复已被其他成员处理，请刷新查看。')
         await db.execute(update(CareState).where(CareState.resident_id == resident_id)
                          .values(revision=CareState.revision + 1))
         if payload.action == 'respond' and next_at:
@@ -257,3 +287,26 @@ async def act_on_task(resident_id: str, task_id: str, payload: TaskAction, user=
             ))
         await db.commit()
     return {'saved': True}
+
+
+@router.post('/{resident_id}/candidates/{candidate_id}/dismiss')
+async def dismiss_candidate(resident_id: str, candidate_id: str, user=Depends(member)):
+    async with get_async_db() as db:
+        await get_resident(db, resident_id)
+        candidate = await db.scalar(select(CareDocument).where(
+            CareDocument.id == candidate_id, CareDocument.resident_id == resident_id,
+            CareDocument.kind == 'followup_candidate',
+        ))
+        if not candidate:
+            raise HTTPException(404, '未找到这段待核对的回复')
+        if candidate.status == 'accepted':
+            raise HTTPException(409, '这段回复已记录为跟进反馈')
+        if candidate.status == 'dismissed':
+            return {'dismissed': True}
+        changed = await db.execute(update(CareDocument).where(
+            CareDocument.id == candidate.id, CareDocument.status == 'proposed'
+        ).values(status='dismissed', updated_at=int(time.time())))
+        if changed.rowcount != 1:
+            raise HTTPException(409, '这段回复已被其他成员处理，请刷新查看。')
+        await db.commit()
+    return {'dismissed': True}

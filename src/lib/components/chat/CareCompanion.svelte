@@ -8,10 +8,12 @@
 		prepareCareDocument,
 		adoptCarePlan,
 		updateCareTask,
+		dismissFollowupCandidate,
 		type CareSnapshot,
 		type CareDocument,
 		type CareTask,
-		type IntakeAnswer
+		type IntakeAnswer,
+		type FollowupCandidate
 	} from '$lib/apis/customerCare';
 
 	export let residentId: string;
@@ -29,6 +31,7 @@
 	let intakeRevision = 1;
 	let selectedDocument: CareDocument | null = null;
 	let selectedTask: CareTask | null = null;
+	let sourceCandidate: FollowupCandidate | null = null;
 	let editedPlan = '';
 	let reviewed = false;
 	let followupAt = '';
@@ -43,6 +46,7 @@
 		.filter((task) => task.status === 'pending')
 		.sort((a, b) => a.due_at - b.due_at);
 	$: due = pending.find((task) => task.due_at <= (data?.server_time ?? 0));
+	$: dueCandidate = data?.followup_candidates?.find((candidate) => candidate.task_id === due?.id);
 	$: guidance = data?.documents.find(
 		(document) => document.kind === 'guidance' && document.source_revision === data?.revision
 	);
@@ -191,7 +195,9 @@
 
 	function openFollowup(task: CareTask) {
 		selectedTask = task;
-		response = '';
+		sourceCandidate =
+			data?.followup_candidates?.find((candidate) => candidate.task_id === task.id) ?? null;
+		response = sourceCandidate?.body ?? '';
 		nextAt = '';
 		error = '';
 		mode = 'followup';
@@ -207,16 +213,35 @@
 				selectedTask,
 				action,
 				response,
-				nextAt ? new Date(nextAt).toISOString() : undefined
+				nextAt ? new Date(nextAt).toISOString() : undefined,
+				action === 'respond' ? sourceCandidate?.id : undefined
 			);
 			await refresh();
 			mode = null;
 			notice =
-				action === 'respond' ? '执行反馈已保存，后续分析会沿用这次记录。' : '跟进安排已更新。';
+				action === 'respond'
+					? '已记录这次反馈，可以根据本次变化更新分析与方案。'
+					: '跟进安排已更新。';
 			if (action === 'respond') {
 				await prepareCareDocument(residentId, 'guidance');
 				await refresh();
 			}
+		} catch (value) {
+			error = message(value);
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function dismissReply() {
+		if (!sourceCandidate || busy) return;
+		busy = true;
+		error = '';
+		try {
+			await dismissFollowupCandidate(residentId, sourceCandidate.id);
+			await refresh();
+			mode = null;
+			notice = '这段回复继续保存在会话中。';
 		} catch (value) {
 			error = message(value);
 		} finally {
@@ -242,7 +267,8 @@
 	{:else if due}
 		<div class="actions">
 			<span class="muted">约定跟进 {formatDate(due.due_at)}</span>
-			<button class="emphasis" type="button" on:click={() => openFollowup(due)}>记录执行反馈</button
+			<button class="emphasis" type="button" on:click={() => openFollowup(due)}
+				>{dueCandidate ? '核对聊天回复' : '记录执行反馈'}</button
 			>
 		</div>
 	{:else if !data?.has_context}
@@ -445,6 +471,18 @@
 		{:else if mode === 'followup' && selectedTask}
 			<p>{selectedTask.question}</p>
 			<p class="muted">约定时间 {formatDate(selectedTask.due_at)}</p>
+			{#if sourceCandidate}
+				<p>已带入本次提醒之后的聊天回复，核对后可记录为执行反馈。</p>
+				<details>
+					<summary>查看引用的聊天原文</summary>
+					{#each sourceCandidate.messages as original (original.id)}
+						<article class="source-reply">
+							<small>{original.author} · {formatDate(original.timestamp)}</small>
+							<p>{original.content}</p>
+						</article>
+					{/each}
+				</details>
+			{/if}
 			<form on:submit|preventDefault={() => act('respond')}>
 				<label
 					>实际执行和变化<textarea
@@ -457,11 +495,16 @@
 				>
 				<label>下次跟进时间（可选）<input type="datetime-local" bind:value={nextAt} /></label>
 				<div class="form-actions">
+					{#if sourceCandidate}<button type="button" disabled={busy} on:click={dismissReply}
+							>暂不记录</button
+						>{/if}
 					<button type="button" disabled={busy || !nextAt} on:click={() => act('snooze')}
 						>改期提醒</button
 					>
 					<button type="button" disabled={busy} on:click={() => act('cancel')}>结束此项跟进</button>
-					<button type="submit" class="primary" disabled={busy}>保存反馈</button>
+					<button type="submit" class="primary" disabled={busy}
+						>{sourceCandidate ? '确认并记录反馈' : '保存反馈'}</button
+					>
 				</div>
 			</form>
 		{/if}
@@ -601,6 +644,15 @@
 		margin-top: 0.2rem;
 	}
 	.document {
+		overflow-wrap: anywhere;
+	}
+	.source-reply {
+		margin-top: 0.6rem;
+		padding: 0.6rem;
+		border-left: 2px solid #83a38e;
+	}
+	.source-reply p {
+		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
 	.error {
