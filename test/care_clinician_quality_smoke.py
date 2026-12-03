@@ -85,6 +85,21 @@ def verify(accounts, sessions, evidence):
         assert generated['status']=='ready', 'Formal analysis failed'
         body=generated['body']
         assert all(term in body for term in ('中医','康养','治疗')) and re.search(r'西医|现代医学',body)
+        admin=client.post('/api/v1/auths/signin',json={
+            'email':'admin@workspace-qa.example.invalid','password':accounts['admin'],
+        }).raise_for_status().json()
+        admin_headers={'Authorization':'Bearer '+admin['token']}
+        traces=client.get(path+'/diagnostics',headers=admin_headers).raise_for_status().json()['records']
+        providers=[item for item in traces if item['stage']=='provider']
+        clinical=[item for item in providers if item.get('task') in ('conversation','customer_care_wellness')]
+        assert clinical and all(item['master_prompt']['version']=='care-master-20261203-v2' and item['master_prompt']['present'] for item in clinical)
+        assert all(item['capture_complete'] for item in clinical)
+        assert any(item.get('context_inventory',{}).get('conversation_policy',{}).get('reply_intent')=='brief_update' for item in clinical)
+        formal=next(item for item in clinical if item.get('document_id')==document['id'])
+        payload=client.get(path+'/diagnostics/'+formal['id']+'/request',headers=admin_headers).raise_for_status().json()
+        snapshot=json.loads(payload['messages'][-1]['content'])
+        assert snapshot['care_prompt_contract']['version']=='care-master-20261203-v2'
+        assert snapshot['care_prompt_contract']['clinical_task_version']=='care-clinician-task-20261203-v2'
         results.append({'label':'formal_analysis_document','body':body,'characters':len(body)})
         if evidence: evidence.write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding='utf-8')
         print('PASS: concise questions, answered screening, complete clinical candidates, delta reply and durable three-part report',flush=True)
