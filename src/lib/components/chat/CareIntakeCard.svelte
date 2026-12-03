@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { createEventDispatcher, onMount } from 'svelte';
 	import { user } from '$lib/stores';
+	import CareResidenceField from './CareResidenceField.svelte';
 	import {
 		readCare,
 		saveIntake,
@@ -134,6 +135,12 @@
 
 	function answer(key: string, source = answers): IntakeAnswer {
 		return source[key] ?? { value: '', state: 'reported' };
+	}
+
+	function pickerDate(value: string) {
+		if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+		const date = new Date(value + 'T00:00:00Z');
+		return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : '';
 	}
 
 	function change(key: string, values: Partial<IntakeAnswer>) {
@@ -386,18 +393,45 @@
 										value={option.value}>{option.label}</option
 									>{/each}
 							</select>
+						{:else if field.key === 'profile.current_residence'}
+							<CareResidenceField
+								id={'intake-' + residentId + '-' + field.key}
+								value={displayAnswer(field, answers).value}
+								on:change={(event) => changeField(field, { value: event.detail })}
+							/>
+						{:else if field.key === 'profile.birth_date'}
+							<div class="birth-date-control">
+								<input
+									id={'intake-' + residentId + '-' + field.key}
+									value={displayAnswer(field, answers).value}
+									type="text"
+									maxlength="3000"
+									placeholder="YYYY-MM-DD，例如 1980-06-15"
+									on:input={(event) => changeField(field, { value: event.currentTarget.value })}
+								/>
+								<input
+									type="date"
+									class="calendar-picker"
+									aria-label="出生日期日历"
+									title="打开日历选择出生日期"
+									value={pickerDate(displayAnswer(field, answers).value)}
+									on:click={(event) => {
+										try {
+											event.currentTarget.showPicker?.();
+										} catch {
+											/* Native icon remains available. */
+										}
+									}}
+									on:input={(event) => changeField(field, { value: event.currentTarget.value })}
+								/>
+							</div>
 						{:else if field.key.startsWith('profile.')}
 							<input
 								id={'intake-' + residentId + '-' + field.key}
 								value={displayAnswer(field, answers).value}
-								type={field.key === 'profile.birth_date' &&
-								answer('profile.calendar_type', answers).value === 'solar'
-									? 'date'
-									: 'text'}
+								type="text"
 								maxlength="3000"
-								placeholder={field.key === 'profile.birth_date'
-									? '例如 1980-06-15'
-									: '记录已知情况'}
+								placeholder="记录已知情况"
 								on:input={(event) => changeField(field, { value: event.currentTarget.value })}
 							/>
 						{:else}
@@ -607,6 +641,22 @@
 		display: grid;
 		grid-template-columns: 1fr 1fr;
 		gap: 1rem;
+	}
+	.birth-date-control {
+		display: flex;
+		gap: 0.35rem;
+	}
+	.birth-date-control > input:first-child {
+		flex: 1;
+		min-width: 0;
+	}
+	.birth-date-control .calendar-picker {
+		flex: 0 0 2.75rem;
+		width: 2.75rem;
+		cursor: pointer;
+	}
+	.calendar-picker::-webkit-datetime-edit {
+		display: none;
 	}
 	.wide {
 		grid-column: 1 / -1;

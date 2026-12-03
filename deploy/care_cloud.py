@@ -71,16 +71,19 @@ def extract(archive, target):
         bundle.extractall(target)
 
 
-def healthy():
+def healthy(expected_commit=None):
     try:
+        if expected_commit is None:
+            manifest = ROOT / 'release.json'
+            expected_commit = json.loads(manifest.read_text())['commit'] if manifest.exists() else COMMIT
         info = json.loads(run('docker', 'inspect', CONTAINER))[0]
-        if not info['State']['Running'] or info['Config']['Labels'].get('vip.ican.care.release') != COMMIT:
+        if not info['State']['Running'] or info['Config']['Labels'].get('vip.ican.care.release') != expected_commit:
             return False
         with urlopen('http://127.0.0.1:' + str(PORT) + '/health', timeout=3) as response:
             if response.status != 200:
                 return False
         with urlopen('http://127.0.0.1:' + str(PORT) + '/_app/version.json', timeout=3) as response:
-            return json.load(response).get('version') == COMMIT
+            return json.load(response).get('version') == expected_commit
     except Exception:
         return False
 
@@ -179,7 +182,7 @@ def install():
         run(*args)
         checkpoint('container-created')
         for _ in range(90):
-            if healthy():
+            if healthy(COMMIT):
                 break
             time.sleep(2)
         else:
