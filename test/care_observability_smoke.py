@@ -79,6 +79,7 @@ def verify(origin, accounts):
         assert parsed, 'Missing extraction evidence for attached file'
         original = client.get(diag + '/' + parsed[0]['id'] + '/body', headers=headers['admin']).raise_for_status().text
         assert marker + '-FILE' in original
+        assert client.get('/static/care_diagnostics/events/' + latest['id'] + '.json').status_code == 404
         tools = [event for event in events if event['stage'] == 'tool.result']
         assert any(event.get('tool_name') == 'list_knowledge_bases' for event in tools), 'Requested tool was not executed'
         models = client.get('/api/models', headers=headers['doctor']).raise_for_status().json()['data']
@@ -90,7 +91,7 @@ def verify(origin, accounts):
               'file extraction; real tool result; streaming completion; plan-first policy; private diagnostics/brand alias')
     with synthetic_client(origin, timeout=30) as client:
         assert client.get('/api/v1/hospital/care/' + created_id + '/diagnostics', headers=headers['admin']).status_code == 404
-    return created_id
+    return {'resident_id': created_id, 'file_id': file_id}
 
 
 if __name__ == '__main__':
@@ -98,5 +99,5 @@ if __name__ == '__main__':
     parser.add_argument('--url', default='https://care.ican.vip')
     parser.add_argument('--accounts', type=Path, required=True)
     args = parser.parse_args()
-    identifier = verify(args.url, json.loads(args.accounts.read_text(encoding='utf-8')))
-    print('Synthetic case cleaned: ' + identifier)
+    identifiers = verify(args.url, json.loads(args.accounts.read_text(encoding='utf-8')))
+    print('Synthetic records cleaned: ' + json.dumps(identifiers))
