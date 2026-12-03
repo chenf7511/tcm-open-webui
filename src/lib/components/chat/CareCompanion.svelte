@@ -297,7 +297,7 @@
 
 <div class="companion" class:initial-hidden={inlineIntakeVisible && !error && !refreshError}>
 	<div class="companion-heading">
-		<strong>康养管家</strong>
+		<strong>中医辅助</strong>
 		<div class="actions">
 			{#if data?.has_unrecorded_conversation || latestRecord}
 				<button type="button" disabled={busy} on:click={() => openRecord()}
@@ -354,7 +354,7 @@
 	on:close={() => (mode = null)}
 	onRequestClose={() => (mode = null)}
 	size="lg"
-	ariaLabel="康养管家"
+	ariaLabel="中医辅助"
 >
 	<div class="care-sheet">
 		<header>
