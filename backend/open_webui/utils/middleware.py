@@ -2127,7 +2127,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
 
     payload_tools = form_data.get('tools', None)  # snapshot before filters
     form_data = apply_params_to_form_data(form_data, model)
-    log.debug('form_data: %s', form_data)
+    log.debug('Chat payload model=%s messages=%s', form_data.get('model'), len(form_data.get('messages', [])))
 
     # Guided regeneration: extract before it reaches the LLM provider
     regeneration_prompt = form_data.pop('regeneration_prompt', None)
@@ -2140,9 +2140,13 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     chat = await Chats.get_chat_metadata_by_id(chat_id) if is_saved_chat_id(chat_id) else None
     from open_webui.models.hospital import get_resident_context
 
-    resident_context = await get_resident_context(chat_id, user.id) if chat else None
+    resident_context = await get_resident_context(chat_id, user.id, diagnostics=metadata) if chat else None
     if resident_context:
         metadata['hospital_resident_chat'] = True
+        from open_webui.utils.care_trace import scope_for
+        metadata['care_turn_trace_id'] = str(uuid4())
+        metadata['care_http_request_id'] = getattr(request.state, 'audit_request_id', None)
+        metadata['_care_trace_scope'] = await scope_for(metadata, user)
     is_note_chat = bool(chat and (chat.meta or {}).get('internal') is True and (chat.meta or {}).get('type') == 'note')
     use_builtin_tools = is_note_chat or (
         bool(metadata.get('session_id'))
@@ -2216,6 +2220,12 @@ async def process_chat_payload(request, form_data, user, metadata, model):
 
     if regeneration_prompt:
         form_data['messages'].append({'role': 'user', 'content': regeneration_prompt})
+
+    if resident_context:
+        from open_webui.utils.care_trace import event
+        metadata['care_history_message_count'] = len(form_data.get('messages', []))
+        await event(metadata, 'history.loaded', {'messages': form_data.get('messages', [])},
+                    history_source='server_chat_store' if user_message_id else 'request')
 
     filter_functions = (
         await get_filter_functions(request, model, metadata.get('filter_ids', [])) if ENABLE_FUNCTIONS else []
@@ -3099,6 +3109,21 @@ async def process_chat_payload(request, form_data, user, metadata, model):
         )
     metadata['initial_output'] = initial_output
 
+    if resident_context:
+        metadata['care_context_inventory'] = {
+            'history_before_compaction': metadata.get('care_history_message_count'),
+            'messages_after_preparation': len(form_data.get('messages', [])),
+            'context_summary_applied': bool(context_summary),
+            'tools_available': sorted(metadata.get('tools') or {}),
+            'files': [{'id': item.get('id'), 'type': item.get('type')} for item in (metadata.get('files') or []) if isinstance(item, dict)],
+            'methodology_expected': True,
+            'skills_activated': sorted(activated_skill_ids & resolved_skill_ids),
+            'skill_tools_enabled': skill_tools_enabled,
+            'master_prompt': metadata.get('care_master_prompt'),
+            'conversation_policy': metadata.get('care_conversation_policy'),
+        }
+        await event(metadata, 'context.prepared', {'messages': form_data.get('messages', [])},
+                    inventory=metadata['care_context_inventory'])
     return form_data, metadata, events, False
 
 
@@ -3227,7 +3252,9 @@ async def build_chat_response_context(request, form_data, user, model, metadata,
 
 async def execute_tool_call(form_data, metadata, event_caller, tool_call, history=None):
     """Execute a resolved call; resumed approvals use the same validation and loop policy."""
+    from open_webui.utils.care_trace import event
     name = tool_call.get('name', '')
+    await event(metadata, 'tool.request', {'arguments': tool_call.get('arguments')}, tool_name=name)
     tool = metadata.get('tools', {}).get(name)
     error = (
         prepare_tool_call(
@@ -3244,6 +3271,7 @@ async def execute_tool_call(form_data, metadata, event_caller, tool_call, histor
         history.append(tool_call)
     tool_call['status'] = 'failed' if error else 'in_progress'
     if error:
+        await event(metadata, 'tool.blocked', {'error': error}, tool_name=name, tool_status='failed')
         return {}, error, None, None
     params = JSONCodec.loads(tool_call['arguments'])
     if name == 'display_file' and (
@@ -3254,6 +3282,7 @@ async def execute_tool_call(form_data, metadata, event_caller, tool_call, histor
             tool = tool['file_tool']
         elif tool.get('type') == 'terminal':
             tool_call['status'] = 'failed'
+            await event(metadata, 'tool.blocked', {'error': 'Uploaded file display is not available'}, tool_name=name, tool_status='failed')
             return params, 'Error: Uploaded file display is not available.', None, None
     tool_type = tool.get('type', '')
     if tool_type != 'mcp':
@@ -3267,6 +3296,7 @@ async def execute_tool_call(form_data, metadata, event_caller, tool_call, histor
         and metadata.get('params', {}).get('function_calling') != 'legacy'
     ):
         tool_call['status'] = 'pending'
+        await event(metadata, 'tool.approval', {'arguments': params}, tool_name=name, tool_status='pending')
         raise ToolApprovalRequired
     try:
         if requires_approval and (
@@ -3280,6 +3310,7 @@ async def execute_tool_call(form_data, metadata, event_caller, tool_call, histor
             is not True
         ):
             tool_call['status'] = 'failed'
+            await event(metadata, 'tool.blocked', {'error': 'tool call was not approved'}, tool_name=name, tool_status='failed')
             return params, 'Error: tool call was not approved.', tool, tool_type
 
         tool_call['started_at'] = time.time()
@@ -3299,6 +3330,9 @@ async def execute_tool_call(form_data, metadata, event_caller, tool_call, histor
     except Exception as e:
         result = {'error': str(e)}
     tool_call['status'] = 'failed' if _is_tool_result_error(result) else 'completed'
+    await event(metadata, 'tool.result', {'arguments': params, 'result': result},
+                tool_name=name, tool_type=tool_type, tool_status=tool_call['status'],
+                duration=tool_call.get('duration'))
     return params, result, tool, tool_type
 
 

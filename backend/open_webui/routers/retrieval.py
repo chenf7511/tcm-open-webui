@@ -1811,7 +1811,12 @@ async def index_file(
                     ]
                 text_content = ' '.join([doc.page_content for doc in docs])
 
-            log.debug('text_content: %s', text_content)
+            log.debug('Extracted file=%s characters=%s', file.id, len(text_content))
+            from open_webui.utils.care_trace import file_event
+            await file_event(user, file.id, 'file.extracted', text_content,
+                             engine=config.get('rag.content_extraction_engine') or 'default',
+                             content_type=(file.meta or {}).get('content_type'),
+                             characters=len(text_content))
             await Files.update_file_data_by_id(
                 file.id,
                 {'content': text_content},
@@ -1895,6 +1900,8 @@ async def index_file(
         except Exception as e:
             log.exception(e)
             error = ERROR_MESSAGES.PANDOC_NOT_INSTALLED if 'No pandoc was found' in str(e) else str(e)
+            from open_webui.utils.care_trace import file_event
+            await file_event(user, file.id, 'file.extraction_failed', error, exception_type=type(e).__name__)
             # Fresh session for error status update.
             async with get_async_db() as session:
                 await Files.update_file_data_by_id(

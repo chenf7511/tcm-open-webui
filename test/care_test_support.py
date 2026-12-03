@@ -11,6 +11,7 @@ class SyntheticClient(httpx.Client):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.created_cases = {}
+        self.created_files = {}
 
     def request(self, method, url, **kwargs):
         response = super().request(method, url, **kwargs)
@@ -19,6 +20,10 @@ class SyntheticClient(httpx.Client):
             if result.get('created') and result.get('resident'):
                 row = result['resident']
                 self.created_cases[row['id']] = (row['number'], response.request.headers.get('Authorization'))
+        if response.request.method == 'POST' and response.request.url.path == '/api/v1/files/' and response.is_success:
+            result = response.json()
+            if result.get('id'):
+                self.created_files[result['id']] = response.request.headers.get('Authorization')
         return response
 
     def recycle_created(self):
@@ -45,6 +50,16 @@ class SyntheticClient(httpx.Client):
                 }).raise_for_status()
             except Exception as error:
                 failures.append(resident_id + ':' + type(error).__name__)
+        for file_id, authorization in self.created_files.items():
+            try:
+                path = '/api/v1/files/' + file_id
+                response = super().request('GET', path, headers={'Authorization': authorization})
+                if response.status_code == 404:
+                    continue
+                response.raise_for_status()
+                super().request('DELETE', path, headers={'Authorization': authorization}).raise_for_status()
+            except Exception as error:
+                failures.append(file_id + ':' + type(error).__name__)
         return failures
 
 

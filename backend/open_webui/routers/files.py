@@ -274,6 +274,9 @@ async def process_uploaded_file(
 
         except Exception as e:
             log.error(f'Error processing file: {file_item.id}')
+            from open_webui.utils.care_trace import file_event
+            await file_event(user, file_item.id, 'file.processing_failed',
+                             str(e.detail) if hasattr(e, 'detail') else str(e), exception_type=type(e).__name__)
             await Files.update_file_data_by_id(
                 file_item.id,
                 {
@@ -1083,6 +1086,9 @@ async def delete_file_by_id(
         result = await Files.delete_file_by_id(id, db=db)
         if result:
             try:
+                from open_webui.utils.care_trace import has_storage, purge as purge_diagnostics
+                if has_storage():
+                    await asyncio.to_thread(purge_diagnostics, 'file_id', id)
                 await asyncio.to_thread(Storage.delete_file, file.path)
                 await ASYNC_VECTOR_DB_CLIENT.delete(collection_name=f'file-{id}')
             except Exception as e:

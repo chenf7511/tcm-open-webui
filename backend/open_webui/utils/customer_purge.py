@@ -235,6 +235,16 @@ async def process_file_cleanup(*, request_id=None, limit=5):
     from open_webui.storage.provider import Storage
 
     now = int(time.time())
+    from open_webui.utils.care_trace import has_storage as diagnostics_present, purge as purge_diagnostics
+    if diagnostics_present():
+        async with get_async_db() as db:
+            receipts = (await db.scalars(select(PurgeReceipt.record_ids))).all()
+        for record_ids in receipts:
+            for resident_id in record_ids:
+                try:
+                    await asyncio.to_thread(purge_diagnostics, 'resident_id', resident_id)
+                except Exception as error:
+                    log.error('Private diagnostic cleanup will retry (%s)', type(error).__name__)
     async with get_async_db() as db:
         query = select(PurgeFileJob.id).where(PurgeFileJob.next_attempt_at <= now)
         if request_id:
@@ -261,6 +271,8 @@ async def process_file_cleanup(*, request_id=None, limit=5):
             await ASYNC_VECTOR_DB_CLIENT.delete(collection_name='file-' + fid)
             if path:
                 await asyncio.to_thread(Storage.delete_file, path)
+            if diagnostics_present():
+                await asyncio.to_thread(purge_diagnostics, 'file_id', fid)
             async with get_async_db() as db:
                 await db.execute(delete(PurgeFileJob).where(PurgeFileJob.id == fid))
                 await db.commit()

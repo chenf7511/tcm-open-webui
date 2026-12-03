@@ -1,10 +1,11 @@
 import json
+import asyncio
 import time
 from datetime import datetime
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -12,7 +13,8 @@ from sqlalchemy.exc import IntegrityError
 from open_webui.internal.db import get_async_db
 from open_webui.models.customer_care import CareDocument, CareState, CareTask
 from open_webui.models.chat_messages import ChatMessage, ChatMessages
-from open_webui.models.hospital import Resident, WORKSPACE_GROUP
+from open_webui.models.hospital import Resident, WORKSPACE_GROUP, WORKSPACE_OWNER, is_workspace_member
+from open_webui.utils.auth import get_admin_user
 from open_webui.routers.hospital import get_resident, member
 from open_webui.utils.customer_care import (
     FIELD_KEYS, catalogue, digest, document_card, followup_candidates, generate_document, source_snapshot,
@@ -21,6 +23,44 @@ from open_webui.utils.customer_care import (
 )
 
 router = APIRouter()
+
+
+async def diagnostic_access(resident_id, user):
+    if user.id != WORKSPACE_OWNER and not await is_workspace_member(user.id):
+        raise HTTPException(404, '未找到诊断记录')
+    async with get_async_db() as db:
+        resident = await db.get(Resident, resident_id)
+        if not resident or resident.group_id != WORKSPACE_GROUP:
+            raise HTTPException(404, '未找到诊断记录')
+        rows = (await db.scalars(select(ChatMessage.files).where(ChatMessage.chat_id == resident.chat_id))).all()
+        files = {item['id'] for row in rows for item in row or [] if isinstance(item, dict) and item.get('id')}
+    return files
+
+
+@router.get('/{resident_id}/diagnostics')
+async def diagnostics(resident_id: str, limit: int = Query(100, ge=1, le=1000),
+                      before: float | None = None, user=Depends(get_admin_user)):
+    from open_webui.utils.care_trace import enabled, has_storage, read_events
+    files = await diagnostic_access(resident_id, user)
+    entries = await asyncio.to_thread(read_events, resident_id, limit, before, files) if has_storage() else []
+    return {'enabled': enabled(), 'records': entries, 'next_before': entries[-1]['created_at'] if len(entries) == limit else None}
+
+
+@router.get('/{resident_id}/diagnostics/{trace_id}/{part}')
+async def diagnostic_body(resident_id: str, trace_id: str, part: Literal['request', 'response', 'body'],
+                          user=Depends(get_admin_user)):
+    from open_webui.utils.care_trace import has_storage, read_events, read_blob
+    files = await diagnostic_access(resident_id, user)
+    entries = await asyncio.to_thread(read_events, resident_id, 100000, None, files) if has_storage() else []
+    record = next((item for item in entries if item['id'] == trace_id), None)
+    if record is None or not record.get(part):
+        raise HTTPException(404, '未找到该段诊断正文')
+    try:
+        body = await asyncio.to_thread(read_blob, record[part]['sha256'])
+    except (OSError, ValueError):
+        raise HTTPException(409, '诊断正文无法通过完整性校验')
+    return Response(body, media_type='application/octet-stream', headers={'Cache-Control': 'no-store',
+                    'Content-Disposition': f'attachment; filename="{trace_id}-{part}.txt"'})
 
 
 class Answer(BaseModel):
