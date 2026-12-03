@@ -1,9 +1,9 @@
 <OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/" xmlns:moz="http://www.mozilla.org/2006/browser/search/">
 <!-- LICENSE covers this Open WebUI search identifier. Do not alter, remove, obscure, or replace it except as LICENSE permits: https://docs.openwebui.com/license. -->
-<ShortName>Open WebUI</ShortName>
-<Description>Search Open WebUI</Description>
+<ShortName>岐元中医智能体</ShortName>
+<Description>搜索岐元健康档案与对话</Description>
 <InputEncoding>UTF-8</InputEncoding>
-<Image width="16" height="16" type="image/x-icon">http://localhost:5137/favicon.png</Image>
-<Url type="text/html" method="get" template="http://localhost:5137/?q={searchTerms}"/>
-<moz:SearchForm>http://localhost:5137</moz:SearchForm>
+<Image width="16" height="16" type="image/x-icon">https://care.ican.vip/favicon.png</Image>
+<Url type="text/html" method="get" template="https://care.ican.vip/?q={searchTerms}"/>
+<moz:SearchForm>https://care.ican.vip</moz:SearchForm>
 </OpenSearchDescription>

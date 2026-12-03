@@ -10,6 +10,7 @@
 	import { startCareConversation } from '$lib/apis/customerCare';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import { models, user } from '$lib/stores';
+	import { APP_NAME } from '$lib/constants';
 	import {
 		searchResidents,
 		readResident,
@@ -358,7 +359,7 @@
 	}
 </script>
 
-<svelte:head><title>客户工作台 · Open WebUI</title></svelte:head>
+<svelte:head><title>客户工作台 · {APP_NAME}</title></svelte:head>
 
 <div class="care-shell">
 	{#if mobileDirectory}
@@ -370,9 +371,9 @@
 		></button>
 	{/if}
 	<aside class:mobile-open={mobileDirectory} aria-label="客户目录">
-		<a href="/?general=1" class="brand" aria-label="返回 Open WebUI">
-			<img src="/static/favicon.png" alt="" />
-			<span>Open WebUI</span>
+		<a href="/care" class="brand" aria-label={'返回' + APP_NAME}>
+			<img src="/brand/qiyuan.svg" alt="" />
+			<span>{APP_NAME}</span>
 		</a>
 
 		<div class="directory-heading">
