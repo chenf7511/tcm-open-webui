@@ -29,7 +29,7 @@ try {
     });
   }
   await writeFile(temporary, JSON.stringify(sessions), { mode: 0o600 });
-  const args = ['test/care_observability_smoke.py', '--accounts', accountsPath, '--sessions', temporary];
+  const args = [process.env.CARE_SMOKE_SCRIPT || 'test/care_observability_smoke.py', '--accounts', accountsPath, '--sessions', temporary];
   if (evidencePath) args.push('--evidence', evidencePath);
   const code = await new Promise((resolve, reject) => {
     const child = spawn(process.env.CARE_TEST_PYTHON || 'python', args, { stdio: 'inherit' });

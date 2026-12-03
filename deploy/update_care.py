@@ -22,6 +22,8 @@ cloud = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cloud)
 run = cloud.run
 front, backend, front_sha, backend_sha = sys.argv[1:5]
+expected_front = sys.argv[5] if len(sys.argv) > 5 else '214d6ec84ed3a59058238eabd96ffc87a2fea14f'
+expected_backend = sys.argv[6] if len(sys.argv) > 6 else None
 assert all(re.fullmatch('[0-9a-f]{40}', value) for value in (front, backend))
 assert all(re.fullmatch('[0-9a-f]{64}', value) for value in (front_sha, backend_sha))
 archives = [(ROOT / ('care-frontend-' + front[:7] + '.tar.gz'), front_sha),
@@ -33,7 +35,8 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     manifest_path = ROOT / 'release.json'
     previous = json.loads(manifest_path.read_text())
-    assert previous['commit'] == '214d6ec84ed3a59058238eabd96ffc87a2fea14f', 'Unexpected deployed revision'
+    assert previous['commit'] == expected_front, 'Unexpected deployed frontend revision'
+    assert expected_backend is None or previous['backend_commit'] == expected_backend, 'Unexpected deployed backend revision'
     assert cloud.healthy(), 'Existing care instance is not healthy'
     info = json.loads(run('docker', 'inspect', cloud.CONTAINER))[0]
     expected_pid = run('systemctl', 'show', 'tcm-agent.service', '-p', 'MainPID')
@@ -57,7 +60,7 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
     original_env = env_path.read_text()
     cloud.private_file(ROOT / 'backups' / ('release-before-' + stamp + '.json'), json.dumps(previous, indent=2))
     cloud.private_file(ROOT / 'backups' / ('env-before-' + stamp), original_env)
-    model_id, alias = 'deepseek-v4.1-flash-1017', '岐元·康养管家'
+    model_id, alias = 'deepseek-v4.1-flash-1017', '岐元·中医辅助'
     avatar = 'data:image/png;base64,' + base64.b64encode((release / 'frontend/static/favicon.png').read_bytes()).decode()
     original_model = None
     brand_updated_at = int(time.time())
@@ -127,7 +130,8 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
                    'retained_previous_immutable_assets': retained,
                    'snapshot_before_update': before, 'snapshot_after_update': after,
                    'snapshot_preserved_at_activation': before == after,
-                   'master_prompt_version': 'care-master-20261203-v1', 'diagnostics_enabled': True}
+                   'master_prompt_version': json.loads((release / 'source/backend/open_webui/utils/customer_care_system.json').read_text())['version'],
+                   'diagnostics_enabled': True}
         staged = ROOT / 'release.next.json'
         cloud.private_file(staged, json.dumps(current, indent=2))
         staged.replace(manifest_path)

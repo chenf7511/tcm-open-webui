@@ -179,7 +179,7 @@ async def start_conversation(resident):
         await ChatMessages.upsert_message(message_id, resident.chat_id, WORKSPACE_OWNER, {
             'id': message_id, 'role': 'assistant', 'parentId': None, 'childrenIds': [],
             'content': introduction + '\n\n已有档案、检查报告或用药资料可以直接上传；不清楚的内容可以稍后补充。',
-            'done': True, 'timestamp': now, 'modelName': '康养管家',
+            'done': True, 'timestamp': now, 'modelName': '中医辅助',
             'meta': {'source': 'care_introduction'},
         }, db=db)
         chat.current_message_id, chat.updated_at = message_id, now
@@ -304,6 +304,7 @@ async def source_snapshot(resident, user_id):
             'feedback': [{'author': item.author_name, 'body': item.body, 'time': item.created_at} for item in feedback],
             'methodology_version': BASELINE['methodology_version'],
             'methodology_digest': BASELINE['methodology_digest'],
+            'care_prompt_contract': master_evidence('wellness'),
             'reasoning_framework': BASELINE['reasoning_framework'],
         }
     chat = await Chats.get_chat_by_id(resident.chat_id)
@@ -317,7 +318,7 @@ async def source_snapshot(resident, user_id):
             'id': message['id'], 'role': message.get('role'), 'content': message.get('content', ''),
             'files': message.get('files') or [], 'timestamp': message.get('timestamp'),
             'author_id': message.get('user_id'),
-            'author': authors.get(message.get('user_id')) if message.get('role') == 'user' else '康养管家',
+            'author': authors.get(message.get('user_id')) if message.get('role') == 'user' else '中医辅助',
         }
         for message in raw_branch
     ]
@@ -368,15 +369,15 @@ def generation_prompt(kind):
             '末尾用一句话提示下一项值得了解的信息，不要求填齐问卷。'
         )
     return role + (
-        '请形成可由团队审阅的健康分析与康养方案草稿，使用完整可读的 Markdown 正文。'
-        '按客户目标说明已知情况、证据与缺口，必要时分别给出中医辨证及西医诊断或鉴别的参考判断。'
-        '资料不足时说明下一项值得补充的信息，并给出当前证据允许的生活方式建议。'
-        '康养建议需具体、少量、可执行，注明适用前提、监测、停止条件和建议的跟进时点。'
-        '药物处方、剂量或侵入性治疗留给具备资质的专业人员。不要把它们列入可自行执行的康养任务。'
-        '不声称草稿已经专业确认、被客户采用或产生疗效。没有疾病证据时围绕健康目标展开。'
-        '以下内容来自岐元笔记的版本化方法论，保留其观察和证据边界原则。'
-        '其中的 JSON、schema、字段名是原系统的表达约定，本次使用自然正文，不要求填齐字段。'
-        '不展示内部逐步推理过程，只给可复核的依据和结论。'
+        '本次是供医护团队审阅的完整分析与方案，充分展开主提示词中的三类临床任务，使用可读Markdown正文。'
+        '分清中西医诊断与鉴别、可执行康养安排、医生参考的治疗辅助三部分；不是继续引导补问的短回复。'
+        '已有事实支持初步诊断或有条件治疗候选时直接给出，不要求先取得全部舌脉、检查或执行批准。'
+        '康养部分写明日程、具体动作/数量、频次、周期、观察指标、停止条件与复评。'
+        '治疗辅助写出有依据的具体候选及成立条件，不能只写面诊后由医生决定；不把它混入可自行执行的康养任务。'
+        '若确无依据提出某项诊断或治疗，说明该项关键缺口及补充后怎样继续，不编造证型、方药剂量或出处。'
+        '本报告中的治疗内容始终为医生参考草稿；本工作区的康养采用操作不签署处方或授予治疗执行许可。'
+        '资料来源、未知与自述否认按输入保留。草稿未审阅、未采用的说明只在需要处简短写一次。'
+        '无需JSON或十辨机械分章；完整正文不做格式重试，不展示内部逐步推理。'
     )
 
 
@@ -523,7 +524,7 @@ async def dispatch_due_followups(app):
             await ChatMessages.upsert_message(message_id, chat_id, WORKSPACE_OWNER, {
                 'id': message_id, 'role': 'assistant', 'content': '到了约定的跟进时间。\n\n' + task.question,
                 'parentId': parent_id, 'childrenIds': [], 'done': True, 'timestamp': now,
-                'modelName': '康养管家', 'meta': {'care_task_id': task_id, 'source': 'scheduled_followup'},
+                'modelName': '中医辅助', 'meta': {'care_task_id': task_id, 'source': 'scheduled_followup'},
             }, db=db)
             chat.current_message_id = message_id
             chat.updated_at = now

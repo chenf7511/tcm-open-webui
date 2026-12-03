@@ -113,7 +113,7 @@ def verify(origin, accounts, evidence=None, sessions=None):
         if sessions:
             assert any(event.get('tool_name') == 'list_knowledge_bases' for event in tools), 'Requested tool was not executed'
         models = client.get('/api/models', headers=headers['doctor']).raise_for_status().json()['data']
-        assert next(item for item in models if item['id'] == 'deepseek-v4.1-flash-1017')['name'] == '岐元·康养管家'
+        assert next(item for item in models if item['id'] == 'deepseek-v4.1-flash-1017')['name'] == '岐元·中医辅助'
         avatar = client.get('/api/v1/models/model/profile/image', params={'id': 'deepseek-v4.1-flash-1017'},
                             headers=headers['doctor']).raise_for_status()
         assert avatar.headers['content-type'].startswith('image/png')
