@@ -17,7 +17,8 @@
 | 持久资料 | `/root/customer-care-preview/data` |
 | 向量库 | `hospital-eval-pgvector` 容器内的 `customer_care_preview` 数据库 |
 | 反向代理片段 | `/etc/caddy/customer-care-preview.caddy` |
-| 应用源提交 | `541b15ad6865e0ad4b48c068f0603899ca8fdbf1` |
+| 当前前端源提交 | `214d6ec84ed3a59058238eabd96ffc87a2fea14f` |
+| 后台源提交 | `541b15ad6865e0ad4b48c068f0603899ca8fdbf1`，后台代码与当前提交一致 |
 | 基础镜像 | `sha256:ac84352b677ab62ebcd82b0c514eb285020c68389b1cd81f9672de10dd87cec6` |
 
 前后端以同源方式提供。代码和前端构建挂载为只读；数据、上传文件及可写静态资源写入独立数据目录。CPU 上限 0.6 核，内存 650 MiB、内存加交换上限 1000 MiB，日志轮转为 5 MiB × 3。systemd、Docker、Caddy 均已启用自动启动；PostgreSQL 容器具有重启策略。应用和向量数据库仍与其他试用应用共用主机及向量库容器，并非独占虚拟机。
@@ -33,6 +34,12 @@
 所有密钥及账号保留在仅主机可读文件中，不写入仓库和此文档。
 
 ## 构建产物
+
+2026-12-03 10:22（北京时间）完成日期与常居地控件的前端更新。当前前端目录为 `/root/customer-care-preview/releases/214d6ec/frontend`，包 `care-frontend-214d6ec.tar.gz` 大小 84,166,760 字节，SHA-256 为 `e34bf898a90cad391e142d845cd6cbaff29e75fb917a78586e6bf65a43b050be`。复用同一后台、数据、上传目录和向量库；切换前后 12 张业务表摘要一致。旧容器 `customer-care-preview-previous-20261203022203` 已停止并设置 `restart=no`，可用于回退；保留 388 个旧版不可变资源，保护已经打开的页面。当前主服务仍自动启动。
+
+更新由服务器独立单元 `customer-care-preview-frontend-update-214d6ec.service` 执行并成功结束，不依赖本机 SSH 保持连接。主机脚本为 `/root/customer-care-preview/update_care_frontend.py`，发布清单及切换前备份位于原根目录与 `backups`。健康校验跟随当前发布清单中的提交，首次安装仍校验固定初始提交。验证详见[日期与常居地控件修正](../testing/intake-date-residence-20261203.md)。
+
+以下为首次云端部署时的构建记录：
 
 本地使用 Node 22 完成 `scripts/prepare-pyodide.js` 和 Vite 正式构建，避免在小内存云主机编译。应用源为上述提交；构建过程将 Pyodide 的 XlsxWriter 离线包锁定为 3.3.5，更新后的锁文件随运维代码保存。产物以 SHA-256 校验为准：
 
