@@ -118,7 +118,7 @@ def verify(origin, accounts, evidence=None, sessions=None):
                             headers=headers['doctor']).raise_for_status()
         assert avatar.headers['content-type'].startswith('image/png')
         print('PASS: three real model turns; shared doctor/nurse history; master/methodology actual presence; '
-              'file extraction; real tool result; streaming completion; plan-first policy; private diagnostics/brand alias')
+              'file extraction; tool results=' + str(len(tools)) + '; streaming completion; plan-first policy; private diagnostics/brand alias')
     with synthetic_client(origin, timeout=30) as client:
         assert client.get('/api/v1/hospital/care/' + created_id + '/diagnostics', headers=headers['admin']).status_code == 404
     return {'resident_id': created_id, 'file_id': file_id}
