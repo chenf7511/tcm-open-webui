@@ -120,6 +120,7 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
         assert expected_pid == run('systemctl', 'show', 'tcm-agent.service', '-p', 'MainPID')
         after = cloud.snapshot(ROOT / 'data/webui.db')
         current = {**previous, 'commit': front, 'backend_commit': backend,
+                   'frontend_sha256': front_sha, 'backend_sha256': backend_sha,
                    'artifacts': {path.name: checksum for path, checksum in archives},
                    'frontend_release': str(release / 'frontend'), 'backend_release': str(release / 'source'),
                    'previous_container': old_name, 'activated_at_utc': stamp,
