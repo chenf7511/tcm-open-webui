@@ -256,6 +256,7 @@ def route_locked(primary=False):
     hosts = DOMAIN + ', ' + ALIAS if primary else ALIAS
     fragment.write_text(marker + hosts + ' {\n'
                         '    tls {\n        alpn http/1.1\n    }\n    header -Alt-Svc\n'
+                        '    redir / /care 302\n'
                         '    reverse_proxy 127.0.0.1:' + str(PORT) + '\n    encode gzip\n'
                         '    header X-Robots-Tag "noindex, nofollow, noarchive"\n'
                         '    header X-Content-Type-Options nosniff\n}\n')

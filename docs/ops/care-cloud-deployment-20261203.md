@@ -1,8 +1,8 @@
 # 客户工作台独立云端试用 · 2026-12-03
 
-当前入口：<https://care-preview.39.96.116.122.nip.io/care>。
+正式试用入口：<https://care.ican.vip/care>。访问域名首页会自动进入 `/care`；原临时入口 <https://care-preview.39.96.116.122.nip.io/care> 继续保留。
 
-该入口直接访问阿里云服务器，不依赖 Windows、Vite、5173 端口或本地 SSH 隧道。沿用原试用账号和密码，注册入口关闭。自有域名 `care.ican.vip` 尚未开通，需在 `ican.vip` DNS 中添加 `care` 的 A 记录，值为 `39.96.116.122`，然后执行下述域名启用命令。临时入口已经具有有效 HTTPS。
+该入口直接访问阿里云服务器，不依赖 Windows、Vite、5173 端口或本地 SSH 隧道。沿用原试用账号和密码，注册入口关闭。用户已添加 `care` 的 A 记录，值为 `39.96.116.122`；北京时间 2026-12-03 09:01 完成主域名绑定，HTTPS 证书校验、应用版本、健康检查和 HTTP 转 HTTPS 验证通过。原岐元笔记健康检查及进程状态正常。
 
 ## 服务与数据边界
 
@@ -53,6 +53,7 @@
 - 浏览器直接建立 `wss://…/ws/socket.io/?EIO=4&transport=websocket` 连接并取得 Engine.IO 握手。此部署仅启用 WebSocket 传输，polling 请求返回 `Invalid transport` 属于预期配置。
 - 单独重启新容器后，公网健康检查、业务数据摘要、权限及模型请求重新验证通过。未重启整台云主机。
 - 原岐元笔记公网健康检查通过，进程未重启，原 Caddy 站点文本保留。
+- 自有域名 `care.ican.vip` 的 A 记录生效，主机及客户端 HTTPS 校验通过；浏览器加载登录页和资源正常。访问 HTTP 会跳转到 HTTPS，域名首页进入客户工作台。域名绑定只平滑重载 Caddy，没有重启应用。
 
 公网验证脚本副本为 `/root/hospital-workspace-qa-20261201/care_cloud_verify.py`。其中迁移摘要核对仅适用于尚无真实新写入的迁移验收阶段；后续正常使用导致摘要变化，不能据此判为数据损坏。卡片回归脚本为仓库 `test/first_intake_cards_smoke.py`，账号路径应指向主机私有文件。
 
@@ -67,7 +68,7 @@ docker logs --tail 60 customer-care-preview
 curl -fsS https://care-preview.39.96.116.122.nip.io/health
 ```
 
-DNS 就绪后，将仓库脚本复制到主机并执行：
+当前域名已启用。将来需要重新应用此域名路由时，可将仓库脚本复制到主机并执行：
 
 ```sh
 /usr/bin/python3.11 /root/hospital-workspace-qa-20261201/care_cloud.py --apply --route --primary
