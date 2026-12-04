@@ -85,7 +85,9 @@ try {
 		(url) =>
 			url.pathname === '/care' && url.searchParams.get('hospital') === fixture.hospital_ids[0]
 	);
-	await page.getByRole('button', { name: '账号菜单', exact: true }).waitFor({ state: 'attached' });
+	await page.getByRole('button', { name: '打开客户目录', exact: true }).click();
+	await page.getByRole('button', { name: '账号菜单', exact: true }).waitFor({ state: 'visible' });
+	await page.getByRole('link', { name: '平台管理 · 全部机构与账号', exact: true }).waitFor({ state: 'visible' });
 	assert.equal(verifyCount, 1);
 	assert.deepEqual(errors, []);
 	console.log(
