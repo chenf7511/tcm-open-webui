@@ -117,8 +117,12 @@
 
 	async function initialise() {
 		await refresh();
-		if (!destroyed && data?.has_context && (data.collection?.completed || data.active_plan)
-			&& (!data.has_legacy_sources || data.has_live_conversation)) {
+		if (
+			!destroyed &&
+			data?.has_context &&
+			(data.collection?.completed || data.active_plan) &&
+			(!data.has_legacy_sources || data.has_live_conversation)
+		) {
 			try {
 				await prepareCareDocument(residentId, 'guidance');
 				if (!destroyed) await refresh();
@@ -300,6 +304,14 @@
 	<div class="companion-heading">
 		<strong>中医辅助</strong>
 		<div class="actions">
+			{#if data?.has_legacy_sources}
+				<button
+					type="button"
+					on:click={() =>
+						window.dispatchEvent(new CustomEvent('care-legacy-open', { detail: residentId }))}
+					>历史诊断与方案</button
+				>
+			{/if}
 			{#if data?.has_unrecorded_conversation || latestRecord}
 				<button type="button" disabled={busy} on:click={() => openRecord()}
 					>{data?.has_unrecorded_conversation ? '整理本次记录' : '查看会话记录'}</button

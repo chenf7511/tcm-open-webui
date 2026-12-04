@@ -6528,7 +6528,7 @@
 								? (history.messages[history.currentId]?.done ?? true)
 								: true}
 						/>
-						{#if (!embedded && $settings?.landingPageMode === 'chat' && !$selectedFolder) || (!contextOnly && createMessagesList(history, history.currentId).length > 0)}
+						{#if (!embedded && $settings?.landingPageMode === 'chat' && !$selectedFolder) || (!contextOnly && createMessagesList(history, history.currentId).length > 0) || (embedded && $$slots.history)}
 							<div
 								class=" pb-2.5 flex flex-col justify-between w-full flex-auto overflow-auto h-0 max-w-full z-10 scrollbar-hidden"
 								class:hidden={embeddedCollapsed}
@@ -6546,6 +6546,7 @@
 								}}
 							>
 								<div class=" h-full w-full flex flex-col">
+									<slot name="history" />
 									<Messages
 										{messagesContainerId}
 										{branchPointMessageId}
