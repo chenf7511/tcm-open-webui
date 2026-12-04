@@ -12,6 +12,14 @@ await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
 const page = await context.newPage();
+await context.addInitScript(() => {
+	window.__careFocus = [];
+	document.addEventListener('focusin', event => {
+		const element = event.target;
+		window.__careFocus.push({ tag: element.tagName, id: element.id, role: element.getAttribute('role') });
+		window.__careFocus = window.__careFocus.slice(-20);
+	});
+});
 const errors = [];
 page.on('pageerror', error => errors.push(error.message));
 try {
@@ -54,12 +62,31 @@ try {
 	await page.getByRole('button', { name: '打开客户目录', exact: true }).click();
 	await page.getByRole('combobox', { name: '当前所属机构' }).waitFor({ timeout: 90000 });
 	await page.getByText('所属机构：' + hospital.name, { exact: false }).first().waitFor();
+	await page.locator('.resident-row').first().waitFor({ state: 'visible' });
+	// Finish chat mounting (which legitimately focuses its composer) before exercising a focus-dismissed menu.
+	await page.locator('.chat-pane [contenteditable="true"]').first().waitFor({ state: 'visible', timeout: 90000 });
 	assert(await page.getByRole('link', { name: '平台管理 · 全部机构与账号', exact: true }).isVisible());
 	await page.getByRole('button', { name: '账号菜单', exact: true }).click();
 	assert(await page.getByRole('menuitem', { name: '切换账号', exact: true }).isVisible());
 	await page.keyboard.press('Escape');
 	await page.screenshot({ path: output + '/mobile-institution-context.png', fullPage: true });
 	assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Mobile workspace overflow');
+	await page.getByRole('button', { name: '收起客户目录', exact: true }).click();
+	await page.setViewportSize({ width: 1440, height: 1000 });
+	await page.getByRole('button', { name: '账号菜单', exact: true }).waitFor({ state: 'visible' });
+	await page.screenshot({ path: output + '/desktop-workspace-sidebar.png', fullPage: true });
+	await page.getByRole('button', { name: '账号菜单', exact: true }).click();
+	await page.screenshot({ path: output + '/desktop-workspace-account-menu.png', fullPage: true });
+	await page.getByRole('menuitem', { name: '账号设置', exact: true }).click();
+	await page.getByRole('dialog').last().waitFor({ state: 'visible' });
+	await page.goto(origin + '/care?hospital=' + hospital.id);
+	await page.getByRole('button', { name: '账号菜单', exact: true }).click();
+	await page.getByRole('menuitem', { name: '切换账号', exact: true }).click();
+	await page.waitForURL('**/auth**');
 	assert.deepEqual(errors, []);
-	console.log('PASS: production admin overview/account forms/global directory, explicit institution and account switching; 1440px and390px, no page errors');
+	console.log('PASS: production admin overview/account forms/global directory, institution sidebar, real account settings and signout; 1440px and390px, no page errors');
+} catch (error) {
+	await page.screenshot({ path: output + '/failure.png', fullPage: true });
+	console.log('Focus diagnostics:', await page.evaluate(() => window.__careFocus));
+	throw error;
 } finally { await browser.close(); }
