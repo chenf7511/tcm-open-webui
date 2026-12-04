@@ -7,6 +7,7 @@ import fcntl
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -40,6 +41,9 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
     assert cloud.healthy(), 'Existing care instance is not healthy'
     info = json.loads(run('docker', 'inspect', cloud.CONTAINER))[0]
     expected_pid = run('systemctl', 'show', 'tcm-agent.service', '-p', 'MainPID')
+    with sqlite3.connect(ROOT/'data/webui.db') as db:
+        if db.execute("SELECT name FROM sqlite_master WHERE name='care_chat_request'").fetchone():
+            assert not db.execute("SELECT id FROM care_chat_request WHERE status NOT IN ('completed','failed','cancelled') LIMIT 1").fetchone(), 'Wait for durable care requests'
     release = ROOT / 'releases' / backend[:7]
     assert not release.exists(), 'Release directory already exists'
     cloud.extract(archives[0][0], release / 'frontend')
@@ -47,13 +51,24 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
     assert json.loads((release / 'frontend/_app/version.json').read_text())['version'] == front
     assert (release / 'source/backend/open_webui/utils/care_trace.py').is_file()
     old_frontend = Path(next(item['Source'] for item in info['Mounts'] if item['Destination'] == '/app/build'))
+    assert not next(item['RW'] for item in info['Mounts'] if item['Destination']=='/app/build'), 'Only immutable frontend mounts can share files'
+    linked=0
+    for target in (release/'frontend').rglob('*'):
+        if not target.is_file() or target.is_symlink():continue
+        source=old_frontend/target.relative_to(release/'frontend')
+        if source.is_file() and not source.is_symlink() and source.stat().st_size==target.stat().st_size:
+            with source.open('rb') as stream:old_digest=hashlib.file_digest(stream,'sha256').hexdigest()
+            with target.open('rb') as stream:new_digest=hashlib.file_digest(stream,'sha256').hexdigest()
+            if old_digest==new_digest:
+                temporary=target.with_name(target.name+'.dedup-next')
+                os.link(source,temporary);os.replace(temporary,target);linked+=1
     retained = 0
     for source in (old_frontend / '_app/immutable').rglob('*'):
         if source.is_file() and not source.is_symlink():
             target = release / 'frontend/_app/immutable' / source.relative_to(old_frontend / '_app/immutable')
             if not target.exists():
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, target); retained += 1
+                os.link(source, target); retained += 1
     stamp = time.strftime('%Y%m%d%H%M%S', time.gmtime())
     old_name = cloud.CONTAINER + '-previous-' + stamp
     env_path = ROOT / 'env'
@@ -70,9 +85,17 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
         with sqlite3.connect(ROOT / 'data/webui.db') as db:
             assert db.execute("SELECT count(*) FROM customer_care_document WHERE status='generating'").fetchone()[0] == 0
             assert db.execute('SELECT count(*) FROM user').fetchone()[0] <= 50, 'Recheck branding license scope'
-        accounts = json.loads(Path('/root/hospital-workspace-qa-20261201/accounts.json').read_text())
+        credentials_path=ROOT/'platform-admin.json'
+        if credentials_path.exists():
+            credentials=json.loads(credentials_path.read_text())
+        else:
+            with sqlite3.connect(ROOT/'data/webui.db') as db:
+                if db.execute("SELECT name FROM sqlite_master WHERE name='care_platform_state'").fetchone():
+                    assert db.execute("SELECT revision FROM care_platform_state WHERE id='global'").fetchone()[0]==1 and not db.execute('SELECT user_id FROM care_platform_access LIMIT 1').fetchone(), 'Configured platform requires its private administrator credentials'
+            accounts=json.loads(Path('/root/hospital-workspace-qa-20261201/accounts.json').read_text())
+            credentials={'email':'admin@workspace-qa.example.invalid','password':accounts['admin']}
         login = Request('http://127.0.0.1:28184/api/v1/auths/signin',
-                        data=json.dumps({'email': 'admin@workspace-qa.example.invalid', 'password': accounts['admin']}).encode(),
+                        data=json.dumps({'email':credentials['email'],'password':credentials['password']}).encode(),
                         headers={'Content-Type': 'application/json'})
         with urlopen(login, timeout=15) as response:
             token = json.load(response)['token']
@@ -136,6 +159,7 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
                    'frontend_release': str(release / 'frontend'), 'backend_release': str(release / 'source'),
                    'previous_container': old_name, 'activated_at_utc': stamp,
                    'retained_previous_immutable_assets': retained,
+                   'shared_identical_frontend_files':linked,
                    'snapshot_before_update': before, 'snapshot_after_update': after,
                    'snapshot_preserved_at_activation': before == after,
                    'master_prompt_version': json.loads((release / 'source/backend/open_webui/utils/customer_care_system.json').read_text())['version'],

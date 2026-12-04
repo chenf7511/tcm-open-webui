@@ -75,7 +75,13 @@ async def bootstrap_legacy():
 
 async def available_workspaces(user_id):
     from open_webui.models.groups import Groups
+    from open_webui.utils.care_platform import is_platform_admin
     await bootstrap_legacy()
+    if await is_platform_admin(user_id):
+        async with get_async_db() as db:
+            rows=(await db.scalars(select(HospitalWorkspace).where(HospitalWorkspace.active.is_(True))
+                .order_by(HospitalWorkspace.name,HospitalWorkspace.id))).all()
+            return [workspace_card(row) for row in rows]
     # A hospital membership must be explicit; a parent group does not grant another hospital.
     groups = await Groups.get_groups_by_member_id(user_id, include_inherited=False)
     ids = [group.id for group in groups]

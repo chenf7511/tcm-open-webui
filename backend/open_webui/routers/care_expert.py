@@ -32,6 +32,8 @@ async def targets(hospital_id: str, user=Depends(get_verified_user)):
 
 @router.post('/workspaces/{hospital_id}/experts')
 async def register_target(hospital_id: str, payload: TargetInput, user=Depends(get_admin_user)):
+    from open_webui.utils.care_platform import platform_configured
+    if await platform_configured():raise HTTPException(409,'请在平台管理分配专家权限，保留版本核对及操作记录')
     await authorized_workspace(user.id, hospital_id)
     await authorized_workspace(payload.user_id, hospital_id)
     from open_webui.models.users import Users

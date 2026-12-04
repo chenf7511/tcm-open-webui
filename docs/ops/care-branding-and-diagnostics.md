@@ -6,7 +6,7 @@
 
 产品显示名为“岐元中医智能体”，当前模型显示名为“岐元·中医辅助”。定位是专家级中医辅助，服务医生诊断与方案决策，所有方案是否采用和实施由线下医生决定。模型真实 ID、接口及计费归属不变，后台保留真实供应商与模型信息。界面品牌不表示模型由我们自行训练。
 
-当前医院协作、专家复核和账号迁移说明见[医院工作空间指南](care-hospital-platform-20261204.md)。
+当前医院协作、专家复核和账号迁移说明见[医院工作空间指南](care-hospital-platform-20261204.md)；独立超级管理员、机构与账号管理见[平台管理说明](care-platform-administration-20261204.md)。
 
 `backend/open_webui/utils/customer_care_system.json` 管理主提示词。当前为 `care-master-20261204-v3`，由 `care_prompts.py` 统一用于日常会话、主动引导、记录整理、分析与方案。v1、v2为历史版本。内容包含产品定位、资料来源/确认边界、对话推进、风险优先、方案执行与复评、工具真实性、专家反馈适用范围。
 
@@ -44,14 +44,14 @@
 
 ## 查询与存储
 
-管理员且明确属于该医院，方可访问；保管管理员身份本身不跨越医院成员边界：
+平台完成显式授权配置后，仅平台超级管理员可访问诊断接口；其授权覆盖全部已开通机构，读取时仍按档案所属机构校验。原生 `admin` 角色或档案保管身份本身不授予此权限：
 
 ```
 GET /api/v1/hospital/care/{resident_id}/diagnostics?limit=100&before={next_before}
 GET /api/v1/hospital/care/{resident_id}/diagnostics/{trace_id}/{request|response|body}
 ```
 
-普通医护、未登录与团队外账号均不可下载诊断正文。列表带 `capture_complete`、`state`、关联会话/消息/轮次及代码版本；正文下载校验 SHA256，`Cache-Control: no-store`。正文可能含健康资料，受保护存于数据卷 `care_diagnostics`，不放在静态目录，不进入普通运行日志，不记录请求头或密钥。目录权限700、文件600。
+普通医护的本院成员身份也不授予诊断正文下载权限；未登录账号不可访问。列表带 `capture_complete`、`state`、关联会话/消息/轮次及代码版本；正文下载校验 SHA256，`Cache-Control: no-store`。正文可能含健康资料，受保护存于数据卷 `care_diagnostics`，不放在静态目录，不进入普通运行日志，不记录请求头或密钥。目录权限700、文件600。
 
 默认30天、压缩正文容量512MiB、保留至少100MiB磁盘余量；`CARE_TRACE_RETENTION_DAYS`、`CARE_TRACE_MAX_BYTES`、`CARE_TRACE_DIR` 可配置。容量不足时继续业务回复，但标记捕获失败并记录错误，不能把不完整证据显示为完整。中断响应保留已收到的部分，崩溃残留流会清理。关闭捕获仍允许读取、删除既有记录。
 
@@ -59,6 +59,6 @@ GET /api/v1/hospital/care/{resident_id}/diagnostics/{trace_id}/{request|response
 
 ## 品牌许可边界
 
-保留上游 LICENSE、版权和分发说明。迁移前为5个已注册操作账号，本次已导入11个规范账号，当前共16个注册操作账号，开放注册保持关闭。依上游官方许可的少量直接用户例外进行品牌替换；扩大使用前应重新核对连续30天直接使用者数量及许可条件，超过50名直接用户须取得相应许可。客户档案数不是直接用户数。
+保留上游 LICENSE、版权和分发说明。开放注册保持关闭，账号由平台管理审核和分配机构。账号与档案核验结果见[医院迁移验收记录](../testing/care-hospital-platform-20261204.md)，独立管理员配置及交付结果见[平台管理验收记录](../testing/care-platform-admin-20261204.md)。依上游官方许可的少量直接用户例外进行品牌替换；扩大使用前应重新核对连续30天直接使用者数量及许可条件，超过50名直接用户须取得相应许可。客户档案数不是直接用户数。
 
 依据：https://docs.openwebui.com/license/ 。产品名称、图标和模型别名仅用于界面呈现，维护界面及技术文档保留实际依赖信息。
