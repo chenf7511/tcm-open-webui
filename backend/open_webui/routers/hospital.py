@@ -2,7 +2,7 @@ from open_webui.utils.care_workspace import workspace_group, workspace_owner, wo
 import time
 import unicodedata
 import logging
-from uuid import uuid4
+from uuid import uuid4, uuid5
 from uuid import UUID
 from typing import Literal
 
@@ -27,8 +27,9 @@ log = logging.getLogger(__name__)
 class NewResident(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=80)
-    number: str = Field(min_length=1, max_length=40)
+    number: str = Field(default='', max_length=40)
     confirm_distinct: bool = False
+    request_id: UUID | None = None
 
     @field_validator('number', mode='before')
     @classmethod
@@ -99,6 +100,41 @@ def card(row: Resident) -> dict:
             'revision': row.revision, 'deleted_at': row.deleted_at}
 
 
+async def candidate_cards(db, rows):
+    from open_webui.models.customer_care import CareState
+    intake = dict((await db.execute(select(CareState.resident_id, CareState.intake).where(
+        CareState.resident_id.in_([row.id for row in rows])))).all()) if rows else {}
+    result = []
+    for row in rows:
+        fields = intake.get(row.id) or {}
+        def value(key):
+            item = fields.get(key)
+            if not isinstance(item, dict) or item.get('state') not in (None, 'reported'):
+                return ''
+            raw = item.get('value')
+            return raw.strip()[:80] if isinstance(raw, str) else ''
+        sex = {'male': '男', 'female': '女', '男': '男', '女': '女'}.get(value('profile.sex'), '')
+        birth = value('profile.birth_date')
+        calendar = {'solar': '公历', 'lunar': '农历'}.get(value('profile.calendar_type'), '历法待核实')
+        hints = [sex] if sex else []
+        if birth:
+            hints.append('出生日期：' + birth + '（' + calendar + '）')
+        result.append({**card(row), 'identity_hint': ' · '.join(hints) or '身份资料尚未补充，请打开档案核对'})
+    return result
+
+
+async def allocate_number(db, resident_id):
+    # A readable identifier is separate from person matching. Never open an
+    # unrelated archive just because a generated identifier collided.
+    for attempt in range(5):
+        suffix = UUID(resident_id).hex[:12] if not attempt else uuid4().hex[:12]
+        number = 'QY-' + suffix.upper()
+        if not await db.scalar(select(Resident.id).where(
+            Resident.group_id == workspace_group(), Resident.number == number)):
+            return number
+    raise HTTPException(503, '暂时无法分配档案编号，请稍后重试')
+
+
 def feedback_card(row: Feedback) -> dict:
     return {'id': row.id, 'body': row.body, 'author': row.author_name, 'created_at': row.created_at}
 
@@ -130,9 +166,32 @@ async def list_residents(q: str = Query('', max_length=80), deleted: bool = Fals
 
 @router.post('/residents')
 async def open_or_create(payload: NewResident, user=Depends(member), db=Depends(get_async_session)):
+    from open_webui.models.care_workspace import HospitalWorkspace
+    # Serialize name checks and creation within one institution. This also
+    # stops two simultaneous numberless submissions both missing a new record.
+    if db.bind.dialect.name == 'sqlite' and not db.in_transaction():
+        await db.execute(text('BEGIN IMMEDIATE'))
+    workspace = await db.scalar(select(HospitalWorkspace).where(
+        HospitalWorkspace.id == workspace_group()).with_for_update())
+    if not workspace:
+        raise HTTPException(503, '当前机构暂不可用')
+    resident_id = str(uuid5(UUID('cedd59dd-1b64-4b35-aaf5-7b9817e836bf'),
+                           workspace_group() + ':' + str(payload.request_id))) if payload.request_id else str(uuid4())
+    if payload.request_id:
+        prior = await db.scalar(select(Resident).where(Resident.id == resident_id, Resident.group_id == workspace_group()))
+        if prior:
+            if prior.name != payload.name or (payload.number and prior.number != payload.number):
+                raise HTTPException(409, '本次建档请求已有不同信息，请重新发起建档')
+            return {'created': False, 'resident': card(prior)}
+        from open_webui.models.customer_purge import PurgeReceipt
+        if any(resident_id in ids for ids in (await db.scalars(select(PurgeReceipt.record_ids).where(
+            PurgeReceipt.group_id == workspace_group()))).all()):
+            raise HTTPException(410, '本次建档对应档案已彻底删除，请重新发起建档')
     same_number = select(Resident).where(Resident.group_id == workspace_group(), Resident.number == payload.number)
-    existing = await db.scalar(same_number)
+    existing = await db.scalar(same_number) if payload.number else None
     if existing:
+        if existing.name != payload.name:
+            return {'created': False, 'candidates': await candidate_cards(db, [existing]), 'match_reason': 'number_conflict'}
         return {'created': False, 'resident': card(existing)}
     candidates = (
         await db.scalars(
@@ -140,16 +199,17 @@ async def open_or_create(payload: NewResident, user=Depends(member), db=Depends(
         )
     ).all()
     if candidates and not payload.confirm_distinct:
-        return {'created': False, 'candidates': [card(row) for row in candidates]}
+        return {'created': False, 'candidates': await candidate_cards(db, candidates), 'match_reason': 'same_name'}
 
-    await Chats.require_chat_creation_permission(user.id)
-    owner = await Users.get_user_by_id(workspace_owner())
+    await Chats.require_chat_creation_permission(user.id, db=db)
+    owner = await Users.get_user_by_id(workspace_owner(), db=db)
     if not owner or owner.role != 'admin':
         raise HTTPException(503, '工作台尚未配置档案保管账号')
 
     now = int(time.time())
-    resident_id, folder_id, chat_id = [str(uuid4()) for _ in range(3)]
-    title = f'{payload.name} · {payload.number}'
+    folder_id, chat_id = [str(uuid4()) for _ in range(2)]
+    number = payload.number or await allocate_number(db, resident_id)
+    title = f'{payload.name} · {number}'
     # The general insert helpers each commit. The three records and the grants must be atomic here.
     db.add(Folder(
         id=folder_id, user_id=owner.id, name=title, data={'share_mode': 'continue'},
@@ -164,7 +224,7 @@ async def open_or_create(payload: NewResident, user=Depends(member), db=Depends(
     try:
         await db.flush()
         resident = Resident(
-            id=resident_id, group_id=workspace_group(), number=payload.number, name=payload.name,
+            id=resident_id, group_id=workspace_group(), number=number, name=payload.name,
             folder_id=folder_id, chat_id=chat_id, summary='', revision=1, updated_at=now, updated_by=user.id,
         )
         db.add(resident)
@@ -178,9 +238,13 @@ async def open_or_create(payload: NewResident, user=Depends(member), db=Depends(
         await db.commit()
     except IntegrityError:
         await db.rollback()
+        if not payload.number:
+            raise HTTPException(409, '档案编号分配发生冲突，请重试本次建档') from None
         existing = await db.scalar(same_number)
         if existing is None:
             raise
+        if existing.name != payload.name:
+            return {'created': False, 'candidates': await candidate_cards(db, [existing]), 'match_reason': 'number_conflict'}
         return {'created': False, 'resident': card(existing)}
     return {'created': True, 'resident': card(resident)}
 

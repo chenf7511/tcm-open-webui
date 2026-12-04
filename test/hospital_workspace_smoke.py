@@ -41,7 +41,9 @@ def verify(base_url, accounts, model):
         again = call('expert', 'POST', ward, json={**payload, 'number': ' ' + payload['number'].lower()})
         assert again.raise_for_status().json() == {'created': False, 'resident': resident}
         same_name = call('nurse', 'POST', ward, json={**payload, 'number': 'OTHER-' + run}).raise_for_status().json()
-        assert same_name == {'created': False, 'candidates': [resident]}
+        assert not same_name['created'] and same_name['match_reason'] == 'same_name'
+        assert len(same_name['candidates']) == 1
+        assert {key: same_name['candidates'][0][key] for key in resident} == resident
         other = call('nurse', 'POST', ward, json={**payload, 'number': 'OTHER-' + run, 'confirm_distinct': True})
         assert other.raise_for_status().json()['resident']['id'] != resident['id']
         found = call('nurse', 'GET', ward, params={'q': payload['number'].lower()}).raise_for_status().json()
