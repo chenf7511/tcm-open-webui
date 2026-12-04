@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width,initial-scale=1" />
+		<style>
+			* {
+				box-sizing: border-box;
+			}
+			body {
+				margin: 0;
+				font-family: system-ui, sans-serif;
+				color: #162a22;
+			}
+			input,
+			button {
+				font: inherit;
+				color: inherit;
+				margin: 0;
+			}
+			button {
+				background: transparent;
+				border: 0;
+				cursor: pointer;
+			}
+		</style>
+	</head>
+	<body>
+		<div id="app"></div>
+		<script type="module">
+			import { mount } from 'svelte';
+			import Harness from './CareCreateArchiveHarness.svelte';
+			mount(Harness, { target: document.getElementById('app') });
+		</script>
+	</body>
+</html>

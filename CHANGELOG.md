@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 岐元自动编号建档 2026.12.04.5 - 2026-12-04
+
+- 新建档案只必填姓名；已有机构编号选填，留空时由服务端分配短档案号，存量及迁入档案编号保留。
+- 同名候选展示已登记的性别和出生日期及历法，提供打开、恢复或确认是另一人；编号与姓名冲突时不自动打开档案。
+- 同机构并发查重与建档串行执行，建档请求可安全重试，自动编号碰撞不误开其他档案，彻底删除后拒绝旧请求复活。
+
 ## 岐元手机号登录 2026.12.04.4 - 2026-12-04
 
 - 开启原账号认证的环境只显示手机号与验证码登录，移除并排的邮箱入口；登录配置加载或失败时不误显示另一套表单。

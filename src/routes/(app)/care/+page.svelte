@@ -8,6 +8,7 @@
 	import CareCompanion from '$lib/components/chat/CareCompanion.svelte';
 	import CareTeamTasks from '$lib/components/chat/CareTeamTasks.svelte';
 	import CareSidebar from '$lib/components/chat/CareSidebar.svelte';
+	import CareCreateArchive from '$lib/components/chat/CareCreateArchive.svelte';
 	import CareHospitalKnowledge from '$lib/components/chat/CareHospitalKnowledge.svelte';
 	import CareQueueStatus from '$lib/components/chat/CareQueueStatus.svelte';
 	import CareExpertReview from '$lib/components/chat/CareExpertReview.svelte';
@@ -83,6 +84,8 @@
 	let name = '';
 	let number = '';
 	let candidates: Resident[] = [];
+	let matchReason = '';
+	let creationRequestId = uuidv4();
 	let createError = '';
 	let recordError = '';
 	let creating = false;
@@ -228,6 +231,8 @@
 		name = '';
 		number = '';
 		candidates = [];
+		matchReason = '';
+		creationRequestId = uuidv4();
 		createError = '';
 		showCreate = true;
 		await tick();
@@ -238,8 +243,10 @@
 		if (creating) return;
 		creating = true;
 		createError = '';
+		const attempt = creationRequestId;
 		try {
-			const result = await openOrCreateResident(name, number, confirmDistinct);
+			const result = await openOrCreateResident(name, number, confirmDistinct, attempt);
+			if (!showCreate || attempt !== creationRequestId) { void refreshDirectory(query); return; }
 			if (result.resident) {
 				if (result.resident.deleted_at != null) {
 					showCreate = false;
@@ -255,7 +262,7 @@
 				await openResident(result.resident, message);
 				query = '';
 				void refreshDirectory('');
-			} else candidates = result.candidates ?? [];
+			} else { candidates = result.candidates ?? []; matchReason = result.match_reason || 'same_name'; }
 		} catch (error) {
 			createError = errorText(error);
 		} finally {
@@ -600,56 +607,17 @@
 				on:click={() => (showCreate = false)}>×</button
 			>
 		</div>
-		<form on:submit|preventDefault={() => create()}>
-			<p class="field-hint">所属机构：<strong>{currentOrganization?.name}</strong></p>
-			<label
-				>姓名<input
-					bind:this={nameInput}
-					bind:value={name}
-					on:input={() => (candidates = [])}
-					required
-					maxlength="80"
-				/></label
-			>
-			<label
-				>客户编号<input
-					bind:value={number}
-					on:input={() => (candidates = [])}
-					required
-					maxlength="40"
-					aria-describedby="customer-number-hint"
-				/></label
-			>
-			<p id="customer-number-hint" class="field-hint">使用机构内唯一的编号，可沿用现有编号。</p>
-			{#if candidates.length}
-				<p class="warning" role="status">已有同名档案，请核对客户编号。</p>
-				{#each candidates as row (row.id)}
-					<button
-						class="candidate"
-						type="button"
-						on:click={() => {
-							if (row.deleted_at != null) {
-								showCreate = false;
-								beginRecycle(row, true);
-							} else void openResident(row);
-						}}>{row.deleted_at != null ? '恢复' : '打开'} {row.name} · {row.number}</button
-					>
-				{/each}
-			{/if}
-			{#if createError}<p class="error" role="alert">{createError}</p>{/if}
-			<div class="dialog-actions">
-				{#if candidates.length}
-					<button
-						type="button"
-						class="primary-button"
-						disabled={creating}
-						on:click={() => create(true)}>确认是另一位客户</button
-					>
-				{:else}<button type="submit" class="primary-button" disabled={creating}
-						>{creating ? '正在查找…' : '查找或建档'}</button
-					>{/if}
-			</div>
-		</form>
+		<CareCreateArchive
+			bind:name bind:number bind:nameInput hospitalName={currentOrganization?.name || ''}
+			busy={creating} error={createError} {candidates} {matchReason}
+			on:submit={(event) => create(event.detail)}
+			on:change={() => { candidates = []; matchReason = ''; createError = ''; creationRequestId = uuidv4(); }}
+			on:select={(event) => {
+				const row = event.detail;
+				if (row.deleted_at != null) { showCreate = false; beginRecycle(row, true); }
+				else void openResident(row);
+			}}
+		/>
 	</div>
 </Modal>
 
@@ -1184,11 +1152,6 @@
 		gap: 0.35rem;
 		font-size: 0.85rem;
 	}
-	.field-hint {
-		margin-top: -0.35rem;
-		font-size: 0.76rem;
-		line-height: 1.45;
-	}
 	.care-dialog input,
 	.care-dialog textarea {
 		width: 100%;
@@ -1212,8 +1175,7 @@
 		display: flex;
 		gap: 0.4rem;
 	}
-	.record-switch button,
-	.candidate {
+	.record-switch button {
 		padding: 0.48rem 0.65rem;
 		border-radius: 0.55rem;
 		text-align: left;
@@ -1225,7 +1187,6 @@
 		border-color: #235d49;
 		color: white;
 	}
-	.warning,
 	.error,
 	.save-message,
 	.saved-record {
