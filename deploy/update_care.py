@@ -1,6 +1,8 @@
 """Single-instance care-only rollout. Artifacts are verified; previous runtime retained.
 
 Run on the server with Python3.11. Does not restore an old clinical DB on rollback.
+Copy care_frontend_unpack.py alongside this script. The verified frontend upload
+cache is removed after extraction; immutable runtimes and DB backups are retained.
 """
 import base64
 import fcntl
@@ -22,6 +24,9 @@ spec = importlib.util.spec_from_file_location('care_cloud', '/root/hospital-work
 cloud = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cloud)
 run = cloud.run
+unpack_spec = importlib.util.spec_from_file_location('care_frontend_unpack', Path(__file__).with_name('care_frontend_unpack.py'))
+unpack = importlib.util.module_from_spec(unpack_spec)
+unpack_spec.loader.exec_module(unpack)
 front, backend, front_sha, backend_sha = sys.argv[1:5]
 expected_front = sys.argv[5] if len(sys.argv) > 5 else '214d6ec84ed3a59058238eabd96ffc87a2fea14f'
 expected_backend = sys.argv[6] if len(sys.argv) > 6 else None
@@ -46,22 +51,15 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
             assert not db.execute("SELECT id FROM care_chat_request WHERE status NOT IN ('completed','failed','cancelled') LIMIT 1").fetchone(), 'Wait for durable care requests'
     release = ROOT / 'releases' / backend[:7]
     assert not release.exists(), 'Release directory already exists'
-    cloud.extract(archives[0][0], release / 'frontend')
+    old_frontend = Path(next(item['Source'] for item in info['Mounts'] if item['Destination'] == '/app/build'))
+    assert not next(item['RW'] for item in info['Mounts'] if item['Destination']=='/app/build'), 'Only immutable frontend mounts can share files'
+    linked = unpack.extract_frontend(archives[0][0], release / 'frontend', old_frontend)
     cloud.extract(archives[1][0], release / 'source')
     assert json.loads((release / 'frontend/_app/version.json').read_text())['version'] == front
     assert (release / 'source/backend/open_webui/utils/care_trace.py').is_file()
-    old_frontend = Path(next(item['Source'] for item in info['Mounts'] if item['Destination'] == '/app/build'))
-    assert not next(item['RW'] for item in info['Mounts'] if item['Destination']=='/app/build'), 'Only immutable frontend mounts can share files'
-    linked=0
-    for target in (release/'frontend').rglob('*'):
-        if not target.is_file() or target.is_symlink():continue
-        source=old_frontend/target.relative_to(release/'frontend')
-        if source.is_file() and not source.is_symlink() and source.stat().st_size==target.stat().st_size:
-            with source.open('rb') as stream:old_digest=hashlib.file_digest(stream,'sha256').hexdigest()
-            with target.open('rb') as stream:new_digest=hashlib.file_digest(stream,'sha256').hexdigest()
-            if old_digest==new_digest:
-                temporary=target.with_name(target.name+'.dedup-next')
-                os.link(source,temporary);os.replace(temporary,target);linked+=1
+    # Upload cache is reproducible; rollback uses the retained immutable runtime.
+    # Free it before the SQLite backup rather than requiring both peak copies.
+    archives[0][0].unlink()
     retained = 0
     for source in (old_frontend / '_app/immutable').rglob('*'):
         if source.is_file() and not source.is_symlink():

@@ -12,6 +12,8 @@ def verify():
     assert os.getenv('APP_BUILD_HASH') == 'care-platform-qa-20261204', 'Isolated QA only'
     fixture = json.loads(Path('/tmp/archive-create-fixture.json').read_text())
     created = []
+    member_before = None
+    member_id = None
     run = uuid4().hex[:8]
     ward = '/api/v1/hospital/residents'
     with httpx.Client(base_url='http://127.0.0.1:8080', timeout=40) as client:
@@ -23,6 +25,8 @@ def verify():
             if result.get('created'):
                 created.append((result['resident'], index))
             return result
+        def account_payload(card, revision):
+            return {'revision': revision, **{key: card[key] for key in ('name', 'status', 'is_platform_admin', 'hospital_ids', 'expert_hospital_ids', 'maintainer_hospital_ids')}}
         def purge(row, index):
             path = ward + '/' + row['id']
             current = client.get(path, headers=headers(index)).raise_for_status().json()
@@ -32,11 +36,17 @@ def verify():
             passwords = json.loads(Path('/tmp/care-qa-accounts.json').read_text())
             member = client.post('/api/v1/auths/signin', json={'email': 'doctor@workspace-qa.example.invalid', 'password': passwords['doctor']}).raise_for_status().json()
             assert member['role'] == 'user'
-            trial = '917e1923-0384-47d1-a1a1-d782920fe193'
-            fixture['hospital_ids'].append(trial)
-            ordinary = client.post(ward, headers={'Authorization': 'Bearer ' + member['token'], 'X-Care-Hospital-ID': trial}, json={'name': '普通医护合成' + run, 'request_id': str(uuid4())}).raise_for_status().json()
+            member_id = member['id']
+            overview = client.get('/api/v1/care-platform/overview', headers=headers()).raise_for_status().json()
+            old = next(row for row in overview['users'] if row['id'] == member_id)
+            update = account_payload(old, overview['revision'])
+            update['hospital_ids'] = list(dict.fromkeys([*update['hospital_ids'], fixture['hospital_ids'][0]]))
+            client.put('/api/v1/care-platform/accounts/' + member_id, headers=headers(), json=update).raise_for_status()
+            member_before = old
+            member = client.post('/api/v1/auths/signin', json={'email': 'doctor@workspace-qa.example.invalid', 'password': passwords['doctor']}).raise_for_status().json()
+            ordinary = client.post(ward, headers={'Authorization': 'Bearer ' + member['token'], 'X-Care-Hospital-ID': fixture['hospital_ids'][0]}, json={'name': '普通医护合成' + run, 'request_id': str(uuid4())}).raise_for_status().json()
             assert ordinary['created']
-            created.append((ordinary['resident'], len(fixture['hospital_ids']) - 1))
+            created.append((ordinary['resident'], 0))
             payload = {'name': '自动编号合成' + run, 'request_id': str(uuid4())}
             first = create(payload)
             assert first['created'] and re.fullmatch(r'QY-[0-9A-F]{12}', first['resident']['number'])
@@ -83,8 +93,13 @@ def verify():
             assert client.post(ward, headers=headers(), json=tombstone).status_code == 410
             print('PASS: name-only auto numbering, idempotent retries, same-name hints/explicit distinct, number conflict, concurrent creation, hospital isolation, purge replay protection; model calls=0')
         finally:
-            for row, index in reversed(created):
-                purge(row, index)
+            try:
+                for row, index in reversed(created):
+                    purge(row, index)
+            finally:
+                if member_before:
+                    overview = client.get('/api/v1/care-platform/overview', headers=headers()).raise_for_status().json()
+                    client.put('/api/v1/care-platform/accounts/' + member_id, headers=headers(), json=account_payload(member_before, overview['revision'])).raise_for_status()
 
 
 if __name__ == '__main__':
