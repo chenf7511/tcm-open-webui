@@ -60,6 +60,11 @@ def conversation_documents(sections):
             documents.append({
                 'id': identity, 'kind': kind, 'title': TITLES[kind] + record.get('title_suffix', ''), 'content': content,
                 'encounter_id': encounter, 'encounter_number': snapshot.get('encounter_number'),
+                'encounter_type': snapshot.get('encounter_type'), 'encounter_started_at': snapshot.get('started_at'),
+                'is_current_encounter': path == 'current',
+                'functional_trial': workflow.get('functional_trial') if isinstance(workflow.get('functional_trial'), bool) else None,
+                'document_version': record.get('version'),
+                'supersedes_document_id': record.get('supersedes_model_id') or record.get('supersedes_plan_id'),
                 'created_at': record.get('created_at') or (job or {}).get('finished_at') or (job or {}).get('created_at'),
                 'source_path': source_path, 'content_sha256': hashlib.sha256(encoded.encode()).hexdigest(),
                 'raw_output': raw if isinstance(raw, str) else None,
@@ -156,6 +161,8 @@ def conversation_documents(sections):
         identity = 'report:' + str(report.get('version', index)) + ':' + str(index)
         documents.append({'id': identity, 'kind': 'historical_report', 'title': '历史报告',
             'content': raw, 'encounter_id': identity, 'encounter_number': None, 'created_at': report.get('created_at'),
+            'encounter_type': None, 'encounter_started_at': None, 'is_current_encounter': False,
+            'functional_trial': None, 'document_version': report.get('version'), 'supersedes_document_id': None,
             'source_path': f'reports.{index}.reply', 'content_sha256': hashlib.sha256(encoded.encode()).hexdigest(),
             'raw_output': raw, 'raw_sha256': hashlib.sha256(raw.encode()).hexdigest(),
             'source_status': 'not_recorded', 'origin': 'legacy_report', 'confirmations': [],

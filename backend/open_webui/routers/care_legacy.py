@@ -31,7 +31,7 @@ async def historical_conversation(resident_id: str, response: Response, user=Dep
         documents = []
         for row in rows:
             for item in conversation_documents(row.sections):
-                documents.append({**item, 'id': row.id + ':' + item['id'],
+                documents.append({**item, 'id': row.id + ':' + item['id'], 'archive_id': row.id,
                     'source_revision': row.source_revision, 'source_digest': row.source_digest,
                     'source_updated_at': row.source_updated_at, 'source': '岐元笔记'})
         documents.sort(key=document_order)

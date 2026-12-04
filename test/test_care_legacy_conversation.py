@@ -129,6 +129,19 @@ class HistoricalDocuments(unittest.TestCase):
         self.assertEqual(rows[0]['content'], ' 原报告完整正文\n{{user}}')
         self.assertEqual(rows[0]['source_disclaimers'], ['原提示'])
 
+    def test_source_encounter_and_document_versions_are_independent(self):
+        source = {'current': {'encounter_id': 'e3', 'encounter_number': 3, 'encounter_type': 'followup',
+            'workflow': {'functional_trial': True, 'care_plans': [{'plan_id': 'p3', 'version': 3, 'mode': 'wellness',
+                'supersedes_plan_id': 'p2', 'content': '原正文'}]}}}
+        row = projection.conversation_documents(source)[0]
+        self.assertEqual((row['encounter_number'], row['document_version']), (3, 3))
+        self.assertEqual(row['encounter_type'], 'followup')
+        self.assertTrue(row['functional_trial'])
+        self.assertTrue(row['is_current_encounter'])
+        self.assertEqual(row['supersedes_document_id'], 'p2')
+        source['current']['workflow']['functional_trial'] = 'false'
+        self.assertIsNone(projection.conversation_documents(source)[0]['functional_trial'])
+
 
 if __name__ == '__main__':
     unittest.main()
