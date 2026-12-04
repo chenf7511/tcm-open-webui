@@ -48,6 +48,7 @@ def verify():
         assert client.get('/api/tasks',headers=th).status_code==403
         assert client.get('/api/tasks',headers=ah).status_code==200
         assert client.post('/api/v1/groups/id/'+hospitals[0]+'/users/add',headers=th,json={'user_ids':[technical['id']]}).status_code==403
+        assert client.post('/api/v1/groups/id/'+hospitals[0]+'/users/add',headers=ah,json={'user_ids':[technical['id']]}).status_code==409
         assert client.post('/api/v1/users/'+admin['id']+'/update',headers=th,json={'name':'forbidden'}).status_code==403
         assert client.post('/api/v1/users/'+admin['id']+'/update',headers=ah,json={'role':'pending'}).status_code==409
         assert client.delete('/api/v1/users/'+admin['id'],headers=ah).status_code==409

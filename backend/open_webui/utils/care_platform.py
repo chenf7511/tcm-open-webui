@@ -37,3 +37,9 @@ async def guard_native_account_change(db,user_id):
         raise HTTPException(409,'请在平台管理编辑此账号，保留超级管理员及档案保管保护')
     if await db.scalar(select(GroupMember.id).join(HospitalWorkspace,HospitalWorkspace.id==GroupMember.group_id).where(GroupMember.user_id==user_id).limit(1)) or await db.scalar(select(CareLegacyIdentity.id).where(CareLegacyIdentity.user_id==user_id).limit(1)):
         raise HTTPException(409,'该账号已关联机构或历史档案，请在平台管理审核、编辑或停用')
+
+
+async def guard_native_hospital_group(db,group_id):
+    from open_webui.models.care_workspace import HospitalWorkspace
+    if await db.get(HospitalWorkspace,group_id) and await platform_configured():
+        raise HTTPException(409,'请在平台管理维护机构及成员，保留版本核对及操作记录')

@@ -187,6 +187,8 @@ async def update_group_by_id(
     user=Depends(get_admin_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    from open_webui.utils.care_platform import guard_native_hospital_group
+    await guard_native_hospital_group(db,id)
     try:
         changes = {}
         group = await Groups.update_group_by_id(id, form_data, db=db, changes=changes)
@@ -230,6 +232,8 @@ async def add_user_to_group(
     user=Depends(get_admin_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    from open_webui.utils.care_platform import guard_native_hospital_group
+    await guard_native_hospital_group(db,id)
     try:
         if form_data.user_ids:
             form_data.user_ids = await Users.get_valid_user_ids(form_data.user_ids, db=db)
@@ -272,6 +276,8 @@ async def remove_users_from_group(
     user=Depends(get_admin_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    from open_webui.utils.care_platform import guard_native_hospital_group
+    await guard_native_hospital_group(db,id)
     try:
         group = await Groups.remove_users_from_group(id, form_data.user_ids, db=db)
         if group:
