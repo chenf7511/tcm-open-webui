@@ -2,6 +2,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import Modal from '$lib/components/common/Modal.svelte';
+	import CareSidebarIcon from './CareSidebarIcon.svelte';
 	import { readTeamTasks, type TeamTask } from '$lib/apis/customerCare';
 
 	let tasks: TeamTask[] = [];
@@ -46,7 +47,9 @@
 		void refresh();
 	}}
 >
-	<span>团队待跟进</span><strong>{due.length || tasks.length}</strong>
+	<CareSidebarIcon name="tasks" /><span>团队待跟进</span><strong
+		>{due.length || tasks.length}</strong
+	>
 </button>
 <Modal bind:show size="md" ariaLabel="团队待跟进">
 	<div class="task-sheet">
@@ -81,12 +84,38 @@
 	.team-tasks {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		padding: 0.6rem 0.65rem;
-		border-radius: 0.6rem;
-		background: #e8f0ea;
-		color: #235d49;
+		gap: 0.625rem;
+		min-height: 2.5rem;
+		padding: 0.5rem 0.625rem;
+		border-radius: 0.5rem;
+		background: var(--care-soft, #e8f0ea);
+		color: var(--care-accent, #235d49);
 		font-size: 0.8rem;
+		text-align: left;
+	}
+	.team-tasks span {
+		flex: 1;
+	}
+	.team-tasks strong {
+		display: grid;
+		place-items: center;
+		min-width: 1.35rem;
+		height: 1.35rem;
+		padding: 0 0.25rem;
+		border-radius: 0.4rem;
+		background: var(--care-surface, #fff);
+		font-size: 0.7rem;
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+	}
+	.team-tasks:focus-visible {
+		outline: 2px solid var(--care-accent, #235d49);
+		outline-offset: 1px;
+	}
+	@media (max-width: 767px) {
+		.team-tasks {
+			min-height: 2.75rem;
+		}
 	}
 	.task-sheet {
 		padding: 1.2rem;

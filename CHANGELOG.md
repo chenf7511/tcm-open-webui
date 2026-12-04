@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 岐元工作台界面 2026.12.04.3 - 2026-12-04
+
+- 统一侧栏品牌、机构选择、功能入口及客户目录的对齐、图标和间距，客户列表独立滚动。
+- 底部固定账号区域，账号设置与切换账号收进菜单，保留当前身份及版本提示；支持键盘操作和手机收起目录。
+- 适配长机构名称、长姓名、小高度屏幕和深色模式；沿用既有机构权限、资料及会话流程。
+
 ## 岐元平台管理 2026.12.04.2 - 2026-12-04
 
 - 增加独立的平台超级管理员授权，查看所有机构、账号和档案；普通医护与技术保管账号保持原有机构边界。
