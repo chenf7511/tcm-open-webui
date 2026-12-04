@@ -2,6 +2,9 @@
 	import Markdown from '$lib/components/chat/Messages/Markdown.svelte';
 	export let value: any;
 	export let label = '';
+	export let navigation = false;
+	let selectedSection = '__overview';
+	let selectedItem = 0;
 	const names: Record<string, string> = {
 		clinical_summary: '诊疗概要',
 		clinical_diagnosis: '诊断分析',
@@ -66,7 +69,7 @@
 		priority_problem_numbers: '问题优先顺序',
 		overall_strategy_note: '整体思路',
 		validity_note: '适用期限说明',
-		title: '方案名称',
+		title: '名称',
 		goal: '方案目标',
 		overall_strategy: '整体策略',
 		actions: '具体项目',
@@ -134,74 +137,338 @@
 		note: '说明',
 		content: '正文'
 	};
-	$: entries = Array.isArray(value)
-		? value.map((item, index) => [String(index), item])
-		: value && typeof value === 'object'
-			? Object.entries(value).filter(([key]) => !['format', 'mode'].includes(key))
-			: [];
 	const present = (item: any) =>
 		item !== null &&
 		item !== undefined &&
 		item !== '' &&
 		!(Array.isArray(item) && !item.length) &&
 		!(typeof item === 'object' && !Object.keys(item).length);
+	const container = (item: any) => item !== null && typeof item === 'object';
+	const itemTitle = (item: any, index: number) =>
+		item?.title || item?.name || item?.name_or_strategy || item?.id || `第 ${index + 1} 项`;
+	$: entries = (
+		Array.isArray(value)
+			? value.map((item, index) => [String(index), item])
+			: value && typeof value === 'object'
+				? Object.entries(value).filter(([key]) => !['format', 'mode'].includes(key))
+				: []
+	) as [string, any][];
+	$: filled = entries.filter(([, item]) => present(item));
+	$: narrative = value?.format === 'narrative' && typeof value.summary === 'string';
+	$: chapters = filled.filter(
+		([, item]) => container(item) || (typeof item === 'string' && item.length > 1000)
+	);
+	$: overview = filled.filter(([key]) => !chapters.some(([chapter]) => chapter === key));
+	$: activeSection =
+		selectedSection === '__overview' && overview.length
+			? '__overview'
+			: chapters.some(([key]) => key === selectedSection)
+				? selectedSection
+				: overview.length
+					? '__overview'
+					: chapters[0]?.[0];
+	$: sectionValue =
+		activeSection === '__overview'
+			? Object.fromEntries(overview)
+			: filled.find(([key]) => key === activeSection)?.[1];
+	$: compact =
+		!Array.isArray(value) &&
+		filled.length <= 6 &&
+		filled.every(([, item]) => !container(item) && String(item).length < 140);
+	$: objectList =
+		Array.isArray(value) &&
+		value.length > 0 &&
+		value.every((item) => container(item) && !Array.isArray(item));
+	$: itemIndex = Array.isArray(value) ? Math.min(selectedItem, Math.max(0, value.length - 1)) : 0;
 </script>
 
-{#if value?.format === 'narrative' && typeof value.summary === 'string'}
-	<Markdown
-		content={value.summary}
-		verbatim={true}
-		allowHtml={false}
-		allowRemoteContent={false}
-		allowEmbeds={false}
-		editCodeBlock={false}
-	/>
+{#if navigation && !narrative && value && typeof value === 'object' && !Array.isArray(value)}
+	<div class="document-layout">
+		<nav aria-label="内容章节">
+			{#if overview.length}<button
+					type="button"
+					aria-pressed={activeSection === '__overview'}
+					class:chosen={activeSection === '__overview'}
+					on:click={() => (selectedSection = '__overview')}>内容概览</button
+				>{/if}
+			{#each chapters as [key]}
+				<button
+					type="button"
+					aria-pressed={activeSection === key}
+					class:chosen={activeSection === key}
+					on:click={() => (selectedSection = key)}>{names[key] ?? key}</button
+				>
+			{/each}
+		</nav>
+		<div class="chapter-body">
+			<h3>
+				{activeSection === '__overview' ? '内容概览' : (names[activeSection] ?? activeSection)}
+			</h3>
+			{#key activeSection}<svelte:self value={sectionValue} navigation={false} />{/key}
+		</div>
+	</div>
+{:else if narrative}
+	<div class="reading-text prose dark:prose-invert max-w-none" class:scrolling={navigation}>
+		<Markdown
+			content={value.summary}
+			verbatim={true}
+			allowHtml={false}
+			allowRemoteContent={false}
+			allowEmbeds={false}
+			editCodeBlock={false}
+		/>
+	</div>
 {:else if value !== null && typeof value === 'object'}
-	{#if label}<strong>{label}</strong>{/if}
-	<div class:nested={!!label}>
-		{#each entries as [key, item]}
-			{#if present(item)}
-				<div class="field">
+	{#if label}<strong class="section-label">{label}</strong>{/if}
+	{#if objectList}
+		<div class="array-reader">
+			<div class="item-tabs" aria-label={label || '选择项目'}>
+				{#each value as item, index}<button
+						type="button"
+						title={itemTitle(item, index)}
+						aria-pressed={itemIndex === index}
+						class:chosen={itemIndex === index}
+						on:click={() => (selectedItem = index)}>{itemTitle(item, index)}</button
+					>{/each}
+			</div>
+			{#key itemIndex}<div class="item-detail">
+					<svelte:self value={value[itemIndex]} navigation={false} />
+				</div>{/key}
+		</div>
+	{:else if compact}
+		<dl class="compact-fields">
+			{#each filled as [key, item]}<div>
+					<dt>{names[key] ?? key}</dt>
+					<dd>{String(item)}</dd>
+				</div>{/each}
+		</dl>
+	{:else}
+		<div class="field-grid" class:scalar-list={Array.isArray(value)}>
+			{#each filled as [key, item]}
+				<section class="field" class:wide={container(item) || String(item).length > 140}>
 					<svelte:self
 						value={item}
-						label={Array.isArray(value) ? `第 ${Number(key) + 1} 项` : (names[key] ?? key)}
+						label={Array.isArray(value) ? '' : (names[key] ?? key)}
+						navigation={false}
 					/>
-				</div>
-			{/if}
-		{/each}
-	</div>
+				</section>
+			{/each}
+		</div>
+	{/if}
 {:else if present(value)}
-	{#if label}<strong>{label}</strong>{/if}
-	<Markdown
-		content={String(value)}
-		verbatim={true}
-		allowHtml={false}
-		allowRemoteContent={false}
-		allowEmbeds={false}
-		editCodeBlock={false}
-	/>
+	{#if label}<strong class="section-label">{label}</strong>{/if}
+	<div class="reading-text prose dark:prose-invert max-w-none" class:scrolling={navigation}>
+		<Markdown
+			content={String(value)}
+			verbatim={true}
+			allowHtml={false}
+			allowRemoteContent={false}
+			allowEmbeds={false}
+			editCodeBlock={false}
+		/>
+	</div>
 {/if}
 
 <style>
-	strong {
-		display: block;
-		color: #294a3e;
-		font-size: 0.88rem;
+	.document-layout {
+		display: grid;
+		grid-template-columns: 11rem minmax(0, 1fr);
+		gap: 1.3rem;
+		height: 100%;
+		min-height: 0;
+	}
+	nav {
+		overflow: auto;
+		display: flex;
+		flex-direction: column;
+		gap: 0.3rem;
+		border-right: 1px solid #e3ebe6;
+		padding-right: 0.9rem;
+	}
+	nav button {
+		padding: 0.65rem 0.7rem;
+		border-radius: 0.55rem;
+		text-align: left;
+		font-size: 0.85rem;
+		color: #63796b;
+		line-height: 1.5;
+		overflow-wrap: anywhere;
+	}
+	button.chosen {
+		color: #245e4c;
+		background: #eaf3ed;
+		font-weight: 600;
+	}
+	button:focus-visible {
+		outline: 2px solid #35785b;
+		outline-offset: 2px;
+	}
+	.chapter-body {
+		min-width: 0;
+		min-height: 0;
+		overflow: auto;
+		padding: 0 0.4rem 0.8rem 0;
+	}
+	h3 {
+		font-size: 1rem;
 		font-weight: 650;
-		margin-bottom: 0.25rem;
+		margin: 0 0 1rem;
+		color: #294b3d;
+	}
+	.section-label {
+		display: block;
+		color: #536c5d;
+		font-size: 0.8rem;
+		font-weight: 600;
+		margin-bottom: 0.4rem;
+	}
+	.reading-text {
+		font-size: 0.94rem;
+		line-height: 1.85;
+		overflow-wrap: anywhere;
+	}
+	.reading-text.scrolling {
+		height: 100%;
+		overflow: auto;
+		padding-right: 0.5rem;
+	}
+	.field-grid {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 1rem;
 	}
 	.field {
-		margin: 0.7rem 0;
+		min-width: 0;
+		margin: 0;
+		padding: 0.75rem 0.9rem;
+		border: 1px solid #e3ebe6;
+		border-radius: 0.65rem;
 	}
-	.nested {
-		margin: 0.4rem 0 0.8rem;
-		padding-left: 0.9rem;
-		border-left: 2px solid #edf2ee;
+	.wide {
+		grid-column: 1 / -1;
 	}
-	:global(.dark) strong {
+	.scalar-list {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+	}
+	.scalar-list > .field {
+		font-size: 0.88rem;
+		flex: 1 1 auto;
+		padding: 0.4rem 0.6rem;
+		background: #f7f9f7;
+	}
+	.compact-fields {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 0.8rem 1.2rem;
+		margin: 0;
+	}
+	.compact-fields > div {
+		min-width: 0;
+		padding: 0.65rem 0.75rem;
+		border-radius: 0.6rem;
+		background: #f5f8f5;
+	}
+	dt {
+		font-size: 0.77rem;
+		color: #6a7e70;
+		margin-bottom: 0.3rem;
+	}
+	dd {
+		margin: 0;
+		font-size: 0.9rem;
+		line-height: 1.7;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.item-tabs {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+		margin-bottom: 1rem;
+		max-height: 7rem;
+		overflow: auto;
+		padding: 0.2rem;
+	}
+	.item-tabs button {
+		border: 1px solid #dce7df;
+		border-radius: 0.55rem;
+		padding: 0.4rem 0.6rem;
+		max-width: 15rem;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		font-size: 0.8rem;
+		line-height: 1.5;
+	}
+	.item-detail {
+		border: 1px solid #e1eae4;
+		padding: 1rem;
+		border-radius: 0.75rem;
+	}
+	:global(.dark) nav,
+	:global(.dark) .field,
+	:global(.dark) .item-detail,
+	:global(.dark) .item-tabs button {
+		border-color: #3c5444;
+	}
+	:global(.dark) h3,
+	:global(.dark) .section-label {
 		color: #d5e6db;
 	}
-	:global(.dark) .nested {
-		border-color: #35483b;
+	:global(.dark) nav button,
+	:global(.dark) dt {
+		color: #b0c5b6;
+	}
+	:global(.dark) .compact-fields > div,
+	:global(.dark) .scalar-list > .field {
+		background: #263c2d;
+	}
+	:global(.dark) button.chosen {
+		background: #31513d;
+		color: #d5e6db;
+	}
+	@media (max-width: 640px) {
+		.document-layout {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-rows: auto minmax(0, 1fr);
+			gap: 0.9rem;
+		}
+		nav {
+			flex-direction: row;
+			border-right: 0;
+			border-bottom: 1px solid #e3ebe6;
+			padding: 0 0 0.5rem;
+			overflow-x: auto;
+		}
+		nav button {
+			white-space: nowrap;
+			padding: 0.5rem 0.6rem;
+			flex-shrink: 0;
+		}
+		.field-grid {
+			grid-template-columns: 1fr;
+			gap: 0.65rem;
+		}
+		.field {
+			padding: 0.7rem;
+		}
+		.compact-fields {
+			gap: 0.65rem;
+		}
+		.compact-fields > div {
+			padding: 0.5rem;
+		}
+		.item-detail {
+			padding: 0.7rem;
+		}
+		.item-tabs {
+			flex-wrap: nowrap;
+			max-height: none;
+		}
+		.item-tabs button {
+			flex-shrink: 0;
+		}
 	}
 </style>
