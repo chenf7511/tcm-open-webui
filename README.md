@@ -105,6 +105,8 @@ See the [troubleshooting guide](https://docs.openwebui.com/troubleshooting/) for
 
 ### Documentation
 
+For care archive creation, see the [name-only entry and same-name verification instructions](docs/ops/care-hospital-platform-20261204.md) and [verification record](docs/testing/care-auto-archive-number-20261204.md). Existing institution numbers are optional; an automatically assigned archive number does not establish a person's identity.
+
 See the [docs](https://docs.openwebui.com/) for configuration and usage, and the [roadmap](https://docs.openwebui.com/roadmap/) for planned work.
 
 For Docker Compose, Kubernetes, and other setups, see the [installation docs](https://docs.openwebui.com/getting-started/).
