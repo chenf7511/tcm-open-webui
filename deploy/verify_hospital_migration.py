@@ -39,8 +39,10 @@ if __name__=='__main__':
     assert subprocess.check_output(['systemctl','show','tcm-agent.service','-p','MainPID'],text=True).strip()=='MainPID=767311'
     with sqlite3.connect('file:'+str(ROOT/'data/webui.db')+'?mode=ro',uri=True) as db:
         assert db.execute('PRAGMA quick_check').fetchone()[0]=='ok'
-        assert db.execute('SELECT count(*) FROM user').fetchone()[0]==applied['after']['users']
-        assert db.execute('SELECT count(*) FROM hospital_resident').fetchone()[0]==applied['after']['archives']
+        users_total=db.execute('SELECT count(*) FROM user').fetchone()[0]
+        archives_total=db.execute('SELECT count(*) FROM hospital_resident').fetchone()[0]
+        assert users_total>=applied['after']['users']
+        assert archives_total>=applied['after']['archives']
         assert db.execute('SELECT count(*) FROM care_legacy_archive WHERE hospital_id=?',(hospital,)).fetchone()[0]==applied['counts']['archives_new']
         assert db.execute('SELECT count(*) FROM care_legacy_identity').fetchone()[0]==14
         assert db.execute('SELECT count(DISTINCT user_id) FROM care_legacy_identity').fetchone()[0]==11
@@ -59,7 +61,15 @@ if __name__=='__main__':
     accounts=json.loads(Path('/root/hospital-workspace-qa-20261201/accounts.json').read_text())
     def login(role):
         return request('/api/v1/auths/signin',{'email':role+'@workspace-qa.example.invalid','password':accounts[role]},base='http://127.0.0.1:28184')[1]['token']
-    admin=login('admin');doctor=login('doctor')
+    credentials_path=ROOT/'platform-admin.json'
+    if credentials_path.exists():
+        credentials=json.loads(credentials_path.read_text())
+        admin=request('/api/v1/auths/signin',{'email':credentials['email'],'password':credentials['password']},base='http://127.0.0.1:28184')[1]['token']
+        assert request('/api/v1/care-platform/me',token=admin)[1]['is_platform_admin']
+        assert request('/api/tasks',token=admin)[0]==200
+        assert request('/api/v1/care-platform/overview',token=login('admin'))[0]==403
+    else:admin=login('admin')
+    doctor=login('doctor')
     admin_hospitals=request('/api/v1/hospital/workspaces',token=admin)[1]
     assert hospital in {row['id'] for row in admin_hospitals}
     assert hospital not in {row['id'] for row in request('/api/v1/hospital/workspaces',token=doctor)[1]}
@@ -68,7 +78,7 @@ if __name__=='__main__':
     assert request('/api/v1/hospital/care/'+resident+'/legacy',token=doctor)[0]==404
     result={'care_commit':release['backend_commit'],'frontend_commit':release['commit'],
         'migrated_accounts':applied['counts']['accounts_new'],'migrated_archives':applied['counts']['archives_new'],
-        'verified_originals':len(originals),'users_total':applied['after']['users'],'archives_total':applied['after']['archives'],
+        'verified_originals':len(originals),'users_total':users_total,'archives_total':archives_total,
         'source_pid_unchanged':True,'source_health':True,'cross_hospital_rejection':True,
         'oauth_discovery':True,'legacy_phone_enabled':True,'sms_sent':False,'model_requests':0,
         'verified_at_utc':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())}

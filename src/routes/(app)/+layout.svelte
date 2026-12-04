@@ -73,7 +73,7 @@
 		$page.route.id ?? ''
 	);
 	$: usePageTabs = !routeHasTabs && !!pageTabKey($page.url);
-	$: hospitalPage = $page.route.id === '/(app)/care';
+	$: hospitalPage = ($page.route.id ?? '').startsWith('/(app)/care');
 
 	let version;
 	let handledSettingsUrl = '';

@@ -12,6 +12,12 @@ from open_webui.utils.care_workspace import available_workspaces, authorized_wor
 router = APIRouter()
 
 
+async def can_publish(user,workspace):
+    from open_webui.utils.care_platform import is_platform_admin,platform_configured
+    return await is_platform_admin(user.id) or user.id in workspace['maintainer_ids'] or (
+        user.role=='admin' and not await platform_configured())
+
+
 @router.get('/workspaces')
 async def workspaces(user=Depends(get_verified_user)):
     return await available_workspaces(user.id)
@@ -28,6 +34,8 @@ class WorkspaceCreate(BaseModel):
 
 @router.post('/workspaces')
 async def create_workspace(payload: WorkspaceCreate, user=Depends(get_admin_user)):
+    from open_webui.utils.care_platform import platform_configured
+    if await platform_configured():raise HTTPException(409,'请在平台管理创建机构，保留版本核对及操作记录')
     from open_webui.models.groups import Group
     from open_webui.models.users import Users
     owner = await Users.get_user_by_id(payload.owner_id)
@@ -82,7 +90,7 @@ async def knowledge(hospital_id: str, user=Depends(get_verified_user)):
             if not await sources_available(db, hospital_id, row.sources):
                 card.update(body='来源暂不可用，恢复或核对原始档案后再使用。', sources=[], status='source_unavailable')
             items.append(card)
-        return {'revision': workspace['knowledge_revision'], 'can_publish': user.role == 'admin' or user.id == workspace['owner_id'] or user.id in workspace['maintainer_ids'], 'items': items}
+        return {'revision': workspace['knowledge_revision'], 'can_publish': await can_publish(user,workspace), 'items': items}
 
 
 @router.post('/workspaces/{hospital_id}/knowledge')
@@ -107,7 +115,7 @@ class KnowledgeChange(BaseModel):
 @router.post('/workspaces/{hospital_id}/knowledge/{knowledge_id}/status')
 async def change_knowledge(hospital_id: str, knowledge_id: str, payload: KnowledgeChange, user=Depends(get_verified_user)):
     workspace = await authorized_workspace(user.id, hospital_id)
-    if user.role != 'admin' and user.id != workspace['owner_id'] and user.id not in workspace['maintainer_ids']:
+    if not await can_publish(user,workspace):
         raise HTTPException(403, '请由医院知识维护人员确认本院适用范围')
     async with get_async_db() as db:
         row = await db.get(HospitalKnowledge, knowledge_id)
@@ -146,7 +154,7 @@ async def edit_knowledge(hospital_id: str, knowledge_id: str, payload: Knowledge
         row = await db.get(HospitalKnowledge, knowledge_id)
         if not row or row.hospital_id != hospital_id:
             raise HTTPException(404, '未找到本院经验')
-        maintainer = user.role == 'admin' or user.id in workspace['maintainer_ids'] or user.id == workspace['owner_id']
+        maintainer = await can_publish(user,workspace)
         if not maintainer and (row.author_id != user.id or row.status != 'candidate'):
             raise HTTPException(403, '请由知识维护人员修订已生效的经验')
         await validate_sources(db, hospital_id, payload.sources)

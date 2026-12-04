@@ -975,6 +975,8 @@ async def update_user_by_id(
     session_user: UserModel = Depends(get_admin_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    from open_webui.utils.care_platform import guard_native_account_change
+    await guard_native_account_change(db,user_id)
     # Prevent modification of the primary admin user by other admins
     try:
         first_user = await Users.get_first_user(db=db)
@@ -1098,6 +1100,8 @@ async def update_user_by_id(
 async def delete_user_by_id(
     request: Request, user_id: str, user=Depends(get_admin_user), db: AsyncSession = Depends(get_async_session)
 ):
+    from open_webui.utils.care_platform import guard_native_account_change
+    await guard_native_account_change(db,user_id)
     # Prevent deletion of the primary admin user
     try:
         first_user = await Users.get_first_user(db=db)

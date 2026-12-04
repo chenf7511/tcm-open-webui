@@ -878,6 +878,8 @@ from open_webui.routers import care_expert_mcp
 app.include_router(care_expert_mcp.router, tags=['care-expert-mcp'])
 from open_webui.routers import care_legacy
 app.include_router(care_legacy.router, tags=['care-legacy'])
+from open_webui.routers import care_platform
+app.include_router(care_platform.router, prefix='/api/v1/care-platform', tags=['care-platform'])
 app.include_router(groups.router, prefix='/api/v1/groups', tags=['groups'])
 app.include_router(files.router, prefix='/api/v1/files', tags=['files'])
 app.include_router(functions.router, prefix='/api/v1/functions', tags=['functions'])

@@ -13,8 +13,15 @@
 	import CareLegacyHistory from '$lib/components/chat/CareLegacyHistory.svelte';
 	import { startCareConversation } from '$lib/apis/customerCare';
 	import Modal from '$lib/components/common/Modal.svelte';
-	import { models, user } from '$lib/stores';
+	import { models, user, showSettings } from '$lib/stores';
 	import { APP_NAME } from '$lib/constants';
+	import { platformRequest } from '$lib/apis/carePlatform';
+	import { userSignOut } from '$lib/apis/auths';
+	let platformAdmin = false;
+	$: currentOrganization = hospitals.find(item => item.id === (selected?.hospital_id || activeHospital));
+	async function switchAccount() {
+		try { await userSignOut(); } finally { localStorage.removeItem('token'); location.href = '/auth'; }
+	}
 	import {
 		searchResidents,
 		listHospitalWorkspaces,
@@ -100,6 +107,7 @@
 	}
 
 	onMount(() => {
+		void platformRequest('/me').then(result => platformAdmin = result.is_platform_admin).catch(() => {});
 		void initializeHospitals();
 		directoryPoll = setInterval(() => {
 			if (hospitalReady && document.visibilityState === 'visible' && !loadingDirectory) void refreshDirectory(query);
@@ -130,6 +138,7 @@
 			await goto(carePath(deepId ?? ''), { replaceState: true, noScroll: true });
 			hospitalReady = true;
 			await refreshDirectory('');
+			if ($page.url.searchParams.get('recycle') === '1') { showTrash = true; await loadTrash(); }
 		} catch (e) { listError = errorText(e); loadingDirectory = false; }
 	}
 
@@ -214,6 +223,7 @@
 	}
 
 	async function beginCreate() {
+		if (!activeHospital) { listError = '请先选择所属机构'; return; }
 		name = '';
 		number = '';
 		candidates = [];
@@ -439,11 +449,12 @@
 			<img src="/brand/qiyuan.svg" alt="" />
 			<span>{APP_NAME}</span>
 		</a>
-		{#if hospitals.length > 1}
-			<label class="hospital-selector"><span>当前医院</span><select value={activeHospital} on:change={(event) => switchHospital(event.currentTarget.value)}>
+		{#if hospitals.length}
+			<label class="hospital-selector"><span>当前所属机构</span><select aria-label="当前所属机构" value={activeHospital} on:change={(event) => switchHospital(event.currentTarget.value)}>
 				{#each hospitals as hospital}<option value={hospital.id}>{hospital.name}</option>{/each}
 			</select></label>
-		{:else if hospitals.length}<div class="hospital-selector">{hospitals[0].name}</div>{/if}
+		{/if}
+		{#if platformAdmin}<a class="hospital-knowledge-entry" href="/care/manage">平台管理 · 全部机构与账号</a>{/if}
 		{#if activeHospital}<button type="button" class="hospital-knowledge-entry" on:click={() => showHospitalKnowledge = true}>医院说明与经验</button>{/if}
 
 		<div class="directory-heading">
@@ -513,7 +524,9 @@
 			<span class="presence" aria-hidden="true"></span>
 			<div>
 				{#if $user?.name}<strong>{$user.name}</strong>{/if}
-				<span>团队共享</span>
+				<span>{platformAdmin ? '平台超级管理员' : '机构成员 · 团队共享'}</span>
+				<button type="button" on:click={switchAccount}>切换账号</button>
+				<button type="button" on:click={() => showSettings.set(true)}>账号设置</button>
 			</div>
 		</div>
 	</aside>
@@ -533,7 +546,7 @@
 			>
 			<div class="conversation-title">
 				<h1>{selected?.name ?? '客户工作台'}</h1>
-				{#if selected}<p>{selected.number} <span aria-hidden="true">·</span> 长期会话</p>{/if}
+				{#if selected}<p>{selected.number} <span aria-hidden="true">·</span> 所属机构：{currentOrganization?.name ?? '正在读取机构'}</p>{:else if currentOrganization}<p>所属机构：{currentOrganization.name}</p>{/if}
 			</div>
 			{#if selected}
 				<div class="workspace-actions">
@@ -657,6 +670,7 @@
 			>
 		</div>
 		<form on:submit|preventDefault={() => create()}>
+			<p class="field-hint">所属机构：<strong>{currentOrganization?.name}</strong></p>
 			<label
 				>姓名<input
 					bind:this={nameInput}

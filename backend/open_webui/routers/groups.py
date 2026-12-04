@@ -310,6 +310,9 @@ async def remove_users_from_group(
 async def delete_group_by_id(
     request: Request, id: str, user=Depends(get_admin_user), db: AsyncSession = Depends(get_async_session)
 ):
+    from open_webui.models.care_workspace import HospitalWorkspace
+    if await db.get(HospitalWorkspace,id):
+        raise HTTPException(409,'该分组已开通机构工作空间，请在平台管理维护，不能删除档案所属机构')
     try:
         changes = {}
         result = await Groups.delete_group_by_id(id, db=db, changes=changes)

@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 岐元平台管理 2026.12.04.2 - 2026-12-04
+
+- 增加独立的平台超级管理员授权，查看所有机构、账号和档案；普通医护与技术保管账号保持原有机构边界。
+- 工作台持续展示所属机构和切换账号入口；平台管理集中提供机构维护、账号审核、机构分配、专家与经验发布权限、跨机构档案检索和管理审计。
+- 权限变更撤销旧登录会话，管理写入使用版本冲突保护，并保护最后一位超级管理员和档案保管账号。
+
 ## 岐元医院工作台 2026.12.04.1 - 2026-12-04
 
 - 增加医院工作空间、明确成员范围及版本化院内说明与经验，关联案例保留出处，个案资料与当前客户事实分开。
