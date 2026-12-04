@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 岐元历史对话 2026.12.04.6 - 2026-12-04
+
+- 将迁入档案中已保存的中西医诊断、康养方案和治疗辅助呈现在会话时间线上，保留完整正文、原时间、原状态与来源校验。
+- 可从“历史诊断与方案”跳转查看最近一次就诊；重复快照不重复展示，失败生成记录继续保留在历史档案中。
+- 历史内容只读呈现，不重新生成、不自动采用，也不改动现有会话；沿用机构访问权限。
+
 ## 岐元自动编号建档 2026.12.04.5 - 2026-12-04
 
 - 新建档案只必填姓名；已有机构编号选填，留空时由服务端分配短档案号，存量及迁入档案编号保留。

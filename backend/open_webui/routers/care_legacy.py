@@ -20,6 +20,24 @@ auth_limit = RateLimiter(limit=15, window=180)
 address_limit = RateLimiter(limit=30, window=180)
 
 
+@router.get('/api/v1/hospital/care/{resident_id}/legacy-conversation')
+async def historical_conversation(resident_id: str, response: Response, user=Depends(member)):
+    from open_webui.utils.care_legacy_conversation import conversation_documents, document_order
+    response.headers['Cache-Control'] = 'no-store, private'
+    async with get_async_db() as db:
+        await get_resident(db, resident_id)
+        rows = (await db.scalars(select(CareLegacyArchive).where(
+            CareLegacyArchive.resident_id == resident_id).order_by(CareLegacyArchive.id))).all()
+        documents = []
+        for row in rows:
+            for item in conversation_documents(row.sections):
+                documents.append({**item, 'id': row.id + ':' + item['id'],
+                    'source_revision': row.source_revision, 'source_digest': row.source_digest,
+                    'source_updated_at': row.source_updated_at, 'source': '岐元笔记'})
+        documents.sort(key=document_order)
+        return {'has_legacy_sources': bool(rows), 'documents': documents}
+
+
 @router.get('/api/v1/hospital/care/{resident_id}/legacy')
 async def history(resident_id: str, user=Depends(member)):
     async with get_async_db() as db:

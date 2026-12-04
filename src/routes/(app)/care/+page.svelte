@@ -13,6 +13,7 @@
 	import CareQueueStatus from '$lib/components/chat/CareQueueStatus.svelte';
 	import CareExpertReview from '$lib/components/chat/CareExpertReview.svelte';
 	import CareLegacyHistory from '$lib/components/chat/CareLegacyHistory.svelte';
+	import CareLegacyConversation from '$lib/components/chat/CareLegacyConversation.svelte';
 	import { startCareConversation } from '$lib/apis/customerCare';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import { models, user, showSettings } from '$lib/stores';
@@ -546,6 +547,9 @@
 						>
 							<svelte:fragment slot="guidance" let:conversationId let:responseDone>
 								<CareCompanion residentId={selected.id} {conversationId} {responseDone} />
+							</svelte:fragment>
+							<svelte:fragment slot="history">
+								<CareLegacyConversation residentId={selected.id} />
 							</svelte:fragment>
 						</Chat>
 					{:else}
