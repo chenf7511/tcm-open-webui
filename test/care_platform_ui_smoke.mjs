@@ -55,7 +55,9 @@ try {
 	await page.getByRole('combobox', { name: '当前所属机构' }).waitFor({ timeout: 90000 });
 	await page.getByText('所属机构：' + hospital.name, { exact: false }).first().waitFor();
 	assert(await page.getByRole('link', { name: '平台管理 · 全部机构与账号', exact: true }).isVisible());
-	assert(await page.getByRole('button', { name: '切换账号', exact: true }).isVisible());
+	await page.getByRole('button', { name: '账号菜单', exact: true }).click();
+	assert(await page.getByRole('menuitem', { name: '切换账号', exact: true }).isVisible());
+	await page.keyboard.press('Escape');
 	await page.screenshot({ path: output + '/mobile-institution-context.png', fullPage: true });
 	assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Mobile workspace overflow');
 	assert.deepEqual(errors, []);

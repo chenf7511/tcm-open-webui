@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width,initial-scale=1" />
+		<style>
+			*,
+			*::before,
+			*::after {
+				box-sizing: border-box;
+			}
+			body {
+				margin: 0;
+				font-family: Inter, system-ui, sans-serif;
+				line-height: 1.5;
+			}
+			button,
+			input,
+			select {
+				font: inherit;
+				color: inherit;
+				border: 0;
+				margin: 0;
+				padding: 0;
+			}
+			button {
+				cursor: pointer;
+				background: transparent;
+			}
+			a {
+				color: inherit;
+				text-decoration: none;
+			}
+			h1,
+			h2,
+			p {
+				margin: 0;
+			}
+			svg {
+				display: block;
+				vertical-align: middle;
+			}
+			button,
+			input,
+			select {
+				font-size: 100%;
+			}
+		</style>
+	</head>
+	<body>
+		<div id="app"></div>
+		<script type="module">
+			import { mount } from 'svelte';
+			import Harness from './CareSidebarHarness.svelte';
+			mount(Harness, { target: document.getElementById('app') });
+		</script>
+	</body>
+</html>

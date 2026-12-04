@@ -7,6 +7,7 @@
 	import Chat from '$lib/components/chat/Chat.svelte';
 	import CareCompanion from '$lib/components/chat/CareCompanion.svelte';
 	import CareTeamTasks from '$lib/components/chat/CareTeamTasks.svelte';
+	import CareSidebar from '$lib/components/chat/CareSidebar.svelte';
 	import CareHospitalKnowledge from '$lib/components/chat/CareHospitalKnowledge.svelte';
 	import CareQueueStatus from '$lib/components/chat/CareQueueStatus.svelte';
 	import CareExpertReview from '$lib/components/chat/CareExpertReview.svelte';
@@ -14,7 +15,7 @@
 	import { startCareConversation } from '$lib/apis/customerCare';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import { models, user, showSettings } from '$lib/stores';
-	import { APP_NAME, CARE_PRODUCT_VERSION } from '$lib/constants';
+	import { APP_NAME } from '$lib/constants';
 	import { platformRequest } from '$lib/apis/carePlatform';
 	import { userSignOut } from '$lib/apis/auths';
 	let platformAdmin = false;
@@ -181,8 +182,8 @@
 		}
 	}
 
-	function scheduleSearch(event: Event) {
-		query = (event.currentTarget as HTMLInputElement).value;
+	function scheduleSearch(nextQuery: string) {
+		query = nextQuery;
 		const epoch = ++directoryEpoch;
 		const value = query;
 		clearTimeout(searchTimer);
@@ -444,93 +445,22 @@
 			on:click={() => (mobileDirectory = false)}
 		></button>
 	{/if}
-	<aside class:mobile-open={mobileDirectory} aria-label="客户目录">
-		<a href={carePath()} class="brand" aria-label={'返回' + APP_NAME}>
-			<img src="/brand/qiyuan.svg" alt="" />
-			<span>{APP_NAME}</span>
-		</a>
-		{#if hospitals.length}
-			<label class="hospital-selector"><span>当前所属机构</span><select aria-label="当前所属机构" value={activeHospital} on:change={(event) => switchHospital(event.currentTarget.value)}>
-				{#each hospitals as hospital}<option value={hospital.id}>{hospital.name}</option>{/each}
-			</select></label>
-		{/if}
-		{#if platformAdmin}<a class="hospital-knowledge-entry" href="/care/manage">平台管理 · 全部机构与账号</a>{/if}
-		{#if activeHospital}<button type="button" class="hospital-knowledge-entry" on:click={() => showHospitalKnowledge = true}>医院说明与经验</button>{/if}
-
-		<div class="directory-heading">
-			<h2>客户目录</h2>
-			<button
-				type="button"
-				class="icon-button"
-				title="新建档案"
-				aria-label="新建档案"
-				on:click={beginCreate}
-			>
-				<span aria-hidden="true">＋</span>
-			</button>
-		</div>
-		<label class="search">
-			<span aria-hidden="true">⌕</span>
-			<input
-				bind:this={searchInput}
-				value={query}
-				on:input={scheduleSearch}
-				aria-label="搜索客户"
-				placeholder="搜索姓名或客户编号"
-				maxlength="80"
-			/>
-		</label>
-		<CareTeamTasks />
-		<div class="directory-list" aria-busy={loadingDirectory}>
-			{#if listError}
-				<p class="subtle" role="status">{listError}</p>
-			{:else if !residents.length}
-				<p class="subtle">
-					{loadingDirectory
-						? '正在读取目录…'
-						: query.trim()
-							? '没有找到匹配的档案'
-							: '还没有客户档案'}
-				</p>
-			{:else}
-				{#each residents as row (row.id)}
-					<a
-						class="resident-row"
-						class:current={selectedId === row.id}
-						aria-current={selectedId === row.id ? 'page' : undefined}
-						href={carePath(row.id)}
-						on:click={() => {
-							mobileDirectory = false;
-							notice = '';
-						}}
-					>
-						<span class="avatar" aria-hidden="true">{Array.from(row.name)[0]}</span>
-						<span class="resident-label"
-							><strong>{row.name}</strong><small>{row.number}</small></span
-						>
-					</a>
-				{/each}
-			{/if}
-		</div>
-		<button
-			type="button"
-			class="trash-entry"
-			on:click={() => {
-				showTrash = true;
-				void loadTrash();
-			}}>回收站</button
-		>
-		<div class="directory-footer">
-			<span class="presence" aria-hidden="true"></span>
-			<div>
-				{#if $user?.name}<strong>{$user.name}</strong>{/if}
-				<span>{platformAdmin ? '平台超级管理员' : '机构成员 · 团队共享'}</span>
-				<button type="button" on:click={switchAccount}>切换账号</button>
-				<button type="button" on:click={() => showSettings.set(true)}>账号设置</button>
-				<small>版本 {CARE_PRODUCT_VERSION}</small>
-			</div>
-		</div>
-	</aside>
+	<CareSidebar
+		{hospitals} {activeHospital} {residents} {selectedId} {query}
+		loading={loadingDirectory} error={listError} {platformAdmin}
+		userName={$user?.name || ''} mobileOpen={mobileDirectory} bind:searchInput
+		on:hospital={(event) => switchHospital(event.detail)}
+		on:search={(event) => scheduleSearch(event.detail)}
+		on:select={() => { mobileDirectory = false; notice = ''; }}
+		on:create={beginCreate}
+		on:knowledge={() => showHospitalKnowledge = true}
+		on:trash={() => { showTrash = true; void loadTrash(); }}
+		on:settings={() => showSettings.set(true)}
+		on:signout={switchAccount}
+		on:close={() => mobileDirectory = false}
+	>
+		<CareTeamTasks slot="tasks" />
+	</CareSidebar>
 
 	<section class="conversation" aria-label="客户工作台">
 		<header class="workspace-header">
@@ -988,20 +918,6 @@
 </Modal>
 
 <style>
-	.hospital-selector { margin: 0 1.4rem .7rem; color: #446359; font-size: .88rem; display:grid; gap:.4rem; }
-	.hospital-selector select { background: white; padding: .55rem; border:1px solid #d0dfd6; border-radius:.65rem; width:100%; }
-	.hospital-knowledge-entry { margin:0 1.4rem 1rem; text-align:left; color:#2c6752; font-size:.9rem; }
-
-	.trash-entry {
-		margin: 0.4rem 1rem;
-		padding: 0.6rem;
-		text-align: left;
-		color: var(--care-muted);
-		border-radius: 0.6rem;
-	}
-	.trash-entry:hover {
-		background: var(--care-soft);
-	}
 	.delete-record {
 		color: #a1463d;
 		flex: 0 0 auto;
@@ -1101,38 +1017,6 @@
 		--care-muted: #a7bbb0;
 		color: #e7f1eb;
 	}
-	aside {
-		min-height: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 1rem;
-		padding: 1.15rem 0.95rem;
-		background: var(--care-rail);
-		border-right: 1px solid var(--care-line);
-	}
-	.brand {
-		display: flex;
-		align-items: center;
-		gap: 0.6rem;
-		padding: 0.25rem 0.5rem 0.65rem;
-		font-size: 0.95rem;
-		font-weight: 650;
-	}
-	.brand img {
-		width: 1.45rem;
-		height: 1.45rem;
-		border-radius: 0.45rem;
-	}
-	.directory-heading {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: 0 0.4rem;
-	}
-	.directory-heading h2 {
-		font-size: 0.9rem;
-		font-weight: 650;
-	}
 	.icon-button {
 		display: grid;
 		place-items: center;
@@ -1142,102 +1026,9 @@
 		font-size: 1.16rem;
 		flex: none;
 	}
-	.icon-button:hover,
-	.resident-row:hover {
-		background: var(--care-soft, #e8f0ea);
-	}
-	.search {
-		display: flex;
-		align-items: center;
-		gap: 0.55rem;
-		padding: 0.55rem 0.65rem;
-		border: 1px solid var(--care-line);
-		background: var(--care-surface);
-		border-radius: 0.7rem;
-		color: var(--care-muted);
-	}
-	.search input {
-		width: 100%;
-		min-width: 0;
-		outline: none;
-		background: transparent;
-		color: inherit;
-		font-size: 0.84rem;
-	}
-	.search:focus-within {
-		outline: 2px solid var(--care-accent);
-		outline-offset: 1px;
-	}
-	.directory-list {
-		flex: 1;
-		min-height: 0;
-		overflow: auto;
-	}
-	.resident-row {
-		display: flex;
-		align-items: center;
-		gap: 0.65rem;
-		padding: 0.6rem 0.5rem;
-		border-radius: 0.68rem;
-	}
-	.resident-row.current {
-		background: var(--care-soft);
-		box-shadow: inset 3px 0 var(--care-accent);
-	}
-	.avatar {
-		display: grid;
-		place-items: center;
-		width: 2.1rem;
-		height: 2.1rem;
-		border-radius: 0.65rem;
-		flex: none;
-		background: var(--care-soft);
-		color: var(--care-accent);
-		font-weight: 600;
-	}
-	.resident-label {
-		min-width: 0;
-		display: grid;
-		gap: 0.12rem;
-		line-height: 1.25;
-	}
-	.resident-label strong {
-		font-size: 0.88rem;
-		font-weight: 600;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.resident-label small,
-	.directory-footer,
-	.subtle {
-		color: var(--care-muted);
-		font-size: 0.76rem;
-	}
-	.subtle {
-		padding: 0.65rem 0.5rem;
-	}
-	.directory-footer {
-		border-top: 1px solid var(--care-line);
-		padding: 0.9rem 0.45rem 0.15rem;
-		display: flex;
-		gap: 0.46rem;
-		align-items: center;
-	}
-	.directory-footer div {
-		display: grid;
-		gap: 0.16rem;
-	}
-	.directory-footer strong {
-		color: var(--care-accent);
-		font-weight: 650;
-	}
-	.presence {
-		width: 0.45rem;
-		height: 0.45rem;
-		border-radius: 100%;
-		background: #398361;
-	}
+	.icon-button:hover { background: var(--care-soft, #e8f0ea); }
+	.subtle { color: var(--care-muted); font-size: .76rem; padding: .65rem .5rem; }
+
 	.conversation {
 		display: flex;
 		min-width: 0;
@@ -1471,21 +1262,6 @@
 	@media (max-width: 767px) {
 		.care-shell {
 			grid-template-columns: minmax(0, 1fr);
-		}
-		aside {
-			position: fixed;
-			z-index: 55;
-			inset: 0 auto 0 0;
-			width: min(18rem, 86vw);
-			visibility: hidden;
-			transform: translateX(-100%);
-			transition:
-				transform 150ms,
-				visibility 150ms;
-		}
-		aside.mobile-open {
-			transform: translateX(0);
-			visibility: visible;
 		}
 		.shade {
 			display: block;
