@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 岐元手机号登录 2026.12.04.4 - 2026-12-04
+
+- 开启原账号认证的环境只显示手机号与验证码登录，移除并排的邮箱入口；登录配置加载或失败时不误显示另一套表单。
+- 沿用岐元笔记的验证码校验、原身份关联及平台既有权限，新增默认只预检的管理员原手机号关联工具，冲突身份拒绝覆盖并保留审计。
+
 ## 岐元工作台界面 2026.12.04.3 - 2026-12-04
 
 - 统一侧栏品牌、机构选择、功能入口及客户目录的对齐、图标和间距，客户列表独立滚动。

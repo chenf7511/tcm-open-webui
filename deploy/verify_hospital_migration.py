@@ -44,9 +44,11 @@ if __name__=='__main__':
         assert users_total>=applied['after']['users']
         assert archives_total>=applied['after']['archives']
         assert db.execute('SELECT count(*) FROM care_legacy_archive WHERE hospital_id=?',(hospital,)).fetchone()[0]==applied['counts']['archives_new']
-        assert db.execute('SELECT count(*) FROM care_legacy_identity').fetchone()[0]==14
-        assert db.execute('SELECT count(DISTINCT user_id) FROM care_legacy_identity').fetchone()[0]==11
-        assert db.execute('SELECT count(*) FROM care_legacy_identity i LEFT JOIN group_member m ON m.user_id=i.user_id AND m.group_id=? WHERE m.id IS NULL',(hospital,)).fetchone()[0]==0
+        # Hospital migration coverage is scoped to hospital members; an explicitly
+        # linked platform administrator need not gain persistent hospital membership.
+        assert db.execute('SELECT count(*) FROM care_legacy_identity i JOIN group_member m ON m.user_id=i.user_id AND m.group_id=?',(hospital,)).fetchone()[0]==14
+        assert db.execute('SELECT count(DISTINCT i.user_id) FROM care_legacy_identity i JOIN group_member m ON m.user_id=i.user_id AND m.group_id=?',(hospital,)).fetchone()[0]==11
+        assert db.execute("SELECT count(*) FROM care_legacy_identity i LEFT JOIN group_member m ON m.user_id=i.user_id AND m.group_id=? LEFT JOIN care_platform_access p ON p.user_id=i.user_id LEFT JOIN user u ON u.id=i.user_id WHERE m.id IS NULL AND NOT (COALESCE(p.is_admin,0)=1 AND COALESCE(p.disabled,1)=0 AND COALESCE(u.role,'')='admin')",(hospital,)).fetchone()[0]==0
         assert db.execute('SELECT count(*) FROM care_expert_target WHERE hospital_id=? AND active=1',(hospital,)).fetchone()[0]==1
         assert db.execute("SELECT count(*) FROM access_grant WHERE resource_type='model' AND resource_id='deepseek-v4.1-flash-1017' AND principal_type='group' AND principal_id=? AND permission='read'",(hospital,)).fetchone()[0]==1
         assert db.execute("SELECT count(*) FROM care_chat_request WHERE status NOT IN ('completed','failed','cancelled')").fetchone()[0]==0
