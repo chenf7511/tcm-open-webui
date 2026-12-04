@@ -34,12 +34,19 @@ try {
 	await page.locator('.chat-pane [contenteditable="true"]').waitFor();
 	await page.getByRole('button', { name: '历史诊断与方案', exact: true }).click();
 	const history = page.getByRole('region', { name: '岐元笔记历史对话' });
-	await history.getByText('合成中西医诊断原文', { exact: false }).waitFor();
+	await history.locator('.document').getByText('合成中西医诊断原文', { exact: false }).waitFor();
 	assert.equal(await history.locator('article').count(), 3);
 	assert.equal(await history.locator('.document').count(), 3);
 	assert.equal(await history.getByText('原系统标记已撤回', { exact: true }).count(), 1);
 	assert.equal(await history.getByText('原执行内容', { exact: true }).count(), 1);
 	assert.equal(await history.getByText('不应显示为方案', { exact: false }).count(), 0);
+	await history.locator('.document').getByText('原样模板 {{user}}', { exact: true }).waitFor();
+	await history.getByText('原系统功能测试选定草稿（非临床确认）', { exact: false }).waitFor();
+	await history.getByText('原系统医生确认记录', { exact: false }).waitFor();
+	assert.equal(await page.evaluate(() => window.scrollY), 0);
+	await history.getByText('来源与原始内容', { exact: true }).first().click();
+	await history.locator('pre').first().waitFor();
+	assert((await history.locator('pre').first().textContent()).includes('{{user}}'));
 	await page.screenshot({ path: output + '/desktop-history.png', fullPage: true });
 	await page.reload();
 	await page.locator('.chat-pane [contenteditable="true"]').waitFor();
@@ -48,12 +55,16 @@ try {
 	await page.getByRole('button', { name: '历史诊断与方案', exact: true }).click();
 	await history.locator('.document').first().waitFor();
 	assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+	assert.equal(await page.evaluate(() => window.scrollY), 0);
 	await page.screenshot({ path: output + '/mobile-history.png', fullPage: true });
 	assert.equal(modelCalls, 0);
 	assert.deepEqual(errors, []);
 	console.log(
 		'PASS: built desktop/mobile historical conversation, 3 document types, original statuses, persistence, no overflow or model calls'
 	);
+} catch (error) {
+ await page.screenshot({path: output + '/failure.png', fullPage:true});
+ throw error;
 } finally {
 	// Remove only this synthetic archive and its source projection.
 	if (headers.Authorization) {

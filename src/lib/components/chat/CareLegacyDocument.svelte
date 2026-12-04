@@ -3,6 +3,32 @@
 	export let value: any;
 	export let label = '';
 	const names: Record<string, string> = {
+		clinical_summary: '诊疗概要',
+		clinical_diagnosis: '诊断分析',
+		current_pathogenesis_text: '当前病机',
+		tcm10d_synthesis_text: '十辨综合分析',
+		evidence_gaps_text: '证据缺口',
+		medical_record_text: '诊疗记录',
+		medical_record_fields: '原诊疗记录字段',
+		disposition_text: '处理意见',
+		followup_text: '随访安排',
+		followup_plan: '随访计划',
+		wellness_advice_text: '康养建议',
+		wellness_items: '康养项目',
+		prescription_name: '方名',
+		prescription_usage: '用法',
+		prescription_remarks: '组方说明',
+		prescription_preparation: '制备要求',
+		herbal_items: '药物项目',
+		treatment_order_items: '治疗项目',
+		treatment_strategy: '治疗思路',
+		safety_notes: '风险说明',
+		prescription_evidence_chain: '方药依据',
+		document_status: '原方案状态',
+		recommendation_mode: '原方案类型',
+		herbal_items_text: '药物说明',
+		treatment_items_text: '治疗说明',
+		document_generated_at: '原生成时间',
 		summary: '综合分析',
 		western_diagnosis: '西医诊断',
 		western_differential: '西医鉴别诊断',
@@ -124,6 +150,7 @@
 {#if value?.format === 'narrative' && typeof value.summary === 'string'}
 	<Markdown
 		content={value.summary}
+		verbatim={true}
 		allowHtml={false}
 		allowRemoteContent={false}
 		allowEmbeds={false}
@@ -147,6 +174,7 @@
 	{#if label}<strong>{label}</strong>{/if}
 	<Markdown
 		content={String(value)}
+		verbatim={true}
 		allowHtml={false}
 		allowRemoteContent={false}
 		allowEmbeds={false}
@@ -169,5 +197,11 @@
 		margin: 0.4rem 0 0.8rem;
 		padding-left: 0.9rem;
 		border-left: 2px solid #edf2ee;
+	}
+	:global(.dark) strong {
+		color: #d5e6db;
+	}
+	:global(.dark) .nested {
+		border-color: #35483b;
 	}
 </style>

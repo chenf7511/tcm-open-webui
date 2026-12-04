@@ -21,13 +21,16 @@ def verify():
         endpoint = '/api/v1/hospital/care/' + rid + '/legacy-conversation'
         empty = client.get(endpoint, headers=headers).raise_for_status().json()
         assert empty == {'has_legacy_sources': False, 'documents': []}
-        narrative = '合成中西医诊断原文\n\n**完整保留段落**\n' + '完整正文。' * 100
+        narrative = '合成中西医诊断原文\n\n**完整保留段落**\n原样模板 {{user}}\n' + '完整正文。' * 100
         workflow = {'reasoning_models': [{'model_id': 'synthetic-model', 'created_at': '2026-11-16T01:00:00Z',
             'content': {'format': 'narrative', 'summary': narrative}}], 'care_plans': [
             {'plan_id': 'synthetic-wellness', 'mode': 'wellness', 'status': 'draft', 'created_at': '2026-11-16T01:01:00Z',
              'content': {'title': '合成康养方案', 'goal': '原目标', 'actions': [{'task': '原执行内容', 'parameters': {'timing': '原时间'}}]}},
             {'plan_id': 'synthetic-treatment', 'mode': 'treatment_assist', 'status': 'withdrawn', 'created_at': '2026-11-16T01:02:00Z',
              'content': {'format': 'narrative', 'summary': '合成治疗辅助原文'}}],
+            'diagnosis_confirmations': [
+                {'model_id': 'synthetic-model', 'scope': 'functional_trial_draft_selection', 'clinical': False, 'selected_at': '2026-11-16T01:00:05Z'},
+                {'model_id': 'synthetic-model', 'scope': 'doctor_confirmed_current_model', 'confirmed_at': '2026-11-16T01:00:10Z'}],
             'jobs': {'failed': {'kind': 'care', 'mode': 'wellness', 'status': 'failed', 'raw_output': '不应显示为方案'}}}
         sections = {'current': {'encounter_id': 'synthetic-encounter', 'workflow': workflow},
                     'previous_sessions': [{'encounter_id': 'synthetic-encounter', 'workflow': workflow}]}

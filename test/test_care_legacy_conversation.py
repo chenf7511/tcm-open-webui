@@ -59,6 +59,76 @@ class HistoricalDocuments(unittest.TestCase):
             'jobs': {'j': {'kind': 'care', 'mode': 'wellness', 'status': 'completed', 'raw_output': '原文'}}}}}
         self.assertEqual(projection.conversation_documents(source)[0]['created_at'], None)
 
+    def test_candidate_job_alias_across_snapshots(self):
+        source = {'current': {'workflow': {'reasoning_models': [{'model_id': 'm', 'job_id': 'j', 'content': '完整正文'}]}},
+            'encounters': [{'workflow': {'jobs': {'j': {'kind': 'reasoning', 'status': 'completed', 'raw_output': '完整正文'}}}}]}
+        self.assertEqual(len(projection.conversation_documents(source)), 1)
+
+    def test_pre_workflow_ai_and_doctor_snapshots(self):
+        review = {'generated_at': '2026-11-01T01:00:00Z', 'reviewed_at': '2026-11-01T02:00:00Z',
+            'diagnosis_status': 'confirmed', 'document_status': 'draft', 'recommendation_mode': 'wellness',
+            'diagnosis_ai_snapshot': {'clinical_summary': '原AI诊断'},
+            'diagnosis_doctor_snapshot': {'clinical_diagnosis': '原医生修订'},
+            'clinical_diagnosis': '原医生修订',
+            'document_ai_snapshots_by_mode': {'wellness': {'wellness_advice_text': '原康养'},
+                                           'treatment_assist': {'prescription_remarks': '原治疗辅助'}},
+            'document_ai_snapshot': {'wellness_advice_text': '别名不重复'},
+            'document_doctor_snapshot': {'recommendation_mode': 'wellness', 'wellness_advice_text': '医生修改康养'},
+            'document_drafts_by_mode': {'treatment_assist': {'document_status': 'draft', 'prescription_remarks': '保存中的治疗草稿'}}}
+        source = {'current': {'encounter_id': 'old-visit', 'clinician_review': review}}
+        source['previous_sessions'] = [copy.deepcopy(source['current'])]
+        before = copy.deepcopy(source)
+        result = projection.conversation_documents(source)
+        self.assertEqual(len(result), 6)
+        self.assertEqual(source, before)
+        self.assertEqual({item['origin'] for item in result}, {'legacy_ai', 'legacy_doctor', 'legacy_saved'})
+        doctor = next(item for item in result if 'diagnosis_doctor_snapshot' in item['source_path'])
+        self.assertEqual(doctor['source_status'], 'confirmed')
+        self.assertEqual(doctor['content'], {'clinical_diagnosis': '原医生修订'})
+        self.assertIn('医生修订', doctor['title'])
+        inactive = next(item for item in result if 'document_ai_snapshots_by_mode.treatment_assist' in item['source_path'])
+        self.assertIsNone(inactive['created_at'])
+
+    def test_unknown_old_mode_and_metadata_only_not_a_document(self):
+        self.assertEqual(projection.conversation_documents({'current': {'clinician_review': {
+            'document_drafts_by_mode': {'wellness': {'document_status': 'draft', 'recommendation_mode': 'wellness'}}}}}), [])
+        rows = projection.conversation_documents({'current': {'workflow': 'not-an-object', 'clinician_review': {
+            'document_doctor_snapshot': {'medical_record_text': '原文，未记录类型'}, 'document_ai_snapshots_by_mode': []}}})
+        self.assertEqual(rows[0]['kind'], 'clinical_document')
+
+    def test_confirmation_scope_and_original_time(self):
+        result = projection.conversation_documents({'current': {'workflow': {
+            'reasoning_models': [{'model_id': 'm', 'content': '原诊断'}],
+            'diagnosis_confirmations': [{'model_id': 'm', 'clinical': False, 'scope': 'functional_trial_draft_selection'},
+                {'model_id': 'm', 'scope': 'doctor_confirmed_current_model', 'confirmed_at': '原临床确认时间'}]}}})
+        self.assertFalse(result[0]['confirmations'][0]['clinical'])
+        self.assertEqual(result[0]['confirmations'][1]['confirmed_at'], '原临床确认时间')
+
+    def test_old_doctor_metadata_does_not_borrow_another_mode(self):
+        review = {'recommendation_mode': 'treatment_assist', 'document_status': 'draft', 'reviewed_at': '别处的时间',
+            'document_doctor_snapshot': {'recommendation_mode': 'wellness', 'wellness_advice_text': '原康养修订'}}
+        source = {'current': {'clinician_review': review}}
+        result = projection.conversation_documents(source)
+        self.assertEqual(result[0]['source_status'], 'not_recorded')
+        self.assertIsNone(result[0]['created_at'])
+        review['document_feedback_by_mode'] = {'wellness': {'status': 'captured', 'captured_at': '2026-11-01T00:00:00Z'}}
+        result = projection.conversation_documents(source)
+        self.assertEqual(result[0]['source_status'], 'confirmed')
+        self.assertEqual(result[0]['created_at'], '2026-11-01T00:00:00Z')
+
+    def test_undated_distinct_encounters_not_content_merged(self):
+        snapshot = {'clinician_review': {'diagnosis_ai_snapshot': {'clinical_summary': '相同原文'}}}
+        result = projection.conversation_documents({'encounters': [snapshot, copy.deepcopy(snapshot)]})
+        self.assertEqual(len(result), 2)
+
+    def test_older_report_reply_and_notes_verbatim(self):
+        rows = projection.conversation_documents({'reports': [{'version': 2, 'report_type': 'initial_consultation',
+            'reply': ' 原报告完整正文\n{{user}}', 'disclaimers': ['原提示'], 'created_at': '2026-10-10T00:00:00Z'},
+            {'version': 3, 'reply': ''}]})
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['content'], ' 原报告完整正文\n{{user}}')
+        self.assertEqual(rows[0]['source_disclaimers'], ['原提示'])
+
 
 if __name__ == '__main__':
     unittest.main()

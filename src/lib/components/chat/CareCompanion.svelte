@@ -616,6 +616,7 @@
 		gap: 0.6rem;
 	}
 	.companion strong {
+		white-space: nowrap;
 		font-size: 0.88rem;
 	}
 	.companion p {

@@ -15,7 +15,8 @@
 		approved: '原系统标记已批准',
 		superseded: '原系统标记已替代',
 		withdrawn: '原系统标记已撤回',
-		rejected: '原系统标记未采用'
+		rejected: '原系统标记未采用',
+		confirmed: '原系统标记已确认'
 	};
 	function date(value: string) {
 		if (!value) return '原时间未记录';
@@ -51,7 +52,17 @@
 			const target = Array.from(section?.querySelectorAll<HTMLElement>('article') ?? []).find(
 				(element) => element.dataset.sourceDocument === first?.id
 			);
-			(target ?? section)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+			const container = section?.closest<HTMLElement>('[data-chat-messages-container]');
+			if (container && (target ?? section)) {
+				container.scrollTo({
+					top:
+						container.scrollTop +
+						(target ?? section).getBoundingClientRect().top -
+						container.getBoundingClientRect().top -
+						12,
+					behavior: 'smooth'
+				});
+			}
 		}
 		void load();
 		window.addEventListener('care-legacy-open', open as EventListener);
@@ -88,14 +99,27 @@
 						<div class="document prose dark:prose-invert max-w-none">
 							<CareLegacyDocument value={item.content} />
 						</div>
-						{#if item.confirmations.length}<p class="description">
-								原系统留有诊断确认记录；原有效期：{item.confirmations.at(-1).valid_until ??
-									'未记录'}。当前采用情况请另行核对。
-							</p>{/if}
+						{#each item.source_disclaimers ?? [] as disclaimer}<p class="description">
+								{disclaimer}
+							</p>{/each}
+						{#each item.confirmations as confirmation}
+							<p class="description">
+								{confirmation.clinical === false ||
+								confirmation.scope === 'functional_trial_draft_selection'
+									? '原系统功能测试选定草稿（非临床确认）'
+									: confirmation.scope === 'doctor_confirmed_current_model' ||
+										  confirmation.clinical === true
+										? '原系统医生确认记录'
+										: '原系统选定记录（临床确认状态未记录）'}
+								· {date(confirmation.confirmed_at ?? confirmation.selected_at)}
+								· 原有效期：{date(confirmation.valid_until)}。当前采用情况请另行核对。
+							</p>
+						{/each}
 						<details class="provenance">
 							<summary>来源与原始内容</summary>
 							<p>来源：{item.source} · 原版本 {item.source_revision}</p>
 							<p>原记录位置：{item.source_path}</p>
+							{#if item.report_type}<p>原报告类型：{item.report_type}</p>{/if}
 							<p>正文校验：{item.content_sha256}</p>
 							<pre>{item.raw_output ?? JSON.stringify(item.content, null, 2)}</pre>
 						</details>
@@ -208,5 +232,24 @@
 		.metadata {
 			padding-left: 0;
 		}
+	}
+	:global(.dark) .legacy-conversation {
+		color: #e0ebe4;
+	}
+	:global(.dark) .legacy-conversation summary {
+		color: #a9d6bf;
+	}
+	:global(.dark) .description,
+	:global(.dark) .metadata,
+	:global(.dark) header > span {
+		color: #adc1b4;
+	}
+	:global(.dark) article,
+	:global(.dark) .divider {
+		border-color: #35483b;
+	}
+	:global(.dark) pre {
+		background: #1b2c22;
+		color: #d5e6db;
 	}
 </style>
