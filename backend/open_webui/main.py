@@ -26,7 +26,7 @@ from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from sqlalchemy import text
+from sqlalchemy import text, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -221,7 +221,10 @@ from open_webui.tasks import (
 )  # Import from tasks.py
 from open_webui.utils import logger
 from open_webui.utils.access_control import has_permission
-from open_webui.utils.access_control.folders import has_folder_write_access
+from open_webui.models.hospital import is_workspace_member
+from open_webui.routers import hospital
+from open_webui.routers import customer_care
+from open_webui.utils.access_control.folders import can_file_chat_in_folder
 from open_webui.utils.actions import chat_action as chat_action_handler
 from open_webui.utils.asgi_middleware import AppHTTPMiddleware, BrowserCORSMiddleware
 from open_webui.utils.audit import AuditLevel, AuditLoggingMiddleware, set_audit_model
@@ -454,6 +457,8 @@ async def lifespan(app: FastAPI):
     from open_webui.utils.automations import scheduler_worker_loop
 
     app.state.scheduler_worker_loop = asyncio.create_task(scheduler_worker_loop(app))
+    from open_webui.utils.care_queue import worker_loop as care_request_worker
+    app.state.care_request_worker = asyncio.create_task(care_request_worker(app))
 
     if await Config.get('models.base_models_cache'):
         try:
@@ -530,6 +535,9 @@ async def lifespan(app: FastAPI):
 
     yield
 
+    app.state.care_shutting_down = True
+    app.state.care_request_worker.cancel()
+    await asyncio.gather(app.state.care_request_worker, return_exceptions=True)
     await publish_event(request, EVENTS.SYSTEM_SHUTDOWN_STARTED, source='system')
     await app_connections.close()
 
@@ -860,6 +868,16 @@ app.include_router(skills.router, prefix='/api/v1/skills', tags=['skills'])
 
 app.include_router(memories.router, prefix='/api/v1/memories', tags=['memories'])
 app.include_router(folders.router, prefix='/api/v1/folders', tags=['folders'])
+app.include_router(hospital.router, prefix='/api/v1/hospital', tags=['hospital'])
+app.include_router(customer_care.router, prefix='/api/v1/hospital/care', tags=['customer-care'])
+from open_webui.routers import care_queue as care_queue_router
+app.include_router(care_queue_router.router, prefix='/api/v1/hospital/care', tags=['care-queue'])
+from open_webui.routers import care_expert as care_expert_router
+app.include_router(care_expert_router.router, prefix='/api/v1/hospital', tags=['care-expert'])
+from open_webui.routers import care_expert_mcp
+app.include_router(care_expert_mcp.router, tags=['care-expert-mcp'])
+from open_webui.routers import care_legacy
+app.include_router(care_legacy.router, tags=['care-legacy'])
 app.include_router(groups.router, prefix='/api/v1/groups', tags=['groups'])
 app.include_router(files.router, prefix='/api/v1/files', tags=['files'])
 app.include_router(functions.router, prefix='/api/v1/functions', tags=['functions'])
@@ -1111,6 +1129,13 @@ async def chat_completion(
     form_data: dict,
     user=Depends(get_verified_user),
 ):
+    from open_webui.utils.care_queue_scope import CareQueueExecution
+    care_execution = getattr(request.state, 'care_queue_execution', None)
+    if not isinstance(care_execution, CareQueueExecution):
+        from open_webui.utils.care_queue import enqueue_native
+        accepted = await enqueue_native(request, form_data, user)
+        if accepted is not None:
+            return JSONResponse(accepted, status_code=202)
     if not request.app.state.MODELS:
         await get_all_models(request, user=user)
 
@@ -1369,7 +1394,7 @@ async def chat_completion(
         # New replies are saved with their task and start in the same write as the turn.
         for assistant_message in message_ids:
             assistant_message['meta'] = {
-                **({'task_id': str(uuid4())} if metadata.get('session_id') else {}),
+                **({'task_id': care_execution.request_id if isinstance(care_execution, CareQueueExecution) else str(uuid4())} if metadata.get('session_id') else {}),
                 'response_started_at': time.time(),
             }
             # Agent models disappear with their machine.
@@ -1443,7 +1468,7 @@ async def chat_completion(
                 if is_new_chat:
                     # The chat created below is persisted with this folder_id.
                     folder_id = metadata['folder_id']
-                    if folder_id is not None and not await has_folder_write_access(user.id, folder_id):
+                    if folder_id is not None and not await can_file_chat_in_folder(user.id, folder_id):
                         raise HTTPException(
                             status_code=status.HTTP_404_NOT_FOUND,
                             detail=ERROR_MESSAGES.NOT_FOUND,
@@ -1914,7 +1939,9 @@ async def chat_completion(
     if metadata.get('session_id') and metadata.get('chat_id'):
         chat_tasks = {}
         subagent_results = []
-        is_internal = getattr(request.state, 'internal', False) is True
+        # A trusted queue worker waits for the ordinary response pipeline; it retains
+        # the original user's tools and metadata instead of impersonating a subagent.
+        is_internal = getattr(request.state, 'internal', False) is True or isinstance(care_execution, CareQueueExecution)
         chat_id = metadata['chat_id']
 
         for idx, assistant_message in enumerate(message_ids):
@@ -2029,6 +2056,10 @@ async def resolve_chat_message_tool_call(
     user=Depends(get_verified_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    from open_webui.models.hospital import Resident
+    if await db.scalar(select(Resident.id).where(Resident.chat_id == id)):
+        from open_webui.utils.care_queue import enqueue_approval
+        return await enqueue_approval(id, message_id, form_data, user)
     resolution = await resolve_tool_call_output(id, message_id, form_data, user, db=db)
     if resolution['resume'] is None:
         return {'status': True, 'chat_id': id, 'message_id': message_id, 'task_ids': []}
@@ -2257,6 +2288,14 @@ async def chat_action(request: Request, action_id: str, form_data: dict, user=De
 
 @app.post('/api/tasks/stop/{task_id}')
 async def stop_task_endpoint(request: Request, task_id: str, user=Depends(get_admin_user)):
+    from open_webui.models.care_queue import CareChatRequest
+    from open_webui.internal.db import get_async_db
+    from sqlalchemy import select
+    async with get_async_db() as care_db:
+        care_job=await care_db.scalar(select(CareChatRequest).where(CareChatRequest.id==task_id))
+    if care_job:
+        from open_webui.utils.care_queue import cancel_request
+        return await cancel_request(request.app,task_id,user)
     try:
         result = await stop_task(request.app.state.redis, task_id)
         return result
@@ -2266,7 +2305,16 @@ async def stop_task_endpoint(request: Request, task_id: str, user=Depends(get_ad
 
 @app.get('/api/tasks')
 async def list_tasks_endpoint(request: Request, user=Depends(get_admin_user)):
-    return {'tasks': await list_tasks(request.app.state.redis)}
+    identifiers=await list_tasks(request.app.state.redis)
+    from open_webui.models.care_queue import CareChatRequest
+    from open_webui.internal.db import get_async_db
+    from open_webui.utils.care_workspace import available_workspaces
+    from sqlalchemy import select
+    hospitals={item['id'] for item in await available_workspaces(user.id)}
+    async with get_async_db() as care_db:
+        rows=(await care_db.scalars(select(CareChatRequest).where(CareChatRequest.id.in_(identifiers)))).all()
+        denied={row.id for row in rows if row.hospital_id not in hospitals}
+    return {'tasks':[identifier for identifier in identifiers if identifier not in denied]}
 
 
 @app.get('/api/tasks/chat/{chat_id:path}')
@@ -2311,6 +2359,23 @@ async def resume_temporary_chat(request: Request, chat_id: str, form_data: dict,
 
 @app.post('/api/tasks/chat/{chat_id:path}/stop')
 async def stop_tasks_by_chat_id_endpoint(request: Request, chat_id: str, user=Depends(get_verified_user)):
+    from open_webui.internal.db import get_async_db
+    from open_webui.models.hospital import Resident
+    from open_webui.models.care_queue import CareChatRequest
+    from open_webui.utils.care_workspace import authorized_workspace
+    from open_webui.utils.care_queue import cancel_request, TERMINAL
+    from sqlalchemy import select
+    async with get_async_db() as care_db:
+        resident=await care_db.scalar(select(Resident).where(Resident.chat_id==chat_id))
+        if resident:
+            await authorized_workspace(user.id,resident.group_id)
+            jobs=(await care_db.scalars(select(CareChatRequest).where(CareChatRequest.resident_id==resident.id,
+                CareChatRequest.status.not_in(TERMINAL),CareChatRequest.actor_id==user.id))).all()
+            request_ids=[job.id for job in jobs]
+    if resident:
+        for identifier in request_ids:
+            await cancel_request(request.app,identifier,user,resident_id=resident.id)
+        return {'status':True,'message':'已处理本人在此档案中的生成请求'}
     socket_id = get_temporary_chat_session_id(chat_id)
     chat = None
     if socket_id:
@@ -2547,6 +2612,7 @@ async def get_app_config(request: Request):
                     'enable_machines': ENABLE_TOOL_SERVERS
                     and any(connection.get('enabled', True) for connection in config.get('machines.connections') or []),
                     'enable_folders': config.get('folders.enable'),
+                    'enable_hospital_workspace': await is_workspace_member(user.id),
                     'folder_max_file_count': config.get('folders.max_file_count'),
                     'enable_channels': config.get('channels.enable'),
                     'enable_encrypted_channels': config.get('channels.encryption.enable'),

@@ -1,6 +1,6 @@
 {
-  "name": "Open WebUI",
-  "short_name": "WebUI",
+  "name": "岐元中医智能体",
+  "short_name": "岐元",
   "icons": [
     {
       "src": "/static/web-app-manifest-192x192.png",

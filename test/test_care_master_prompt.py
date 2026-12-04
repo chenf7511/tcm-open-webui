@@ -1,0 +1,119 @@
+import copy
+import unittest
+from unittest.mock import patch
+from open_webui.utils import care_prompts as care
+
+
+class MasterPromptTest(unittest.TestCase):
+    def test_explicit_formal_report_is_not_reduced_to_last_chat_delta(self):
+        branch=[{'role':'assistant','done':True,'content':'## 康养方案\n'+'既有建议。'*100},
+            {'role':'user','content':'近两周未用药，入睡提早半小时。'}]
+        self.assertEqual(care.consultation_policy(branch,{})['reply_intent'],'brief_update')
+        report=care.consultation_policy(branch,{},task='wellness')
+        self.assertEqual(report['reply_intent'],'clinical_plan')
+        self.assertEqual(report['mode'],'plan_first')
+
+    def test_all_tasks_share_positioning_and_methodology(self):
+        for kind in ('conversation', 'guidance', 'intake', 'wellness'):
+            prompt = care.master_prompt(kind)
+            self.assertIn(care.SYSTEM['version'], prompt)
+            for section in care.BASELINE['methodology_sections']:
+                self.assertIn(section['content'], prompt)
+            for item in care.BASELINE['reasoning_framework']:
+                self.assertIn(item['guidance'], prompt)
+            self.assertEqual(care.master_evidence(kind)['methodology_version'], care.BASELINE['methodology_version'])
+
+    def test_question_budget_converges_but_keeps_safety_priority(self):
+        branch = [{'role': 'user', 'content': '合成补充', 'timestamp': i + 1} for i in range(3)]
+        self.assertEqual(care.consultation_policy(branch[:2], {})['mode'], 'focused_followup')
+        self.assertEqual(care.consultation_policy(branch, {})['mode'], 'plan_first')
+        self.assertEqual(care.consultation_policy(branch, {'reported_intake': {
+            'risk_screening': {'selected_options': ['acute_chest_pain']}}})['mode'], 'safety_review')
+
+    def test_explicit_request_or_unavailable_answer_converges_early(self):
+        for text in ('先给我一个方案', '不要再问了', '不知道'):
+            self.assertEqual(care.consultation_policy([{'role': 'user', 'content': text}], {})['mode'], 'plan_first')
+
+    def test_approved_plan_starts_new_followup_window(self):
+        branch = [{'role': 'user', 'content': '旧问题', 'timestamp': 1}] * 4
+        branch.append({'role': 'user', 'content': '新的执行反馈', 'timestamp': 100})
+        self.assertEqual(care.consultation_policy(branch, {'adopted_plan_at': 99})['user_turns'], 1)
+
+    def test_single_case_or_unapproved_experience_never_becomes_global(self):
+        system = copy.deepcopy(care.SYSTEM)
+        system['approved_experiences'] = [
+            {'content': 'UNREVIEWED', 'status': 'draft', 'scope': 'general'},
+            {'content': 'SINGLE_CASE', 'status': 'approved', 'scope': 'case', 'approved_by': 'expert', 'source_id': 'case-1'},
+            {'content': 'APPROVED_GENERAL', 'status': 'approved', 'scope': 'general', 'approved_by': 'expert', 'source_id': 'review-1'},
+        ]
+        with patch.object(care, 'SYSTEM', system):
+            prompt = care.master_prompt()
+            self.assertNotIn('UNREVIEWED', prompt)
+            self.assertNotIn('SINGLE_CASE', prompt)
+            self.assertIn('APPROVED_GENERAL', prompt)
+            self.assertEqual(care.master_evidence()['approved_experience_ids'], ['review-1'])
+
+    def test_reported_none_is_an_answer_not_a_missing_checkbox_list(self):
+        row = {'value': '以上情况均无', 'state': 'reported', 'selected_options': [], 'confirmed': False}
+        result = care.consultation_policy([], {'reported_intake': {'risk_screening': row}})
+        self.assertEqual(result['screening_status'], 'reported_none')
+        self.assertNotEqual(result['mode'], 'safety_review')
+        self.assertEqual(care.screening_status({'selected_options': []}), 'unknown')
+        self.assertEqual(care.screening_status({**row, 'state': 'unknown'}), 'unknown')
+        self.assertEqual(care.screening_status(None), 'unknown')
+        self.assertEqual(care.screening_status({'value': None}), 'unknown')
+
+    def test_treatment_request_enters_clinical_plan_without_another_question_round(self):
+        for text in ('有推荐的治疗方案吗', '请给我中西医诊断', '这个方案再详细一些', '给一个参考方案就好',
+                     '给我一个康养方案', '有诊疗方案吗', '请给我一个健康管理方案'):
+            result = care.consultation_policy([{'role': 'user', 'content': text}], {})
+            self.assertEqual(result['reply_intent'], 'clinical_plan', text)
+            self.assertTrue(result['explicit_plan_request'], text)
+
+    def test_post_plan_update_is_a_delta_and_ordinary_drug_history_is_not_a_request(self):
+        branch = [{'role': 'assistant', 'content': '## 康养方案\n' + '仅为合成方案。' * 50},
+                  {'role': 'user', 'content': '最近未用药，大便正常'}]
+        self.assertEqual(care.consultation_policy(branch, {})['reply_intent'], 'brief_update')
+        branch[-1]['content'] = '请推荐治疗辅助方案'
+        self.assertEqual(care.consultation_policy(branch, {})['reply_intent'], 'clinical_plan')
+        for text in ('没有接受过治疗，近两周未用药。', '之前有针灸治疗，最近已经停止。', '之前医生给我治疗方案，目前没有执行。'):
+            branch[-1]['content'] = text
+            result = care.consultation_policy(branch, {})
+            self.assertFalse(result['explicit_plan_request'], text)
+            self.assertEqual(result['reply_intent'], 'brief_update', text)
+
+    def test_generation_fingerprint_changes_with_prompt_contract_not_only_customer_data(self):
+        import hashlib
+        import json
+        source = {'clinical_data': {'fixture': True}, 'care_prompt_contract': care.master_evidence('wellness')}
+        current = hashlib.sha256(json.dumps(source, sort_keys=True).encode()).hexdigest()
+        previous = copy.deepcopy(care.SYSTEM)
+        previous['version'] = 'care-master-20261203-v1'
+        previous.pop('clinical_task_version')
+        with patch.object(care, 'SYSTEM', previous):
+            source['care_prompt_contract'] = care.master_evidence('wellness')
+            old = hashlib.sha256(json.dumps(source, sort_keys=True).encode()).hexdigest()
+        self.assertNotEqual(current, old)
+
+    def test_short_future_plan_mention_does_not_count_as_a_delivered_plan(self):
+        branch = [{'role': 'assistant', 'content': '后续可以给康养方案。'}, {'role': 'user', 'content': '两周左右'}]
+        self.assertEqual(care.consultation_policy(branch, {})['reply_intent'], 'focused_question')
+
+    def test_clinical_tasks_are_separate_from_expert_experience_and_share_original_provenance(self):
+        self.assertEqual(care.SYSTEM['clinical_task_source']['commit'], care.BASELINE['source_commit'])
+        self.assertEqual(len(care.SYSTEM['clinical_tasks']), 3)
+        self.assertEqual(care.master_evidence()['clinical_task_version'], care.SYSTEM['clinical_task_version'])
+        self.assertIn('供医生审阅修改', care.master_prompt())
+        self.assertIn('不能用另一份生活方式清单替代', care.master_prompt())
+
+    def test_age_has_current_assessment_date_and_requires_known_solar_calendar(self):
+        policy = care.consultation_policy([], {'reported_intake': {
+            'profile.birth_date': {'value': '2000-01-01'}, 'profile.calendar_type': {'value': 'solar'}}})
+        self.assertEqual(policy['age_years_from_reported_solar_birth'], int(policy['assessment_date'][:4]) - 2000)
+        for calendar in ('lunar', ''):
+            policy = care.consultation_policy([], {'reported_intake': {
+                'profile.birth_date': {'value': '2000-01-01'}, 'profile.calendar_type': {'value': calendar}}})
+            self.assertIsNone(policy['age_years_from_reported_solar_birth'])
+
+
+if __name__ == '__main__': unittest.main()

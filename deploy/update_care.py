@@ -1,0 +1,175 @@
+"""Single-instance care-only rollout. Artifacts are verified; previous runtime retained.
+
+Run on the server with Python3.11. Does not restore an old clinical DB on rollback.
+"""
+import base64
+import fcntl
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+from urllib.request import Request, urlopen
+
+ROOT = Path('/root/customer-care-preview')
+spec = importlib.util.spec_from_file_location('care_cloud', '/root/hospital-workspace-qa-20261201/care_cloud.py')
+cloud = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cloud)
+run = cloud.run
+front, backend, front_sha, backend_sha = sys.argv[1:5]
+expected_front = sys.argv[5] if len(sys.argv) > 5 else '214d6ec84ed3a59058238eabd96ffc87a2fea14f'
+expected_backend = sys.argv[6] if len(sys.argv) > 6 else None
+assert all(re.fullmatch('[0-9a-f]{40}', value) for value in (front, backend))
+assert all(re.fullmatch('[0-9a-f]{64}', value) for value in (front_sha, backend_sha))
+archives = [(ROOT / ('care-frontend-' + front[:7] + '.tar.gz'), front_sha),
+            (ROOT / ('care-backend-' + backend[:7] + '.tar'), backend_sha)]
+for archive, expected in archives:
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == expected, 'Artifact checksum mismatch'
+
+with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    manifest_path = ROOT / 'release.json'
+    previous = json.loads(manifest_path.read_text())
+    assert previous['commit'] == expected_front, 'Unexpected deployed frontend revision'
+    assert expected_backend is None or previous['backend_commit'] == expected_backend, 'Unexpected deployed backend revision'
+    assert cloud.healthy(), 'Existing care instance is not healthy'
+    info = json.loads(run('docker', 'inspect', cloud.CONTAINER))[0]
+    expected_pid = run('systemctl', 'show', 'tcm-agent.service', '-p', 'MainPID')
+    release = ROOT / 'releases' / backend[:7]
+    assert not release.exists(), 'Release directory already exists'
+    cloud.extract(archives[0][0], release / 'frontend')
+    cloud.extract(archives[1][0], release / 'source')
+    assert json.loads((release / 'frontend/_app/version.json').read_text())['version'] == front
+    assert (release / 'source/backend/open_webui/utils/care_trace.py').is_file()
+    old_frontend = Path(next(item['Source'] for item in info['Mounts'] if item['Destination'] == '/app/build'))
+    retained = 0
+    for source in (old_frontend / '_app/immutable').rglob('*'):
+        if source.is_file() and not source.is_symlink():
+            target = release / 'frontend/_app/immutable' / source.relative_to(old_frontend / '_app/immutable')
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target); retained += 1
+    stamp = time.strftime('%Y%m%d%H%M%S', time.gmtime())
+    old_name = cloud.CONTAINER + '-previous-' + stamp
+    env_path = ROOT / 'env'
+    original_env = env_path.read_text()
+    cloud.private_file(ROOT / 'backups' / ('release-before-' + stamp + '.json'), json.dumps(previous, indent=2))
+    cloud.private_file(ROOT / 'backups' / ('env-before-' + stamp), original_env)
+    model_id, alias = 'deepseek-v4.1-flash-1017', '岐元·中医辅助'
+    avatar = 'data:image/png;base64,' + base64.b64encode((release / 'frontend/static/favicon.png').read_bytes()).decode()
+    original_model = None
+    brand_updated_at = int(time.time())
+    stopped = renamed = created = False
+    try:
+        # Do not stop an active chat or care-document generation.
+        with sqlite3.connect(ROOT / 'data/webui.db') as db:
+            assert db.execute("SELECT count(*) FROM customer_care_document WHERE status='generating'").fetchone()[0] == 0
+            assert db.execute('SELECT count(*) FROM user').fetchone()[0] <= 50, 'Recheck branding license scope'
+        accounts = json.loads(Path('/root/hospital-workspace-qa-20261201/accounts.json').read_text())
+        login = Request('http://127.0.0.1:28184/api/v1/auths/signin',
+                        data=json.dumps({'email': 'admin@workspace-qa.example.invalid', 'password': accounts['admin']}).encode(),
+                        headers={'Content-Type': 'application/json'})
+        with urlopen(login, timeout=15) as response:
+            token = json.load(response)['token']
+        with urlopen(Request('http://127.0.0.1:28184/api/tasks', headers={'Authorization': 'Bearer ' + token}), timeout=15) as response:
+            assert not json.load(response)['tasks'], 'Wait for active chat tasks to finish'
+        stopped = True
+        run('systemctl', 'stop', 'customer-care-preview.service')
+        before = cloud.snapshot(ROOT / 'data/webui.db')
+        with sqlite3.connect(ROOT / 'data/webui.db') as db, sqlite3.connect(ROOT / 'backups' / ('before-care-' + stamp + '.db')) as backup:
+            db.backup(backup)
+            assert backup.execute('PRAGMA quick_check').fetchone()[0] == 'ok'
+            backup.execute('PRAGMA user_version')
+        (ROOT / 'backups' / ('before-care-' + stamp + '.db')).chmod(0o600)
+        run('docker', 'rename', cloud.CONTAINER, old_name)
+        renamed = True
+        run('docker', 'update', '--restart', 'no', old_name)
+        env = cloud.environment(env_path)
+        env.update(APP_BUILD_HASH=backend, WEBUI_BUILD_HASH=backend, CARE_BRAND_NAME='岐元中医智能体',
+                   CARE_TRACE_ENABLED='true', CARE_TRACE_DIR='/app/backend/data/care_diagnostics',
+                   CARE_TRACE_RETENTION_DAYS='30', CARE_TRACE_MAX_BYTES=str(512 * 1024 * 1024),
+                   CARE_MAX_FOLLOWUP_ROUNDS='2', AUDIT_LOG_LEVEL='METADATA', AUDIT_EXCLUDED_PATHS='/folders')
+        assert Path('/run/qiyuan-care/legacy-auth.sock').is_socket(), 'Install care authentication bridge first'
+        gateways={item['Gateway'] for item in info['NetworkSettings']['Networks'].values() if item.get('Gateway')}
+        env.update(CARE_PUBLIC_URL='https://care.ican.vip',CARE_LEGACY_PHONE_ENABLED='1',
+            CARE_LEGACY_AUTH_SOCKET='/run/qiyuan-care/legacy-auth.sock',
+            FORWARDED_ALLOW_IPS=','.join(sorted({'127.0.0.1','::1',*gateways})))
+        env.pop('CARE_LEGACY_SOURCE_API_TOKEN',None)
+        cloud.private_file(env_path, ''.join(key + '=' + value + '\n' for key, value in env.items()))
+        with sqlite3.connect(ROOT / 'data/webui.db') as db:
+            row = db.execute('SELECT name,meta,updated_at FROM model WHERE id=?', (model_id,)).fetchone()
+            assert row is not None, 'Missing existing model display row'
+            original_model = {'name': row[0], 'meta': json.loads(row[1] or '{}'), 'updated_at': row[2]}
+            cloud.private_file(ROOT / 'backups' / ('model-before-' + stamp + '.json'), json.dumps(original_model))
+            meta = {**original_model['meta'], 'profile_image_url': avatar}
+            db.execute('UPDATE model SET name=?,meta=?,updated_at=? WHERE id=?', (alias, json.dumps(meta), brand_updated_at, model_id))
+        args = ['docker', 'run', '-d', '--name', cloud.CONTAINER, '--pull', 'never', '--restart', 'unless-stopped',
+                '--label', 'vip.ican.care.release=' + front, '--label', 'vip.ican.care.backend=' + backend,
+                '--network', info['HostConfig']['NetworkMode'], '--add-host', 'host.docker.internal:host-gateway',
+                '--memory', str(info['HostConfig']['Memory']), '--memory-swap', str(info['HostConfig']['MemorySwap']), '--cpus', '0.6',
+                '--env-file', str(env_path), '-p', '127.0.0.1:28184:8080', '--log-opt', 'max-size=5m', '--log-opt', 'max-file=3']
+        for mount in info['Mounts']:
+            assert mount['Type'] == 'bind'
+            source = (str(release / 'frontend') if mount['Destination'] == '/app/build' else
+                      str(release / 'source/backend/open_webui') if mount['Destination'] == '/app/backend/open_webui' else mount['Source'])
+            args.extend(['--mount', 'type=bind,src=' + source + ',dst=' + mount['Destination'] + (',readonly' if not mount['RW'] else '')])
+        if not any(mount['Destination']=='/run/qiyuan-care' for mount in info['Mounts']):
+            args.extend(['--mount','type=bind,src=/run/qiyuan-care,dst=/run/qiyuan-care,readonly'])
+        assert cloud.snapshot(ROOT / 'data/webui.db') == before, 'Business data changed during stopped interval'
+        run(*args, info['Image'])
+        created = True
+        for _ in range(120):
+            if cloud.healthy(front): break
+            time.sleep(2)
+        else: raise RuntimeError('Updated care service did not become healthy')
+        run('systemctl', 'start', 'customer-care-preview.service')
+        assert expected_pid == run('systemctl', 'show', 'tcm-agent.service', '-p', 'MainPID')
+        after = cloud.snapshot(ROOT / 'data/webui.db')
+        current = {**previous, 'commit': front, 'backend_commit': backend,
+                   'frontend_sha256': front_sha, 'backend_sha256': backend_sha,
+                   'artifacts': {path.name: checksum for path, checksum in archives},
+                   'frontend_release': str(release / 'frontend'), 'backend_release': str(release / 'source'),
+                   'previous_container': old_name, 'activated_at_utc': stamp,
+                   'retained_previous_immutable_assets': retained,
+                   'snapshot_before_update': before, 'snapshot_after_update': after,
+                   'snapshot_preserved_at_activation': before == after,
+                   'master_prompt_version': json.loads((release / 'source/backend/open_webui/utils/customer_care_system.json').read_text())['version'],
+                   'diagnostics_enabled': True}
+        staged = ROOT / 'release.next.json'
+        cloud.private_file(staged, json.dumps(current, indent=2))
+        staged.replace(manifest_path)
+        print('PASS: care-only frontend/backend activated; rollback retained; business rows unchanged=' + str(before == after) + '; original TCM PID unchanged')
+    except Exception:
+        probe = subprocess.run(['docker', 'inspect', cloud.CONTAINER], capture_output=True, text=True)
+        if probe.returncode == 0:
+            created = json.loads(probe.stdout)[0]['Config']['Labels'].get('vip.ican.care.backend') == backend
+        if created:
+            subprocess.run(['systemctl', 'stop', 'customer-care-preview.service'], capture_output=True)
+            subprocess.run(['docker', 'stop', '-t', '30', cloud.CONTAINER], capture_output=True)
+            subprocess.run(['docker', 'update', '--restart', 'no', cloud.CONTAINER], capture_output=True)
+            run('docker', 'rename', cloud.CONTAINER, cloud.CONTAINER + '-failed-' + stamp)
+        cloud.private_file(env_path, original_env)
+        if original_model:
+            # Restore only display fields we changed; never restore the business DB.
+            with sqlite3.connect(ROOT / 'data/webui.db') as db:
+                row = db.execute('SELECT name,meta,updated_at FROM model WHERE id=?', (model_id,)).fetchone()
+                meta = json.loads(row[1] or '{}')
+                if meta.get('profile_image_url') == avatar:
+                    if 'profile_image_url' in original_model['meta']:
+                        meta['profile_image_url'] = original_model['meta']['profile_image_url']
+                    else: meta.pop('profile_image_url', None)
+                db.execute('UPDATE model SET name=?,meta=?,updated_at=? WHERE id=?',
+                           (original_model['name'] if row[0] == alias else row[0], json.dumps(meta),
+                            original_model['updated_at'] if row[2] == brand_updated_at else row[2], model_id))
+        if json.loads(manifest_path.read_text())['commit'] == front:
+            cloud.private_file(manifest_path, json.dumps(previous, indent=2))
+        if renamed:
+            run('docker', 'rename', old_name, cloud.CONTAINER)
+            run('docker', 'update', '--restart', 'unless-stopped', cloud.CONTAINER)
+        if stopped: run('systemctl', 'start', 'customer-care-preview.service')
+        raise

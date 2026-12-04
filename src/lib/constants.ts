@@ -4,7 +4,8 @@
 // visual, textual, symbolic identifiers, metadata, and surrounding UI.
 // Do not alter, remove, obscure, or replace it except as LICENSE permits:
 // https://docs.openwebui.com/license.
-export const APP_NAME = 'Open WebUI';
+// Small pilot branding; see docs/ops/care-branding-and-diagnostics.md for license scope.
+export const APP_NAME = '岐元中医智能体';
 
 export const WEBUI_HOSTNAME = '';
 export const WEBUI_BASE_URL = '';

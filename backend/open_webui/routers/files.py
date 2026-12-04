@@ -58,7 +58,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 log = logging.getLogger(__name__)
 
-router = APIRouter()
+from open_webui.utils.care_file_scope import require_hospital_file_scope, hospital_file_access
+router = APIRouter(dependencies=[Depends(require_hospital_file_scope)])
 
 
 from open_webui.utils.access_control.files import has_access_to_file
@@ -274,6 +275,9 @@ async def process_uploaded_file(
 
         except Exception as e:
             log.error(f'Error processing file: {file_item.id}')
+            from open_webui.utils.care_trace import file_event
+            await file_event(user, file_item.id, 'file.processing_failed',
+                             str(e.detail) if hasattr(e, 'detail') else str(e), exception_type=type(e).__name__)
             await Files.update_file_data_by_id(
                 file_item.id,
                 {
@@ -535,6 +539,7 @@ async def list_files(
     user_id = None if (user.role == 'admin' and BYPASS_ADMIN_ACCESS_CONTROL) else user.id
 
     result = await Files.get_file_list(user_id=user_id, skip=skip, limit=PAGE_SIZE, db=db)
+    result.items = [file for file in result.items if await hospital_file_access(file.id, user, db) is not False]
 
     if not content:
         for file in result.items:
@@ -547,8 +552,9 @@ async def list_files(
 # Search Files
 
 
-async def _search_files(filename: str, content: bool, skip: int, limit: int, user_id: str | None, db: AsyncSession):
+async def _search_files(filename: str, content: bool, skip: int, limit: int, user_id: str | None, db: AsyncSession, user):
     files = await Files.search_files(user_id=user_id, filename=filename, skip=skip, limit=limit, db=db)
+    files = [file for file in files if await hospital_file_access(file.id, user, db) is not False]
     if not content:
         for file in files:
             if file.data and 'content' in file.data:
@@ -569,7 +575,7 @@ async def search_files(
     db: AsyncSession = Depends(get_async_session),
 ):
     user_id = None if (user.role == 'admin' and BYPASS_ADMIN_ACCESS_CONTROL) else user.id
-    files = await _search_files(filename, content, skip, limit, user_id, db)
+    files = await _search_files(filename, content, skip, limit, user_id, db, user)
     if not files:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -587,7 +593,7 @@ async def search_user_files(
     user=Depends(get_verified_user),
     db: AsyncSession = Depends(get_async_session),
 ):
-    return await _search_files(filename, content, skip, limit, user.id, db)
+    return await _search_files(filename, content, skip, limit, user.id, db, user)
 
 
 # Count Files
@@ -1083,6 +1089,9 @@ async def delete_file_by_id(
         result = await Files.delete_file_by_id(id, db=db)
         if result:
             try:
+                from open_webui.utils.care_trace import has_storage, purge as purge_diagnostics
+                if has_storage():
+                    await asyncio.to_thread(purge_diagnostics, 'file_id', id)
                 await asyncio.to_thread(Storage.delete_file, file.path)
                 await ASYNC_VECTOR_DB_CLIENT.delete(collection_name=f'file-{id}')
             except Exception as e:

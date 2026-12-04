@@ -1687,6 +1687,12 @@ async def index_file(
     """
     config = await Config.get_many(*RETRIEVAL_CONFIG_KEYS.values())
     file = await Files.get_file_by_id(form_data.file_id, db=db)
+    from open_webui.utils.care_file_scope import hospital_file_access
+    clinical=await hospital_file_access(form_data.file_id,user,db)
+    if clinical is False:
+        raise HTTPException(404,'未找到可访问的档案附件')
+    if clinical is True:
+        raise HTTPException(409,'此资料已关联客户档案，请通过档案资料流程核对，不能从通用处理入口改写')
     if file and file.user_id != user.id and user.role != 'admin':
         if not await has_access_to_file(file.id, 'write', user, db=db):
             file = None
@@ -1811,7 +1817,12 @@ async def index_file(
                     ]
                 text_content = ' '.join([doc.page_content for doc in docs])
 
-            log.debug('text_content: %s', text_content)
+            log.debug('Extracted file=%s characters=%s', file.id, len(text_content))
+            from open_webui.utils.care_trace import file_event
+            await file_event(user, file.id, 'file.extracted', text_content,
+                             engine=config.get('rag.content_extraction_engine') or 'default',
+                             content_type=(file.meta or {}).get('content_type'),
+                             characters=len(text_content))
             await Files.update_file_data_by_id(
                 file.id,
                 {'content': text_content},
@@ -1895,6 +1906,8 @@ async def index_file(
         except Exception as e:
             log.exception(e)
             error = ERROR_MESSAGES.PANDOC_NOT_INSTALLED if 'No pandoc was found' in str(e) else str(e)
+            from open_webui.utils.care_trace import file_event
+            await file_event(user, file.id, 'file.extraction_failed', error, exception_type=type(e).__name__)
             # Fresh session for error status update.
             async with get_async_db() as session:
                 await Files.update_file_data_by_id(
@@ -3026,6 +3039,8 @@ async def reset_vector_db(
     user=Depends(get_admin_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    from open_webui.utils.care_file_scope import refuse_clinical_storage_reset
+    await refuse_clinical_storage_reset()
     await ASYNC_VECTOR_DB_CLIENT.reset()
     await Knowledges.delete_all_knowledge(db=db)
     await publish_event(
@@ -3038,6 +3053,8 @@ async def reset_vector_db(
 
 @router.post('/reset/uploads')
 async def reset_upload_dir(request: Request, user=Depends(get_admin_user)) -> bool:
+    from open_webui.utils.care_file_scope import refuse_clinical_storage_reset
+    await refuse_clinical_storage_reset()
     folder = f'{UPLOAD_DIR}'
     try:
         # Check if the directory exists

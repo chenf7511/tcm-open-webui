@@ -1,0 +1,9 @@
+{
+  "version": "20261204-v1",
+  "hospitals": {
+    "boxing-lean-cixiao": {
+      "name": "博兴乐安慈孝医院",
+      "aliases": ["博兴乐安慈孝医院", "博兴县乐安慈孝医院"]
+    }
+  }
+}

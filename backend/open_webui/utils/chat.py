@@ -112,7 +112,7 @@ async def dispatch_chat_completion(
     bypass_filter: bool = False,
     bypass_system_prompt: bool = False,
 ):
-    log.debug('generate_chat_completion: %s', form_data)
+    log.debug('generate_chat_completion model=%s messages=%s', form_data.get('model'), len(form_data.get('messages', [])))
     if BYPASS_MODEL_ACCESS_CONTROL:
         bypass_filter = True
 
