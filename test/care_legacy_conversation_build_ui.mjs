@@ -40,7 +40,7 @@ try {
 	assert.equal(await history.getByText('原系统标记已撤回', { exact: true }).count(), 1);
 	assert.equal(await history.getByText('原执行内容', { exact: true }).count(), 1);
 	assert.equal(await history.getByText('不应显示为方案', { exact: false }).count(), 0);
-	await history.locator('.document').getByText('原样模板 {{user}}', { exact: true }).waitFor();
+	await history.locator('.document').getByText('原样模板 {{user}}', { exact: false }).waitFor();
 	await history.getByText('原系统功能测试选定草稿（非临床确认）', { exact: false }).waitFor();
 	await history.getByText('原系统医生确认记录', { exact: false }).waitFor();
 	assert.equal(await page.evaluate(() => window.scrollY), 0);

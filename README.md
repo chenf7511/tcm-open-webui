@@ -107,6 +107,8 @@ See the [troubleshooting guide](https://docs.openwebui.com/troubleshooting/) for
 
 For care archive creation, see the [name-only entry and same-name verification instructions](docs/ops/care-hospital-platform-20261204.md) and [verification record](docs/testing/care-auto-archive-number-20261204.md). Existing institution numbers are optional; an automatically assigned archive number does not establish a person's identity.
 
+Imported diagnosis, wellness, treatment-assistance and older report documents are presented read-only in the archive's conversation timeline. See the [history viewing instructions](docs/ops/care-hospital-platform-20261204.md) and [verification status](docs/testing/care-legacy-conversation-20261204.md); historical drafts are not automatically adopted.
+
 See the [docs](https://docs.openwebui.com/) for configuration and usage, and the [roadmap](https://docs.openwebui.com/roadmap/) for planned work.
 
 For Docker Compose, Kubernetes, and other setups, see the [installation docs](https://docs.openwebui.com/getting-started/).
