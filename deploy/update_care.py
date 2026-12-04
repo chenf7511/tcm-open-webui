@@ -94,6 +94,12 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
                    CARE_TRACE_ENABLED='true', CARE_TRACE_DIR='/app/backend/data/care_diagnostics',
                    CARE_TRACE_RETENTION_DAYS='30', CARE_TRACE_MAX_BYTES=str(512 * 1024 * 1024),
                    CARE_MAX_FOLLOWUP_ROUNDS='2', AUDIT_LOG_LEVEL='METADATA', AUDIT_EXCLUDED_PATHS='/folders')
+        assert Path('/run/qiyuan-care/legacy-auth.sock').is_socket(), 'Install care authentication bridge first'
+        gateways={item['Gateway'] for item in info['NetworkSettings']['Networks'].values() if item.get('Gateway')}
+        env.update(CARE_PUBLIC_URL='https://care.ican.vip',CARE_LEGACY_PHONE_ENABLED='1',
+            CARE_LEGACY_AUTH_SOCKET='/run/qiyuan-care/legacy-auth.sock',
+            FORWARDED_ALLOW_IPS=','.join(sorted({'127.0.0.1','::1',*gateways})))
+        env.pop('CARE_LEGACY_SOURCE_API_TOKEN',None)
         cloud.private_file(env_path, ''.join(key + '=' + value + '\n' for key, value in env.items()))
         with sqlite3.connect(ROOT / 'data/webui.db') as db:
             row = db.execute('SELECT name,meta,updated_at FROM model WHERE id=?', (model_id,)).fetchone()
@@ -112,6 +118,8 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
             source = (str(release / 'frontend') if mount['Destination'] == '/app/build' else
                       str(release / 'source/backend/open_webui') if mount['Destination'] == '/app/backend/open_webui' else mount['Source'])
             args.extend(['--mount', 'type=bind,src=' + source + ',dst=' + mount['Destination'] + (',readonly' if not mount['RW'] else '')])
+        if not any(mount['Destination']=='/run/qiyuan-care' for mount in info['Mounts']):
+            args.extend(['--mount','type=bind,src=/run/qiyuan-care,dst=/run/qiyuan-care,readonly'])
         assert cloud.snapshot(ROOT / 'data/webui.db') == before, 'Business data changed during stopped interval'
         run(*args, info['Image'])
         created = True

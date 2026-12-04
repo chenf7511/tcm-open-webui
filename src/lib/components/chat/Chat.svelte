@@ -594,7 +594,7 @@
 	$: if ($machines) void checkFolderMachine(chatFolderId);
 
 	// Non-owners may reply when the sharing mode allows it, but cannot save chat edits.
-	$: isShared = chat != null && chat.user_id !== $user?.id;
+	$: isShared = chat != null && (chat.user_id !== $user?.id || $page.url.pathname.startsWith('/care'));
 	$: if (isShared && $voiceCall) voiceCall.set(false);
 	$: canClone = isShared && ($user?.role === 'admin' || ($user?.permissions?.chat?.import ?? true));
 	$: canOpenChatTab =
@@ -1956,7 +1956,19 @@
 				if ($chatId !== event.chat_id) return;
 			}
 			if (type === 'chat:reload') {
-				await loadChat();
+				if ($page.url.pathname.startsWith('/care')) {
+					const id=$chatId;
+					try {
+						const fresh=await getChatById(localStorage.token,id,chatLoadController.signal);
+						if ($chatId===id && fresh?.chat?.history) {
+							chat=fresh; history=structuredClone(fresh.chat.history);
+							serverContextUsage=fresh.context_usage ?? null;
+							// Refresh the shared transcript without touching the
+							// local compose text or unsent attachment selections.
+							taskIds=fresh.task_ids?.length ? fresh.task_ids : null;
+						}
+					} catch { /* Reconnect/focus refresh retries without discarding drafts. */ }
+				} else await loadChat();
 				return;
 			}
 			// A reply this page has not loaded yet ended.
@@ -2339,6 +2351,11 @@
 		console.log('mounted');
 		if (!embedded && appLayout) appLayout.initNewChat = initNewChat;
 		window.addEventListener('message', onMessageHandler);
+		const refreshCareTranscript=()=>{
+			if ($page.url.pathname.startsWith('/care') && $chatId)
+				void chatEventHandler({chat_id:$chatId,data:{type:'chat:reload'}});
+		};
+		window.addEventListener('care:transcript-refresh',refreshCareTranscript);
 		$socket?.on('events', chatEventHandler);
 		$socket?.on('connect', handleSocketConnect);
 		$socket?.on('disconnect', clearTyping);
@@ -2445,6 +2462,7 @@
 				chatTitle.set('');
 
 				window.removeEventListener('message', onMessageHandler);
+				window.removeEventListener('care:transcript-refresh',refreshCareTranscript);
 				$socket?.off('events', chatEventHandler);
 				$socket?.off('connect', handleSocketConnect);
 				$socket?.off('disconnect', clearTyping);
@@ -3819,7 +3837,7 @@
 		!$temporaryChat &&
 		!!$chatId &&
 		!isTemporaryChatId($chatId) &&
-		(chat?.user_id ?? $user?.id) === $user?.id &&
+		((chat?.user_id ?? $user?.id) === $user?.id || (typeof window !== 'undefined' && window.location.pathname === '/care')) &&
 		!messageFiles.some((file) => file.type === 'filesystem');
 
 	// Messages the backend queued under the reply shown, listed with the browser's queue.

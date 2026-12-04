@@ -8,9 +8,11 @@ from uuid import uuid4
 from care_test_support import synthetic_client
 
 
-def verify(accounts, sessions, evidence):
+def verify(accounts, sessions, evidence, base_url='https://care.ican.vip', hospital_id=None):
     results=[]
-    with synthetic_client('https://care.ican.vip',timeout=210) as client:
+    with synthetic_client(base_url,timeout=210) as client:
+        if hospital_id:
+            client.headers['X-Care-Hospital-ID']=hospital_id
         auth=client.post('/api/v1/auths/signin',json={
             'email':'doctor@workspace-qa.example.invalid','password':accounts['doctor'],
         }).raise_for_status().json()
@@ -42,6 +44,9 @@ def verify(accounts, sessions, evidence):
                 chat=client.get('/api/v1/chats/'+row['chat_id'],headers=headers).raise_for_status().json()['chat']
                 message=chat['history']['messages'].get(reply_id,{})
                 tasks=client.get('/api/tasks/chat/'+row['chat_id'],headers=headers).raise_for_status().json()['task_ids']
+                jobs=client.get(path+'/requests',headers=headers).raise_for_status().json()['items']
+                own=next((item for item in jobs if item['id']==user_id),None)
+                assert not own or own['status'] not in ('failed','cancelled','recovery_required'),own
                 if not tasks and message.get('done') and message.get('content'):
                     break
                 assert time.monotonic()<deadline, 'Synthetic conversation did not finish'
@@ -84,6 +89,8 @@ def verify(accounts, sessions, evidence):
             time.sleep(2)
         assert generated['status']=='ready', 'Formal analysis failed'
         body=generated['body']
+        results.append({'label':'formal_analysis_document','body':body,'characters':len(body)})
+        if evidence:evidence.write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding='utf-8')
         assert all(term in body for term in ('中医','康养','治疗')) and re.search(r'西医|现代医学',body)
         admin=client.post('/api/v1/auths/signin',json={
             'email':'admin@workspace-qa.example.invalid','password':accounts['admin'],
@@ -92,15 +99,14 @@ def verify(accounts, sessions, evidence):
         traces=client.get(path+'/diagnostics',headers=admin_headers).raise_for_status().json()['records']
         providers=[item for item in traces if item['stage']=='provider']
         clinical=[item for item in providers if item.get('task') in ('conversation','customer_care_wellness')]
-        assert clinical and all(item['master_prompt']['version']=='care-master-20261203-v2' and item['master_prompt']['present'] for item in clinical)
+        assert clinical and all(item['master_prompt']['version']=='care-master-20261204-v3' and item['master_prompt']['present'] for item in clinical)
         assert all(item['capture_complete'] for item in clinical)
         assert any(item.get('context_inventory',{}).get('conversation_policy',{}).get('reply_intent')=='brief_update' for item in clinical)
         formal=next(item for item in clinical if item.get('document_id')==document['id'])
         payload=client.get(path+'/diagnostics/'+formal['id']+'/request',headers=admin_headers).raise_for_status().json()
         snapshot=json.loads(payload['messages'][-1]['content'])
-        assert snapshot['care_prompt_contract']['version']=='care-master-20261203-v2'
-        assert snapshot['care_prompt_contract']['clinical_task_version']=='care-clinician-task-20261203-v2'
-        results.append({'label':'formal_analysis_document','body':body,'characters':len(body)})
+        assert snapshot['care_prompt_contract']['version']=='care-master-20261204-v3'
+        assert snapshot['care_prompt_contract']['clinical_task_version']=='care-clinician-task-20261204-v3'
         if evidence: evidence.write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding='utf-8')
         print('PASS: concise questions, answered screening, complete clinical candidates, delta reply and durable three-part report',flush=True)
     print('PASS: only this run\'s synthetic case and documents permanently cleaned',flush=True)
@@ -111,5 +117,7 @@ if __name__=='__main__':
     parser.add_argument('--accounts',type=Path,required=True)
     parser.add_argument('--sessions',type=Path,required=True)
     parser.add_argument('--evidence',type=Path)
+    parser.add_argument('--base-url',default='https://care.ican.vip')
+    parser.add_argument('--hospital-id')
     args=parser.parse_args()
-    verify(json.loads(args.accounts.read_text(encoding='utf-8')),json.loads(args.sessions.read_text()),args.evidence)
+    verify(json.loads(args.accounts.read_text(encoding='utf-8')),json.loads(args.sessions.read_text()),args.evidence,args.base_url,args.hospital_id)

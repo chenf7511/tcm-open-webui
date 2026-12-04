@@ -49,7 +49,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 log = logging.getLogger(__name__)
 
 
-router = APIRouter()
+from open_webui.utils.care_native import guard_native_folders
+router = APIRouter(dependencies=[Depends(guard_native_folders)])
 
 # Folder list and board views page through a folder's chats this many at a time.
 FOLDER_PAGE_SIZE = 50

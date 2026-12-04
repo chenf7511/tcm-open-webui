@@ -144,17 +144,15 @@ async def scope_for(metadata, user):
         return None
     from sqlalchemy import select
     from open_webui.internal.db import get_async_db
-    from open_webui.models.hospital import Resident, WORKSPACE_GROUP, is_workspace_member
-    if not await is_workspace_member(user.id):
-        return None
+    from open_webui.models.hospital import Resident, is_workspace_member
     async with get_async_db() as db:
         row = await db.scalar(select(Resident).where(
-            Resident.chat_id == metadata.get('chat_id'), Resident.group_id == WORKSPACE_GROUP,
+            Resident.chat_id == metadata.get('chat_id'),
             Resident.deleted_at.is_(None),
         ))
-        if row is None:
+        if row is None or not await is_workspace_member(user.id, row.group_id):
             return None
-        return Scope({'resident_id': row.id, 'chat_id': row.chat_id, 'actor_id': user.id,
+        return Scope({'hospital_id': row.group_id, 'resident_id': row.id, 'chat_id': row.chat_id, 'actor_id': user.id,
                 'message_id': metadata.get('message_id') or metadata.get('assistant_message_id'),
                 'turn_id': metadata.setdefault('care_turn_trace_id', str(uuid4())),
                 'task': metadata.get('task') or 'conversation',

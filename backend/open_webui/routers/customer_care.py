@@ -1,3 +1,4 @@
+from open_webui.utils.care_workspace import workspace_group, workspace_owner
 import json
 import asyncio
 import time
@@ -7,17 +8,17 @@ from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, update
+from sqlalchemy import select, update, or_
 from sqlalchemy.exc import IntegrityError
 
 from open_webui.internal.db import get_async_db
 from open_webui.models.customer_care import CareDocument, CareState, CareTask
 from open_webui.models.chat_messages import ChatMessage, ChatMessages
-from open_webui.models.hospital import Resident, WORKSPACE_GROUP, WORKSPACE_OWNER, is_workspace_member
+from open_webui.models.hospital import Resident, is_workspace_member
 from open_webui.utils.auth import get_admin_user
 from open_webui.routers.hospital import get_resident, member
 from open_webui.utils.customer_care import (
-    FIELD_KEYS, catalogue, digest, document_card, followup_candidates, generate_document, source_snapshot,
+    FIELD_KEYS, catalogue, digest, material_fingerprint, document_card, followup_candidates, generate_document, source_snapshot,
     start_conversation, task_card, collection_card, intake_progress_id,
     LEGACY_GROUP_IDS, SCREENING_IDS,
 )
@@ -26,11 +27,9 @@ router = APIRouter()
 
 
 async def diagnostic_access(resident_id, user):
-    if user.id != WORKSPACE_OWNER and not await is_workspace_member(user.id):
-        raise HTTPException(404, '未找到诊断记录')
     async with get_async_db() as db:
         resident = await db.get(Resident, resident_id)
-        if not resident or resident.group_id != WORKSPACE_GROUP:
+        if not resident or not await is_workspace_member(user.id, resident.group_id):
             raise HTTPException(404, '未找到诊断记录')
         rows = (await db.scalars(select(ChatMessage.files).where(ChatMessage.chat_id == resident.chat_id))).all()
         files = {item['id'] for row in rows for item in row or [] if isinstance(item, dict) and item.get('id')}
@@ -130,7 +129,7 @@ async def team_tasks(user=Depends(member)):
     async with get_async_db() as db:
         rows = (await db.execute(
             select(CareTask, Resident).join(Resident, Resident.id == CareTask.resident_id)
-            .where(Resident.group_id == WORKSPACE_GROUP, Resident.deleted_at.is_(None), CareTask.status == 'pending')
+            .where(Resident.group_id == workspace_group(), Resident.deleted_at.is_(None), CareTask.status == 'pending')
             .order_by(CareTask.due_at).limit(100)
         )).all()
         return [{'resident_id': resident.id, 'name': resident.name, 'number': resident.number,
@@ -145,6 +144,7 @@ async def read_care(resident_id: str, user=Depends(member)):
         # Interrupted background work is retryable after its bounded generation window.
         await db.execute(update(CareDocument).where(
             CareDocument.resident_id == resident_id, CareDocument.status == 'generating',
+            CareDocument.source['queue_request_id'].as_string().is_(None),
             CareDocument.updated_at < int(time.time()) - 300,
         ).values(status='failed', body='本次整理已中断，可以重试。'))
         await db.commit()
@@ -158,7 +158,7 @@ async def read_care(resident_id: str, user=Depends(member)):
             ChatMessage.chat_id == resident.chat_id, ChatMessage.role == 'user'
         ).limit(1)))
         source = await source_snapshot(resident, user.id)
-        fingerprint = digest(source)
+        fingerprint = material_fingerprint(source)
         latest_note = await db.scalar(select(CareDocument).where(
             CareDocument.resident_id == resident_id, CareDocument.kind == 'intake',
             CareDocument.adopted_at.is_not(None),
@@ -170,12 +170,13 @@ async def read_care(resident_id: str, user=Depends(member)):
             'client': source['client'], 'collection': collection_card(progress),
             'active_plan_id': state.active_plan_id,
             'active_plan': document_card(active) if active else None,
-            'has_context': bool(state.intake or resident.summary or has_history),
+            'has_context': bool(state.intake or resident.summary or has_history or source.get('legacy_sources')),
+            'has_legacy_sources': bool(source.get('legacy_sources')), 'has_live_conversation': has_history,
             'documents': [document_card(row) for row in documents],
             'tasks': [task_card(row) for row in tasks], 'server_time': int(time.time()),
             'followup_candidates': candidates,
             'current_guidance_id': next((row.id for row in documents
-                                         if row.kind == 'guidance' and row.input_digest == fingerprint), None),
+                                         if row.kind == 'guidance' and row.source.get('material_digest',row.input_digest) == fingerprint), None),
             'has_unrecorded_conversation': has_history and (not latest_note or
                 latest_note.source.get('conversation_digest') != source['conversation_digest']),
             'needs_plan_review': bool(active and (
@@ -254,10 +255,10 @@ async def prepare_document(
         if payload.kind == 'wellness' and risk.get('state') == 'reported' and risk.get('selected_options'):
             raise HTTPException(409, '当前记录有需优先处理的情况，请先由医护人员核实处置并更新记录，再生成康养方案。')
         source = await source_snapshot(resident, user.id)
-        fingerprint = digest(source)
+        fingerprint = material_fingerprint(source)
         query = select(CareDocument).where(
             CareDocument.resident_id == resident_id, CareDocument.kind == payload.kind,
-            CareDocument.input_digest == fingerprint,
+            or_(CareDocument.input_digest == fingerprint, CareDocument.source['material_digest'].as_string() == fingerprint),
         )
         existing = await db.scalar(query)
         now = int(time.time())
@@ -268,9 +269,10 @@ async def prepare_document(
             changed = await db.execute(update(CareDocument).where(
                 CareDocument.id == existing.id, CareDocument.status == 'failed'
             ).values(status='generating', body='', updated_at=now))
-            await db.commit()
             if changed.rowcount:
-                background_tasks.add_task(generate_document, request, existing.id, user)
+                from open_webui.utils.care_queue import enqueue_document
+                await enqueue_document(resident_id, existing.id, user, db=db)
+            await db.commit()
             await db.refresh(existing)
             return document_card(existing)
         document = CareDocument(
@@ -280,11 +282,13 @@ async def prepare_document(
         )
         db.add(document)
         try:
+            await db.flush()
+            from open_webui.utils.care_queue import enqueue_document
+            await enqueue_document(resident_id, document.id, user, db=db)
             await db.commit()
         except IntegrityError:
             await db.rollback()
             return document_card(await db.scalar(query))
-        background_tasks.add_task(generate_document, request, document.id, user)
         return document_card(document)
 
 
@@ -304,7 +308,8 @@ async def adopt_plan(resident_id: str, document_id: str, payload: Adopt, user=De
             raise HTTPException(404, '未找到可采用的方案草稿')
         if document.adopted_at:
             return {'id': document.id, 'already_adopted': True}
-        if document.input_digest != digest(await source_snapshot(resident, user.id)):
+        current=await source_snapshot(resident,user.id)
+        if document.source.get('material_digest',document.input_digest) != (material_fingerprint(current) if 'material_digest' in document.source else digest(current)):
             raise HTTPException(409, '档案或对话已有更新，请根据最新信息重新生成方案。')
         changed = await db.execute(update(CareState).where(
             CareState.resident_id == resident_id, CareState.revision == state.revision
@@ -342,7 +347,8 @@ async def record_note(resident_id: str, document_id: str, payload: RecordNote, u
             raise HTTPException(404, '未找到可核对的记录草稿')
         if document.adopted_at:
             return {'id': document.id, 'already_recorded': True}
-        if document.input_digest != digest(await source_snapshot(resident, user.id)):
+        current=await source_snapshot(resident,user.id)
+        if document.source.get('material_digest',document.input_digest) != (material_fingerprint(current) if 'material_digest' in document.source else digest(current)):
             raise HTTPException(409, '档案或对话已有更新，请根据最新资料重新整理。当前输入仍保留。')
         changed = await db.execute(update(CareState).where(
             CareState.resident_id == resident_id, CareState.revision == state.revision

@@ -1,3 +1,4 @@
+from open_webui.utils.care_workspace import workspace_group, workspace_owner, workspace_model
 """Customer care context, generation and durable in-chat reminders."""
 
 import hashlib
@@ -15,7 +16,7 @@ from open_webui.internal.db import get_async_db
 from open_webui.models.chat_messages import ChatMessages
 from open_webui.models.chats import Chats
 from open_webui.models.customer_care import CareDocument, CareState, CareTask
-from open_webui.models.hospital import Feedback, Resident, WORKSPACE_GROUP, WORKSPACE_MODEL, WORKSPACE_OWNER
+from open_webui.models.hospital import Feedback, Resident
 
 from open_webui.utils.care_prompts import (
     BASELINE, SYSTEM, master_prompt, master_evidence, consultation_policy, methodology_context,
@@ -117,6 +118,15 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
+def material_fingerprint(source):
+    # Related-case search is a reference view, not a new event in this archive.
+    material={key:value for key,value in source.items() if key not in (
+        'material_digest','queue_request_id','accepted_input_digest','reused_document_id','conversation_policy')}
+    if 'hospital' in material:
+        material['hospital']={key:value for key,value in material['hospital'].items() if key!='related_case_reports'}
+    return digest(material)
+
+
 def document_card(row):
     return {
         'id': row.id, 'kind': row.kind, 'status': row.status, 'body': row.body,
@@ -175,8 +185,12 @@ async def start_conversation(resident):
         introduction = ('已有资料会继续沿用，可以从信息收集卡片继续补充本次情况。'
                         if resident.summary or (state and state.intake) else
                         '请先填写上方的信息收集卡片，记录基本资料、主诉和本次健康目标，再分组补充已知情况。')
+        from open_webui.models.care_legacy import CareLegacyArchive
+        historical = await db.scalar(select(CareLegacyArchive.id).where(CareLegacyArchive.resident_id == resident.id).limit(1))
+        if historical:
+            introduction = '已接入岐元笔记历史档案，原有问诊、分析、核实记录和附件可以继续查看，无需重新填报。这次希望重点了解或更新哪方面？'
         message_id = str(uuid5(NAMESPACE_URL, 'customer-care-introduction:' + resident.id))
-        await ChatMessages.upsert_message(message_id, resident.chat_id, WORKSPACE_OWNER, {
+        await ChatMessages.upsert_message(message_id, resident.chat_id, workspace_owner(), {
             'id': message_id, 'role': 'assistant', 'parentId': None, 'childrenIds': [],
             'content': introduction + '\n\n已有档案、检查报告或用药资料可以直接上传；不清楚的内容可以稍后补充。',
             'done': True, 'timestamp': now, 'modelName': '中医辅助',
@@ -317,31 +331,64 @@ async def source_snapshot(resident, user_id):
         {
             'id': message['id'], 'role': message.get('role'), 'content': message.get('content', ''),
             'files': message.get('files') or [], 'timestamp': message.get('timestamp'),
+            'done': message.get('done'), 'error': bool(message.get('error')), 'source': (message.get('meta') or {}).get('source'),
             'author_id': message.get('user_id'),
             'author': authors.get(message.get('user_id')) if message.get('role') == 'user' else '中医辅助',
         }
         for message in raw_branch
     ]
-    source['history_scope'] = {'total_turns': len(branch), 'included_turns': min(24, len(branch))}
-    source['recent_conversation'] = branch[-24:]
+    # Preserve complete small/medium histories, including earlier answered questions.
+    # Bound long histories explicitly; never claim an omitted source was considered.
+    selected, size = [], 0
+    for item in reversed(branch):
+        cost = len(json.dumps(item, ensure_ascii=False))
+        if size + cost > 65000:
+            break
+        selected.append(item)
+        size += cost
+    source['recent_conversation'] = list(reversed(selected))
+    source['history_scope'] = {'total_turns': len(branch), 'included_turns': len(selected),
+        'omitted_message_ids': [item['id'] for item in branch[:len(branch)-len(selected)]],
+        'selection': 'complete_when_within_65000_characters_otherwise_recent_with_explicit_omissions'}
+    from open_webui.utils.hospital_knowledge import hospital_context
+    query = next((item['content'] for item in reversed(branch) if item['role'] == 'user'), '')
+    source['hospital'] = await hospital_context(resident.group_id, user_id, query if isinstance(query,str) else '', resident_id=resident.id)
+    # Retain relevant earlier first-person reports if the recent window is full.
+    from open_webui.utils.hospital_knowledge import keywords
+    terms = keywords(query) if isinstance(query, str) else []
+    omitted = branch[:len(branch)-len(selected)]
+    ranked = [(sum(term in item['content'] for term in terms), index, item) for index, item in enumerate(omitted)
+        if item['role'] == 'user' and isinstance(item['content'], str)]
+    source['earlier_report_references'] = [item for score, _, item in sorted(ranked, key=lambda row: (row[0], row[1]), reverse=True)[:8] if score]
+    source['history_scope']['earlier_reference_ids'] = [item['id'] for item in source['earlier_report_references']]
     source['conversation_digest'] = conversation_digest(branch)
-    # Include extracted source text, authorized through the shared chat's existing file rules.
-    files = {}
-    for message in branch:
-        for item in message['files']:
-            if item.get('type') == 'file' and item.get('id'):
-                files[item['id']] = item
-    user = await Users.get_user_by_id(user_id)
-    attachments = []
-    for file_id in list(files)[-6:]:
-        if user and await has_access_to_file(file_id, 'read', user):
-            file = await Files.get_file_by_id(file_id)
-            if file:
-                text = (file.data or {}).get('content') or ''
-                attachments.append({'id': file_id, 'name': file.filename, 'text': text[:12000],
-                                    'excerpt': len(text) > 12000})
-    source['attachment_excerpts'] = attachments
+    from open_webui.utils.care_legacy import legacy_context
+    source['legacy_sources'] = await legacy_context(resident.id)
+    source['attachment_excerpts'] = (await archive_attachment_context(resident,user_id))['items']
     return source
+
+
+async def archive_attachment_context(resident,user_id,budget=24000):
+    from open_webui.models.chats import ChatFile
+    from open_webui.models.files import File
+    from open_webui.models.users import Users
+    from open_webui.utils.access_control.files import has_access_to_file
+    user=await Users.get_user_by_id(user_id)
+    async with get_async_db() as db:
+        files=(await db.scalars(select(File).join(ChatFile,ChatFile.file_id==File.id)
+            .where(ChatFile.chat_id==resident.chat_id).order_by(File.updated_at.desc(),File.id))).unique().all()
+    items=[];omitted=[]
+    for file in files:
+        if (file.meta or {}).get('legacy_active') is False or not user or not await has_access_to_file(file.id,'read',user):
+            continue
+        if len(items)>=6 or budget<=0:
+            omitted.append(file.id);continue
+        content=str((file.data or {}).get('content') or '')
+        length=min(len(content),12000,budget);budget-=length
+        items.append({'id':file.id,'name':file.filename,'text':content[:length],'excerpt':length<len(content),
+            'source':'linked_original_extraction_not_newly_confirmed_fact','updated_at':file.updated_at,
+            'processing_status':(file.data or {}).get('status'),'original_content_type':(file.meta or {}).get('content_type')})
+    return {'items':items,'omitted_file_ids':omitted,'boundary':'提取文本不是已查看原始图片的证明，原始核实状态保留；未载入内容不能声称已参与判断。'}
 
 
 def generation_prompt(kind):
@@ -401,20 +448,20 @@ async def generate_document(request, document_id, user):
     try:
         if not request.app.state.MODELS:
             await get_all_models(request, user=user)
-        if not WORKSPACE_MODEL:
+        if not workspace_model():
             raise ValueError('缺少工作台模型配置')
         prompt = generation_prompt(kind)
         policy = consultation_policy(source.get('recent_conversation', []), {
             'reported_intake': source.get('reported_intake', {}),
             'adopted_plan_at': (source.get('active_plan') or {}).get('adopted_at'),
-        })
+        },task=kind)
         source['conversation_policy'] = policy
         if kind == 'guidance' and policy['mode'] == 'plan_first':
             prompt += '本轮已到补问预算或客户希望先看建议。不要继续提问，用一段短文引导先基于当前资料生成初步康养方案，缺失资料后补；本任务不直接代替方案正文。'
         if kind == 'guidance' and not source['recent_conversation'] and not source['active_plan']:
             prompt += '当前是初次了解情况，尚无历史会话或采用的方案。直接围绕已报告的目标补问。'
         result = await generate_chat_completion(request, {
-            'model': WORKSPACE_MODEL, 'stream': False, 'max_tokens': 24000 if kind == 'wellness' else 12000,
+            'model': workspace_model(), 'stream': False, 'max_tokens': 24000 if kind == 'wellness' else 12000,
             'messages': [
                 {'role': 'system', 'content': prompt},
                 {'role': 'user', 'content': json.dumps(source, ensure_ascii=False)},
@@ -445,6 +492,8 @@ async def generate_document(request, document_id, user):
         if db.bind.dialect.name == 'sqlite':
             from sqlalchemy import text
             await db.execute(text('BEGIN IMMEDIATE'))
+        from open_webui.utils.care_queue_scope import guard_execution
+        await guard_execution(db, resident.chat_id)
         if await db.scalar(select(Resident.id).where(Resident.id == resident_id).with_for_update()) is None:
             return
         if raw_result is not None:
@@ -471,6 +520,12 @@ async def companion_context(resident_id):
             select(CareTask).where(CareTask.resident_id == resident_id)
             .order_by(CareTask.updated_at.desc()).limit(10)
         )).all()
+        from open_webui.models.care_expert import CareExpertRequest, CareExpertVersion
+        expert_rows = (await db.execute(select(CareExpertRequest.id, CareExpertVersion.version,
+            CareExpertVersion.body_digest, CareExpertVersion.delivered_at, CareExpertVersion.comparison,
+            CareExpertVersion.clinical_use, CareExpertVersion.clinical_note).join(CareExpertVersion,
+                CareExpertVersion.request_id == CareExpertRequest.id).where(CareExpertRequest.resident_id == resident_id,
+                CareExpertVersion.delivered_at.is_not(None)).order_by(CareExpertVersion.delivered_at.desc()).limit(10))).all()
         return {
             'reported_intake': state.intake if state else {}, 'field_labels': LABELS,
             'initial_collection': collection_card(await db.get(CareDocument, intake_progress_id(resident_id))),
@@ -478,6 +533,7 @@ async def companion_context(resident_id):
             'adopted_wellness_plan': plan.adopted_body if plan else None,
             'adopted_plan_at': plan.adopted_at if plan else None,
             'followups': [task_card(task) for task in tasks],
+            'expert_review_delivery_states': [dict(row._mapping) for row in expert_rows],
         }
 
 
@@ -486,21 +542,30 @@ async def dispatch_due_followups(app):
     from open_webui.socket.main import sio
     from open_webui.tasks import has_active_tasks
     from open_webui.utils.customer_purge import process_file_cleanup
+    from open_webui.models.care_workspace import HospitalWorkspace
+    from open_webui.utils.care_workspace import bootstrap_legacy
 
     await process_file_cleanup()
+    await bootstrap_legacy()
 
     now = int(time.time())
     async with get_async_db() as db:
         rows = (await db.execute(
-            select(CareTask.id, Resident.chat_id).join(Resident, CareTask.resident_id == Resident.id)
-            .where(Resident.group_id == WORKSPACE_GROUP, Resident.deleted_at.is_(None), CareTask.status == 'pending',
+            select(CareTask.id, Resident.chat_id, HospitalWorkspace.owner_id).join(Resident, CareTask.resident_id == Resident.id)
+            .join(HospitalWorkspace, Resident.group_id == HospitalWorkspace.id)
+            .where(HospitalWorkspace.active.is_(True), Resident.deleted_at.is_(None), CareTask.status == 'pending',
                    CareTask.due_at <= now, CareTask.announced_at.is_(None)).limit(20)
         )).all()
-    for task_id, chat_id in rows:
+    for task_id, chat_id, owner_id in rows:
         if await has_active_tasks(app.state.redis, chat_id):
             continue
         async with Chats._chat_transaction(chat_id, allow_deleted_resident=True) as (db, chat):
             if not chat:
+                continue
+            from open_webui.models.care_queue import CareChatLane
+            lane = await db.scalar(
+                select(CareChatLane).join(Resident, Resident.id == CareChatLane.resident_id).where(Resident.chat_id == chat_id))
+            if lane and lane.active_request_id:
                 continue
             active = await db.scalar(select(Resident.id).where(
                 Resident.chat_id == chat_id, Resident.deleted_at.is_(None),
@@ -521,7 +586,7 @@ async def dispatch_due_followups(app):
                 parent = messages[parent_id]
                 parent['childrenIds'] = list(dict.fromkeys([*(parent.get('childrenIds') or []), message_id]))
                 await ChatMessages.upsert_message(parent_id, chat_id, parent.get('user_id') or chat.user_id, parent, db=db)
-            await ChatMessages.upsert_message(message_id, chat_id, WORKSPACE_OWNER, {
+            await ChatMessages.upsert_message(message_id, chat_id, owner_id, {
                 'id': message_id, 'role': 'assistant', 'content': '到了约定的跟进时间。\n\n' + task.question,
                 'parentId': parent_id, 'childrenIds': [], 'done': True, 'timestamp': now,
                 'modelName': '中医辅助', 'meta': {'care_task_id': task_id, 'source': 'scheduled_followup'},

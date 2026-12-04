@@ -73,7 +73,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 log = logging.getLogger(__name__)
 
-router = APIRouter()
+from open_webui.utils.care_native import guard_native_chats
+router = APIRouter(dependencies=[Depends(guard_native_chats)])
 
 CHAT_CONFIG_KEYS = {
     'CONTEXT_COMPACTION_MODEL': 'chat.context_compaction.model',

@@ -7,12 +7,18 @@
 	import Chat from '$lib/components/chat/Chat.svelte';
 	import CareCompanion from '$lib/components/chat/CareCompanion.svelte';
 	import CareTeamTasks from '$lib/components/chat/CareTeamTasks.svelte';
+	import CareHospitalKnowledge from '$lib/components/chat/CareHospitalKnowledge.svelte';
+	import CareQueueStatus from '$lib/components/chat/CareQueueStatus.svelte';
+	import CareExpertReview from '$lib/components/chat/CareExpertReview.svelte';
+	import CareLegacyHistory from '$lib/components/chat/CareLegacyHistory.svelte';
 	import { startCareConversation } from '$lib/apis/customerCare';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import { models, user } from '$lib/stores';
 	import { APP_NAME } from '$lib/constants';
 	import {
 		searchResidents,
+		listHospitalWorkspaces,
+		type HospitalWorkspace,
 		readResident,
 		openOrCreateResident,
 		saveResidentSummary,
@@ -26,6 +32,11 @@
 	} from '$lib/apis/hospital';
 
 	let residents: Resident[] = [];
+	let hospitals: HospitalWorkspace[] = [];
+	let activeHospital = '';
+	let showHospitalKnowledge = false;
+	let hospitalReady = false;
+	let directoryPoll: ReturnType<typeof setInterval>;
 	let selected: ResidentDetail | null = null;
 	let query = '';
 	let listError = '';
@@ -79,17 +90,70 @@
 	});
 
 	$: selectedId = $page.url.searchParams.get('resident') ?? '';
-	$: if (browser && selectedId !== selectionLoaded) {
+	$: urlHospital = $page.url.searchParams.get('hospital') ?? '';
+	$: if (browser && hospitalReady && urlHospital && urlHospital !== activeHospital) {
+		void followHospitalHistory(urlHospital);
+	}
+	$: if (browser && hospitalReady && selectedId !== selectionLoaded) {
 		selectionLoaded = selectedId;
 		void loadResident(selectedId);
 	}
 
-	onMount(() => void refreshDirectory(''));
+	onMount(() => {
+		void initializeHospitals();
+		directoryPoll = setInterval(() => {
+			if (hospitalReady && document.visibilityState === 'visible' && !loadingDirectory) void refreshDirectory(query);
+		}, 15000);
+	});
 	onDestroy(() => {
+		clearInterval(directoryPoll);
 		clearTimeout(searchTimer);
 		directoryEpoch++;
 		detailEpoch++;
 	});
+
+	function carePath(id = '') {
+		const params = new URLSearchParams();
+		if (activeHospital) params.set('hospital', activeHospital);
+		if (id) params.set('resident', id);
+		return '/care?' + params.toString();
+	}
+
+	async function initializeHospitals() {
+		try {
+			hospitals = await listHospitalWorkspaces();
+			const deepId = $page.url.searchParams.get('resident');
+			let hospitalId = $page.url.searchParams.get('hospital') ?? '';
+			if (deepId && !hospitalId) hospitalId = (await readResident(deepId)).hospital_id;
+			activeHospital = hospitals.find(item => item.id === hospitalId)?.id ?? hospitals[0]?.id ?? '';
+			if (!activeHospital) throw new Error('当前账号尚未加入医院工作空间');
+			await goto(carePath(deepId ?? ''), { replaceState: true, noScroll: true });
+			hospitalReady = true;
+			await refreshDirectory('');
+		} catch (e) { listError = errorText(e); loadingDirectory = false; }
+	}
+
+	async function switchHospital(id: string) {
+		if (id === activeHospital) return;
+		hospitalReady = false;
+		activeHospital = id; selected = null; residents = []; query = ''; showTrash = false; showHospitalKnowledge = false;
+		await goto(carePath(), { noScroll: true });
+		hospitalReady = true; loadingDirectory = true;
+		await refreshDirectory('');
+	}
+
+	async function followHospitalHistory(id: string) {
+		hospitalReady = false;
+		directoryEpoch++; detailEpoch++; selectionLoaded = '';
+		selected = null; residents = []; query = ''; showTrash = false; showHospitalKnowledge = false;
+		if (!hospitals.some(item => item.id === id)) {
+			listError = '当前账号无法访问所选医院';
+			return;
+		}
+		activeHospital = id;
+		await refreshDirectory('');
+		hospitalReady = true;
+	}
 
 	function errorText(error: unknown) {
 		return error instanceof Error ? error.message : '操作失败，请重试';
@@ -146,7 +210,7 @@
 		mobileDirectory = false;
 		showCreate = false;
 		notice = message;
-		await goto(`/care?resident=${encodeURIComponent(row.id)}`, { noScroll: true });
+		await goto(carePath(row.id), { noScroll: true });
 	}
 
 	async function beginCreate() {
@@ -257,7 +321,7 @@
 				selectedId &&
 				(target.record?.id === selectedId || trash.some((row) => row.id === selectedId))
 			) {
-				await goto('/care', { noScroll: true });
+				await goto(carePath(), { noScroll: true });
 			}
 			await loadTrash();
 			await refreshDirectory(query);
@@ -289,7 +353,7 @@
 				showTrash = false;
 				await openResident(result.resident, '档案已恢复，可继续使用原会话和资料。');
 			} else {
-				if (selectedId === target.id) await goto('/care', { noScroll: true });
+				if (selectedId === target.id) await goto(carePath(), { noScroll: true });
 				notice = '档案已移入回收站，可在回收站恢复。';
 			}
 			await refreshDirectory(query);
@@ -371,10 +435,16 @@
 		></button>
 	{/if}
 	<aside class:mobile-open={mobileDirectory} aria-label="客户目录">
-		<a href="/care" class="brand" aria-label={'返回' + APP_NAME}>
+		<a href={carePath()} class="brand" aria-label={'返回' + APP_NAME}>
 			<img src="/brand/qiyuan.svg" alt="" />
 			<span>{APP_NAME}</span>
 		</a>
+		{#if hospitals.length > 1}
+			<label class="hospital-selector"><span>当前医院</span><select value={activeHospital} on:change={(event) => switchHospital(event.currentTarget.value)}>
+				{#each hospitals as hospital}<option value={hospital.id}>{hospital.name}</option>{/each}
+			</select></label>
+		{:else if hospitals.length}<div class="hospital-selector">{hospitals[0].name}</div>{/if}
+		{#if activeHospital}<button type="button" class="hospital-knowledge-entry" on:click={() => showHospitalKnowledge = true}>医院说明与经验</button>{/if}
 
 		<div class="directory-heading">
 			<h2>客户目录</h2>
@@ -417,7 +487,7 @@
 						class="resident-row"
 						class:current={selectedId === row.id}
 						aria-current={selectedId === row.id ? 'page' : undefined}
-						href={`/care?resident=${encodeURIComponent(row.id)}`}
+						href={carePath(row.id)}
 						on:click={() => {
 							mobileDirectory = false;
 							notice = '';
@@ -466,6 +536,9 @@
 				{#if selected}<p>{selected.number} <span aria-hidden="true">·</span> 长期会话</p>{/if}
 			</div>
 			{#if selected}
+				<div class="workspace-actions">
+				{#key selected.id}<CareExpertReview residentId={selected.id} hospitalId={selected.hospital_id} />{/key}
+				{#key selected.id}<CareLegacyHistory residentId={selected.id} />{/key}
 				<button
 					type="button"
 					class="outline-button"
@@ -496,8 +569,10 @@
 						/></svg
 					>
 				</button>
+				</div>
 			{/if}
 		</header>
+		{#if selected}{#key selected.id}<CareQueueStatus residentId={selected.id} />{/key}{/if}
 
 		{#if notice}<div class="notice" role="status">
 				<span>{notice}</span><button
@@ -565,6 +640,10 @@
 		{/if}
 	</section>
 </div>
+
+<Modal bind:show={showHospitalKnowledge} size="lg" ariaLabel="医院说明与经验">
+	{#if showHospitalKnowledge && activeHospital}{#key activeHospital}<CareHospitalKnowledge hospitalId={activeHospital} />{/key}{/if}
+</Modal>
 
 <Modal bind:show={showCreate} size="sm" ariaLabel="新建档案">
 	<div class="care-dialog">
@@ -894,6 +973,10 @@
 </Modal>
 
 <style>
+	.hospital-selector { margin: 0 1.4rem .7rem; color: #446359; font-size: .88rem; display:grid; gap:.4rem; }
+	.hospital-selector select { background: white; padding: .55rem; border:1px solid #d0dfd6; border-radius:.65rem; width:100%; }
+	.hospital-knowledge-entry { margin:0 1.4rem 1rem; text-align:left; color:#2c6752; font-size:.9rem; }
+
 	.trash-entry {
 		margin: 0.4rem 1rem;
 		padding: 0.6rem;
@@ -1154,6 +1237,7 @@
 		padding: 0.65rem 1.35rem;
 		border-bottom: 1px solid var(--care-line);
 	}
+	.workspace-actions {display:flex;align-items:center;gap:.6rem;}
 	.conversation-title {
 		min-width: 0;
 		flex: 1;
@@ -1401,6 +1485,8 @@
 		.workspace-header {
 			min-height: 3.75rem;
 			padding: 0.55rem 0.75rem;
+			flex-wrap: wrap;
 		}
+		.workspace-actions {width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 2rem;gap:.4rem;}
 	}
 </style>

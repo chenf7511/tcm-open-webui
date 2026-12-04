@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 岐元医院工作台 2026.12.04.1 - 2026-12-04
+
+- 增加医院工作空间、明确成员范围及版本化院内说明与经验，关联案例保留出处，个案资料与当前客户事实分开。
+- 档案会话使用持久串行队列，跨账号和跨端保持一条主线，支持取消、停止、故障恢复与防止旧执行写回。
+- 增加按需专家复核及专用 OAuth/MCP，冻结原始资料、原文分段读取、私有草稿和准确全文回传，分别记录定稿核对与医生采用。
+- 支持原岐元笔记已审核身份、完整档案及原件的受控迁移，保留来源、核实状态、人工更正与清空，重复导入不重复建档。
+- 加强实际推理来源、附件提取、医院知识及专家读取审计，明确完整方案与日常简短回复的任务范围。
+- 此版本仅部署到独立 care 服务；原岐元笔记和小程序继续运行。使用和运维说明见 docs/ops/care-hospital-platform-20261204.md。
+
 ## [0.13.5] - 2026-11-25
 
 ### Added

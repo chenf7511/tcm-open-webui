@@ -117,7 +117,8 @@
 
 	async function initialise() {
 		await refresh();
-		if (!destroyed && data?.has_context && (data.collection?.completed || data.active_plan)) {
+		if (!destroyed && data?.has_context && (data.collection?.completed || data.active_plan)
+			&& (!data.has_legacy_sources || data.has_live_conversation)) {
 			try {
 				await prepareCareDocument(residentId, 'guidance');
 				if (!destroyed) await refresh();

@@ -47,17 +47,17 @@ def screening_status(row):
     return 'unknown'
 
 
-def consultation_policy(branch, care):
+def consultation_policy(branch, care, *, task='conversation'):
     cutoff = care.get('adopted_plan_at') or 0
     turns = [item for item in branch if item.get('role') == 'user' and (item.get('timestamp') or 0) >= cutoff]
     latest = turns[-1].get('content', '') if turns else ''
     latest = latest if isinstance(latest, str) else ''
     treatment_request = any(re.search(pattern, latest) for pattern in (
-        r'(?:请|麻烦|能否|可否|能不能|可以|希望|想要|需要).{0,12}(?:中西医诊断|诊断分析|诊断|治疗方案|治疗辅助|参考方案|辨证|方药|处方|扮演医生)',
-        r'(?:^|[，。！？!?])\s*(?:你)?给(?:我|我们|个|一个|一份|出).{0,10}(?:治疗|参考方案|诊断|辨证|方药|处方)',
+        r'(?:请|麻烦|能否|可否|能不能|可以|希望|想要|需要).{0,12}(?:中西医诊断|诊断分析|诊断|治疗方案|治疗辅助|康养方案|诊疗方案|健康管理方案|参考方案|辨证|方药|处方|扮演医生)',
+        r'(?:^|[，。！？!?])\s*(?:你)?给(?:我|我们|个|一个|一份|出).{0,10}(?:治疗|康养|诊疗|健康管理|参考方案|诊断|辨证|方药|处方)',
         r'(?:推荐|建议用).{0,8}(?:治疗方案|方药|处方|药物|针灸|推拿)',
         r'(?:怎么|如何|用什么|有什么|有哪些|有没有).{0,8}(?:治疗|诊断|辨证|方药|处方|药|方案)',
-        r'(?:治疗方案|治疗辅助|诊断|辨证).{0,8}(?:吗|呢|怎么|如何|什么)',
+        r'(?:治疗方案|治疗辅助|康养方案|诊疗方案|健康管理方案|诊断|辨证).{0,8}(?:吗|呢|怎么|如何|什么)',
     ))
     explicit = treatment_request or bool(re.search(r'(?:先|直接|现在).{0,4}(?:给|出|看).{0,8}(?:方案|建议)|(?:不要|别|不再).{0,3}(?:问|追问)|(?:方案|建议).{0,5}(?:详细|具体|展开)', latest))
     unavailable = latest.strip(' 。！!') in ('不知道', '不清楚', '记不清', '暂时不知道')
@@ -67,7 +67,7 @@ def consultation_policy(branch, care):
         maximum = SYSTEM['default_max_followup_rounds']
     screening = screening_status(care.get('reported_intake', {}).get('risk_screening', {}))
     prior_plan = bool(care.get('adopted_plan_at')) or any(
-        item.get('role') == 'assistant' and isinstance(item.get('content'), str)
+        item.get('role') == 'assistant' and item.get('done') is not False and not item.get('error') and isinstance(item.get('content'), str)
         and len(item['content']) >= 300
         and re.search(r'#{1,4}[^\n]*(?:方案|诊断|康养|治疗)|(?:初步|完整|具体|参考).{0,6}(?:康养|治疗).{0,4}方案|(?:康养方案|治疗辅助).{0,3}[：:]', item['content'])
         for item in branch)
@@ -75,6 +75,8 @@ def consultation_policy(branch, care):
     intent = ('safety_review' if mode == 'safety_review' else 'clinical_plan' if explicit else
               'answer_question' if '?' in latest or '？' in latest else 'brief_update' if prior_plan else
               'clinical_plan' if mode == 'plan_first' else 'focused_question')
+    if task=='wellness' and screening!='reported_positive':
+        mode='plan_first';intent='clinical_plan'
     today = datetime.now(timezone(timedelta(hours=8))).date()
     intake = care.get('reported_intake', {})
     age = None
@@ -85,7 +87,7 @@ def consultation_policy(branch, care):
                 age = today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
         except (ValueError, TypeError):
             pass
-    return {'version': 'care-convergence-20261203-v2', 'user_turns': len(turns),
+    return {'version': 'care-convergence-20261204-v3', 'user_turns': len(turns),
             'max_followup_rounds': maximum, 'explicit_plan_request': explicit,
-            'mode': mode, 'reply_intent': intent, 'screening_status': screening,
+            'mode': mode, 'reply_intent': intent, 'screening_status': screening,'task_scope':task,
             'assessment_date': today.isoformat(), 'age_years_from_reported_solar_birth': age}

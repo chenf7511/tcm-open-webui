@@ -5,6 +5,14 @@ from open_webui.utils import care_prompts as care
 
 
 class MasterPromptTest(unittest.TestCase):
+    def test_explicit_formal_report_is_not_reduced_to_last_chat_delta(self):
+        branch=[{'role':'assistant','done':True,'content':'## 康养方案\n'+'既有建议。'*100},
+            {'role':'user','content':'近两周未用药，入睡提早半小时。'}]
+        self.assertEqual(care.consultation_policy(branch,{})['reply_intent'],'brief_update')
+        report=care.consultation_policy(branch,{},task='wellness')
+        self.assertEqual(report['reply_intent'],'clinical_plan')
+        self.assertEqual(report['mode'],'plan_first')
+
     def test_all_tasks_share_positioning_and_methodology(self):
         for kind in ('conversation', 'guidance', 'intake', 'wellness'):
             prompt = care.master_prompt(kind)
@@ -56,7 +64,8 @@ class MasterPromptTest(unittest.TestCase):
         self.assertEqual(care.screening_status({'value': None}), 'unknown')
 
     def test_treatment_request_enters_clinical_plan_without_another_question_round(self):
-        for text in ('有推荐的治疗方案吗', '请给我中西医诊断', '这个方案再详细一些', '给一个参考方案就好'):
+        for text in ('有推荐的治疗方案吗', '请给我中西医诊断', '这个方案再详细一些', '给一个参考方案就好',
+                     '给我一个康养方案', '有诊疗方案吗', '请给我一个健康管理方案'):
             result = care.consultation_policy([{'role': 'user', 'content': text}], {})
             self.assertEqual(result['reply_intent'], 'clinical_plan', text)
             self.assertTrue(result['explicit_plan_request'], text)

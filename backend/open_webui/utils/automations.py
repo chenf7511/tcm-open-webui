@@ -123,15 +123,12 @@ async def scheduler_worker_loop(app) -> None:
             next_scheduler_poll = now + SCHEDULER_POLL_INTERVAL + random.uniform(0, 2)
 
             # Automations
-            from open_webui.models.hospital import WORKSPACE_GROUP
+            try:
+                from open_webui.utils.customer_care import dispatch_due_followups
 
-            if WORKSPACE_GROUP:
-                try:
-                    from open_webui.utils.customer_care import dispatch_due_followups
-
-                    await dispatch_due_followups(app)
-                except Exception:
-                    log.exception('Scheduler: customer follow-up error')
+                await dispatch_due_followups(app)
+            except Exception:
+                log.exception('Scheduler: customer follow-up error')
 
             if await Config.get('automations.enable'):
                 try:

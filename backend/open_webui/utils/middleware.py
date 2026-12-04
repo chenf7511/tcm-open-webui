@@ -1754,6 +1754,16 @@ async def chat_completion_files_handler(
     sources = []
 
     files = [item for item in (body.get('metadata', {}).get('files', None) or []) if item.get('type') != 'filesystem']
+    if body.get('metadata',{}).get('hospital_resident_chat'):
+        from open_webui.models.files import Files
+        current_files=[]
+        for item in files:
+            original=await Files.get_file_by_id(item.get('id')) if item.get('id') else None
+            if original and (original.meta or {}).get('legacy_active') is False:
+                continue
+            current_files.append(item)
+        files=current_files
+        body['metadata']['files']=files
     if files:
         # Check if all files are in full context mode
         all_full_context = all(item.get('context') == 'full' for item in files)
@@ -2196,6 +2206,27 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             system_message = get_system_message(form_data.get('messages', []))
             form_data['messages'] = [system_message, *db_messages] if system_message else db_messages
 
+            if resident_context:
+                from open_webui.models.files import Files
+                withdrawn_urls=set();withdrawn_ids=set()
+                for message in form_data['messages']:
+                    current=[]
+                    for item in message.get('files') or []:
+                        identifier=item.get('id')
+                        original=await Files.get_file_by_id(identifier) if identifier else None
+                        if original and (original.meta or {}).get('legacy_active') is False:
+                            withdrawn_ids.add(identifier)
+                            if item.get('url'):withdrawn_urls.add(item['url'])
+                        else:current.append(item)
+                    message['files']=current
+                for message in form_data['messages']:
+                    if isinstance(message.get('content'),list):
+                        message['content']=[item for item in message['content'] if not (
+                            item.get('type')=='image_url' and (
+                                (item.get('image_url') or {}).get('url') in withdrawn_urls or any(
+                                    identifier in (item.get('image_url') or {}).get('url','') for identifier in withdrawn_ids)))]
+                metadata['care_withdrawn_attachment_ids']=sorted(withdrawn_ids)
+
             # Inject image files into content as image_url parts (mirrors frontend logic)
             for message in form_data['messages']:
                 image_files = [
@@ -2453,6 +2484,8 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             raise Exception(f'{e}')
 
     features = form_data.pop('features', None) or {}
+    if resident_context:
+        features['memory'] = False
     if metadata.get('hospital_resident_chat'):
         features['memory'] = False
     extra_params['__features__'] = features
@@ -2917,6 +2950,13 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                 is_note_chat=is_note_chat,
             )
             for name, tool_dict in builtin_tools.items():
+                if resident_context and ('memory' in name or name in ('search_notes', 'view_note', 'write_note', 'replace_note_content',
+                    'list_knowledge_bases', 'search_knowledge_bases', 'search_knowledge_files', 'grep_knowledge_files',
+                    'view_knowledge_file', 'list_knowledge', 'query_knowledge_files', 'query_knowledge_bases')):
+                    # These stores have personal/general ACLs, not hospital
+                    # provenance. Hospital knowledge is injected by its scoped
+                    # versioned store; archive attachment tools remain available.
+                    continue
                 if name not in tools_dict:
                     tools_dict[name] = tool_dict
                 elif name == 'display_file' and tools_dict[name].get('type') == 'terminal':

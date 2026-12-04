@@ -2,6 +2,7 @@ import { WEBUI_API_BASE_URL } from '$lib/constants';
 
 export type Resident = {
 	id: string;
+	hospital_id: string;
 	number: string;
 	name: string;
 	chat_id: string;
@@ -21,6 +22,8 @@ export async function hospitalRequest<T>(path: string, method = 'GET', body?: un
 		cache: 'no-store',
 		headers: {
 			Authorization: `Bearer ${localStorage.token}`,
+			...(typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('hospital')
+				? { 'X-Care-Hospital-ID': new URLSearchParams(window.location.search).get('hospital')! } : {}),
 			...(body === undefined ? {} : { 'Content-Type': 'application/json' })
 		},
 		body: body === undefined ? undefined : JSON.stringify(body)
@@ -46,6 +49,19 @@ export async function hospitalRequest<T>(path: string, method = 'GET', body?: un
 
 export const searchResidents = (q = '', deleted = false) =>
 	hospitalRequest<Resident[]>(`/residents?${new URLSearchParams({ q, deleted: String(deleted) })}`);
+
+export type HospitalWorkspace = { id: string; name: string; knowledge_revision: number };
+export const listHospitalWorkspaces = () => hospitalRequest<HospitalWorkspace[]>('/workspaces');
+export type HospitalKnowledge = { id: string; title: string; body: string; kind: string; status: string;
+	revision: number; author_name: string; conditions: string; sources: unknown[] };
+export const readHospitalKnowledge = (hospitalId: string) => hospitalRequest<{
+	revision: number; can_publish: boolean; items: HospitalKnowledge[]
+}>(`/workspaces/${encodeURIComponent(hospitalId)}/knowledge`);
+export const proposeHospitalKnowledge = (hospitalId: string, body: { title: string; body: string; kind: string; conditions: string }) =>
+	hospitalRequest<HospitalKnowledge>(`/workspaces/${encodeURIComponent(hospitalId)}/knowledge`, 'POST', body);
+export const changeHospitalKnowledge = (hospitalId: string, entry: HospitalKnowledge, action: 'publish' | 'retire') =>
+	hospitalRequest(`/workspaces/${encodeURIComponent(hospitalId)}/knowledge/${encodeURIComponent(entry.id)}/status`,
+		'POST', { revision: entry.revision, action, confirmed: true });
 export const readRecycleBin = () => hospitalRequest<RecycleBin>('/recycle-bin');
 export const permanentlyDeleteResident = (record: Resident, requestId: string) =>
 	hospitalRequest<PurgeResult>(`/residents/${encodeURIComponent(record.id)}/purge`, 'DELETE', {

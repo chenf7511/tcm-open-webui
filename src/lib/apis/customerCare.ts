@@ -1,5 +1,12 @@
 import { hospitalRequest } from './hospital';
 
+export type CareQueuedRequest = { id: string; actor_id: string; actor_name: string; kind: string;
+	status: string; waiting_ahead?: number; content: unknown; error: string | null; created_at: number };
+export const readCareQueue = (id: string) => hospitalRequest<{ items: CareQueuedRequest[]; active: CareQueuedRequest[] }>(`/care/${encodeURIComponent(id)}/requests`);
+export const changeCareQueue = (id: string, requestId: string, action: 'cancel' | 'recover') =>
+	hospitalRequest(`/care/${encodeURIComponent(id)}/requests/${encodeURIComponent(requestId)}`, 'POST',
+		{ action, confirmed_stopped: action === 'recover' });
+
 export type IntakeAnswer = {
 	value: string;
 	state: 'reported' | 'unknown' | 'deferred' | 'not_applicable' | 'unavailable' | 'declined';
@@ -43,6 +50,8 @@ export type CareTask = {
 	revision: number;
 };
 export type CareSnapshot = {
+    has_legacy_sources?: boolean;
+    has_live_conversation?: boolean;
 	revision: number;
 	intake: Record<string, IntakeAnswer>;
 	catalogue: {

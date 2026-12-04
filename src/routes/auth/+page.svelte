@@ -3,6 +3,8 @@
 
 	import DOMPurify from 'dompurify';
 	import MfaChallengeForm from '$lib/components/auth/MfaChallenge.svelte';
+	import LegacyPhoneLogin from '$lib/components/auth/LegacyPhoneLogin.svelte';
+	let legacyPhoneEnabled=false;
 	import { mfaRequest, type MfaChallenge } from '$lib/apis/auths/mfa';
 	let mfaChallenge: MfaChallenge | null = null;
 	let pendingApproval = false;
@@ -36,6 +38,7 @@
 	const i18n = getContext('i18n');
 
 	let loaded = false;
+	onMount(()=>{void fetch('/api/v1/care-legacy-auth/config').then(result=>result.json()).then(result=>{legacyPhoneEnabled=result.enabled===true;}).catch(()=>{});});
 
 	let mode = $config?.features.enable_ldap ? 'ldap' : 'signin';
 
@@ -326,6 +329,7 @@
 									/>
 								</div>
 							{/if}
+							{#if legacyPhoneEnabled && mode==='signin'}<LegacyPhoneLogin onSession={setSessionUser} />{/if}
 							<form
 								class=" flex flex-col justify-center"
 								on:submit={(e) => {

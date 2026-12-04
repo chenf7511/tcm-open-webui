@@ -53,14 +53,9 @@ WORKSPACE_OWNER = os.getenv('HOSPITAL_WORKSPACE_OWNER_ID', '').strip()
 WORKSPACE_MODEL = os.getenv('HOSPITAL_WORKSPACE_MODEL', '').strip()
 
 
-async def is_workspace_member(user_id: str) -> bool:
-    if not WORKSPACE_GROUP or not WORKSPACE_OWNER:
-        return False
-
-    from open_webui.models.groups import Groups
-
-    groups = await Groups.get_groups_by_member_id(user_id, include_inherited=True)
-    return any(group.id == WORKSPACE_GROUP for group in groups)
+async def is_workspace_member(user_id: str, hospital_id: str | None = None) -> bool:
+    from open_webui.utils.care_workspace import can_access_hospital
+    return await can_access_hospital(user_id, hospital_id)
 
 
 async def is_resident_folder(folder_id: str | None) -> bool:
@@ -71,14 +66,14 @@ async def is_resident_folder(folder_id: str | None) -> bool:
 
 
 async def get_resident_context(chat_id: str, user_id: str, diagnostics: dict | None = None) -> str | None:
-    if not WORKSPACE_GROUP or not chat_id:
+    if not chat_id:
         return None
 
     async with get_async_db() as db:
         resident = await db.scalar(select(Resident).where(Resident.chat_id == chat_id))
         if not resident:
             return None
-        if resident.group_id != WORKSPACE_GROUP or not await is_workspace_member(user_id):
+        if not await is_workspace_member(user_id, resident.group_id):
             from fastapi import HTTPException
 
             raise HTTPException(404, '未找到客户档案')
@@ -107,8 +102,23 @@ async def get_resident_context(chat_id: str, user_id: str, diagnostics: dict | N
     from open_webui.models.chats import Chats
 
     context['care'] = await companion_context(resident.id)
+    from open_webui.utils.customer_care import archive_attachment_context
+    context['attachment_sources']=await archive_attachment_context(resident,user_id)
+    from open_webui.models.care_queue import CareChatRequest
+    async with get_async_db() as db:
+        interrupted = (await db.scalars(select(CareChatRequest).where(CareChatRequest.resident_id == resident.id,
+            CareChatRequest.status.in_(('failed', 'cancelled', 'recovery_required')))
+            .order_by(CareChatRequest.sequence.desc()).limit(5))).all()
+        context['incomplete_generations'] = [{'request_id': item.id, 'reply_message_id': item.payload.get('id'),
+            'status': item.status, 'note': '该轮可能只有部分回复，不代表完整或已采用方案'} for item in interrupted]
+    from open_webui.utils.care_legacy import legacy_context
+    context['legacy_sources'] = await legacy_context(resident.id)
     chat = await Chats.get_chat_by_id(chat_id)
-    context['conversation_policy'] = consultation_policy(conversation_branch(chat) if chat else [], context['care'])
+    branch = conversation_branch(chat) if chat else []
+    query = next((item.get('content','') for item in reversed(branch) if item.get('role') == 'user'), '')
+    from open_webui.utils.hospital_knowledge import hospital_context
+    context['hospital'] = await hospital_context(resident.group_id, user_id, query if isinstance(query,str) else '', resident_id=resident.id)
+    context['conversation_policy'] = consultation_policy(branch, context['care'])
     if diagnostics is not None:
         diagnostics['care_master_prompt'] = master_evidence('conversation')
         diagnostics['care_conversation_policy'] = context['conversation_policy']

@@ -324,6 +324,8 @@ class ChatMessageTable:
     ) -> None:
         """Insert a chat message or update the stored one."""
         async with nullcontext(db) if db is not None else get_async_db_context() as session:
+            from open_webui.utils.care_queue_scope import guard_execution
+            await guard_execution(session, chat_id)
             now = int(time.time())
             # Use composite ID: {chat_id}-{message_id}
             composite_id = f'{chat_id}-{message_id}'

@@ -104,6 +104,12 @@ async def _has_read_access_to_file(
     """Check if a user can read a file via ownership, admin role, model attachment, or access grants."""
     user_id = user.get('id')
     user_role = user.get('role', 'user')
+    if (file.meta or {}).get('legacy_active') is False:
+        return False
+    from open_webui.utils.care_file_scope import hospital_file_access
+    scoped = await hospital_file_access(file.id, UserModel(**user))
+    if scoped is not None:
+        return scoped
     if file.user_id == user_id or user_role == 'admin':
         return True
     if model_knowledge and any(item.get('type') == 'file' and item.get('id') == file.id for item in model_knowledge):
@@ -1770,16 +1776,20 @@ async def search_chats(
     if not __user__:
         return JSONCodec.dumps({'error': 'User context not available'})
 
+    from open_webui.utils.care_workspace import explicit_workspace
+    workspace = explicit_workspace()
+    if workspace and __user__:
+        from open_webui.utils.hospital_knowledge import search_hospital_cases
+        return JSONCodec.dumps(await search_hospital_cases(workspace['id'], __user__['id'], query, limit=min(count, 10)), ensure_ascii=False)
     try:
         user_id = __user__.get('id')
 
-        chats = await Chats.get_chats_by_user_id_and_search_text(
-            user_id=user_id,
-            search_text=query,
-            include_archived=False,
-            skip=0,
-            limit=count * 3,  # Fetch more for filtering
-        )
+        from open_webui.utils.care_native import personal_chat_scope
+        with personal_chat_scope():
+            chats = await Chats.get_chats_by_user_id_and_search_text(
+                user_id=user_id, search_text=query, include_archived=False,
+                skip=0, limit=count * 3,
+            )
 
         matched = []
         for chat in chats:
@@ -1843,7 +1853,9 @@ async def view_chat(
     try:
         user_id = __user__.get('id')
 
-        chat = await Chats.get_chat_by_id_and_user_id(chat_id, user_id)
+        from open_webui.models.users import Users
+        user = await Users.get_user_by_id(user_id)
+        chat = await Chats.get_accessible_chat_by_id(chat_id, user) if user else None
 
         if not chat:
             return JSONCodec.dumps({'error': 'Chat not found or access denied'})

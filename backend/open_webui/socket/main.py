@@ -1583,6 +1583,12 @@ async def get_event_emitter(request_info, update_db=True):
 
     async def __event_emitter__(event_data):
         nonlocal last_shared_emit, output
+        # A displaced executor must not publish transient output either.
+        from open_webui.utils.care_queue_scope import execution, guard_execution
+        if execution.get() is not None:
+            from open_webui.internal.db import get_async_db
+            async with get_async_db() as care_db:
+                await guard_execution(care_db, request_info.get('chat_id'))
         user_id = request_info['user_id']
         chat_id = request_info['chat_id']
         message_id = request_info['message_id']
