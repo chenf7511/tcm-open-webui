@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { platformRequest as api } from '$lib/apis/carePlatform';
 	import { userSignOut } from '$lib/apis/auths';
-	import { APP_NAME } from '$lib/constants';
+	import { APP_NAME, CARE_PRODUCT_VERSION } from '$lib/constants';
 	let data: any = null;
 	let error = '', notice = '', tab = 'overview', busy = false;
 	let account: any = null;
@@ -60,7 +60,7 @@
 
 <svelte:head><title>平台管理 · {APP_NAME}</title></svelte:head>
 <div class="management">
-	<header><a href="/care">← 返回客户工作台</a><strong>{APP_NAME} · 平台管理</strong><a href="/admin/settings">高级系统设置</a><button on:click={load}>刷新</button></header>
+	<header><a href="/care">← 返回客户工作台</a><strong>{APP_NAME} · 平台管理 · {CARE_PRODUCT_VERSION}</strong><a href="/admin/settings">高级系统设置</a><button on:click={load}>刷新</button></header>
 	{#if data}
 		<p class="scope">平台超级管理员 · 查看全部机构与账号；进入档案后仍按其所属机构使用资料。</p>
 		<nav aria-label="平台管理导航">

@@ -88,8 +88,12 @@ def migrate(args):
             'attachments':len(snapshot['attachments']),'snapshot':manifest['sha256'],'source_writes':0,'target_writes':0}))
         return
     assert shutil.disk_usage(ROOT).free>400*1024**2,'Insufficient space for migration backup and data'
-    accounts=json.loads(Path('/root/hospital-workspace-qa-20261201/accounts.json').read_text())
-    auth=http('/api/v1/auths/signin',{'email':'admin@workspace-qa.example.invalid','password':accounts['admin']})
+    credentials_path=ROOT/'platform-admin.json'
+    if credentials_path.exists():credentials=json.loads(credentials_path.read_text())
+    else:
+        accounts=json.loads(Path('/root/hospital-workspace-qa-20261201/accounts.json').read_text())
+        credentials={'email':'admin@workspace-qa.example.invalid','password':accounts['admin']}
+    auth=http('/api/v1/auths/signin',{'email':credentials['email'],'password':credentials['password']})
     token=auth['token'];mapping_path=ROOT/'migration/target.json'
     if mapping_path.exists():
         target=json.loads(mapping_path.read_text());assert target['hospital_key']==snapshot['hospital_key']

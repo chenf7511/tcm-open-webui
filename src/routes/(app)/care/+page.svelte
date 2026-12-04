@@ -14,7 +14,7 @@
 	import { startCareConversation } from '$lib/apis/customerCare';
 	import Modal from '$lib/components/common/Modal.svelte';
 	import { models, user, showSettings } from '$lib/stores';
-	import { APP_NAME } from '$lib/constants';
+	import { APP_NAME, CARE_PRODUCT_VERSION } from '$lib/constants';
 	import { platformRequest } from '$lib/apis/carePlatform';
 	import { userSignOut } from '$lib/apis/auths';
 	let platformAdmin = false;
@@ -527,6 +527,7 @@
 				<span>{platformAdmin ? '平台超级管理员' : '机构成员 · 团队共享'}</span>
 				<button type="button" on:click={switchAccount}>切换账号</button>
 				<button type="button" on:click={() => showSettings.set(true)}>账号设置</button>
+				<small>版本 {CARE_PRODUCT_VERSION}</small>
 			</div>
 		</div>
 	</aside>
