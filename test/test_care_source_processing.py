@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from open_webui.utils.care_context import canonical, digest
+from open_webui.utils.care_context import manifest_from_envelope, verify_provider_sources, verify_provider_attachments
 from open_webui.utils import care_source_processing as reading
 from open_webui.utils.care_context_budget import active
 
@@ -95,6 +96,25 @@ class SourceReadingTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(active({'care_budget_scope': {**SCOPE, 'hospital_id': 'hospital-B'}}))
         with patch.dict('os.environ', {'CARE_CONTEXT_BUDGET_POLICY': ''}):
             self.assertFalse(active(metadata))
+
+    def test_transport_coverage_distinguishes_notes_originals_and_image_reading(self):
+        original={'archive_id':'a','ref':'document:1','content':'原文'}
+        notes={'archive_id':'a','ref':'document:2','content':{'notes':'派生索引'},'content_mode':'derived_source_notes'}
+        envelope={'policy_version':'care-source-context-v1','sources':[original,notes],
+                  'coverage_summary':{'source_snapshot_sha256':'v1'}}
+        file={'id':'f1','text':'日期2026-11-16，5.5 mmol/L，状态未知','excerpt':False}
+        payload={'legacy_sources':[envelope],'attachment_sources':{'items':[file]}}
+        messages=[{'role':'system','content':reading.MARKER+json.dumps(payload,ensure_ascii=False)}]
+        result=verify_provider_sources(messages,manifest_from_envelope(envelope))[0]
+        self.assertEqual(result['matched_full_sources'],1)
+        self.assertEqual(result['matched_derived_sources'],1)
+        expected=[{'id':'f1','payload_sha256':digest(file),'content_mode':'full_extraction'}]
+        found=verify_provider_attachments(messages,expected)[0]
+        self.assertTrue(found['payload_present'])
+        self.assertEqual(found['scope'],'extracted_text_transport_not_image_reading')
+        payload['attachment_sources']['items'][0]['text']='被改写的数值'
+        messages[0]['content']=reading.MARKER+json.dumps(payload,ensure_ascii=False)
+        self.assertFalse(verify_provider_attachments(messages,expected)[0]['payload_present'])
 
 
 if __name__ == '__main__':

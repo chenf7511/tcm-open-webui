@@ -140,7 +140,7 @@ async def process_sources(source, *, scope, model, read, root, threshold=6000, m
                 entry['coverage'] = 'derived_pages_complete' if notes['all_original_pages_processed'] else 'derived_pages_partial'
             report.append({'archive_id': item['archive_id'], 'ref': item['ref'],
                 **{key: notes[key] for key in ('original_sha256', 'processed_pages', 'total_pages',
-                   'cached_pages', 'all_original_pages_processed', 'next_offset', 'read_error')}})
+                   'cached_pages', 'attempted_pages', 'all_original_pages_processed', 'next_offset', 'read_error')}})
         coverage = [entry.get('coverage') for entry in envelope.get('catalog', [])]
         envelope['coverage_summary'].update({'full_sources': coverage.count('full_original'),
             'derived_sources': sum(value.startswith('derived_') for value in coverage if isinstance(value, str)),
@@ -187,14 +187,41 @@ async def prepare_source_context(request, form_data, metadata, user):
             value, end = json.JSONDecoder().raw_decode(content[len(prefix):])
         except ValueError:
             continue
-        if not isinstance(value, dict) or not value.get('legacy_sources'):
+        if not isinstance(value, dict):
             continue
         value, report = await process_sources(value, scope=scope, model=model, read=read, root=cache_root(),
             threshold=positive('CARE_CONTEXT_LONG_SOURCE_TOKENS', 6000),
             max_calls=positive('CARE_CONTEXT_SOURCE_MAX_CALLS', 24))
+        files = (value.get('attachment_sources') or {}).get('items') or value.get('attachment_excerpts') or []
+        if files:
+            # Reuse the same reader for complete extracted documents. Original
+            # image bytes remain separate and aren't called OCR/vision evidence.
+            envelope = {'sources': [{'archive_id': scope['resident_id'], 'ref': 'file:' + item['id'],
+                                    'content': item['text']} for item in files],
+                        'catalog': [], 'coverage_summary': {}}
+            remaining = max(0, positive('CARE_CONTEXT_SOURCE_MAX_CALLS', 24) -
+                            sum(item.get('attempted_pages', 0) for item in report))
+            # A nonempty summary enables the common source-processing contract.
+            envelope['coverage_summary'] = {'scope': 'extracted_attachments'}
+            transformed, file_report = await process_sources({'legacy_sources': [envelope]}, scope=scope,
+                model=model, read=read, root=cache_root(),
+                threshold=positive('CARE_CONTEXT_LONG_SOURCE_TOKENS', 6000), max_calls=remaining)
+            indexed = {item['ref']: item for item in transformed['legacy_sources'][0]['sources']}
+            for item in files:
+                selected = indexed['file:' + item['id']]
+                if selected.get('content_mode') == 'derived_source_notes':
+                    item['text'] = canonical(selected['content'])
+                    item.update(content_mode='derived_source_notes', excerpt=True,
+                                all_original_pages_processed=selected['content']['all_original_pages_processed'])
+            report.extend(file_report)
         message['content'] = prefix + json.dumps(value, ensure_ascii=False) + content[len(prefix) + end:]
-        manifests = [manifest_from_envelope(e) for e in value['legacy_sources'] if e.get('coverage_summary')]
+        manifests = [manifest_from_envelope(e) for e in value.get('legacy_sources', []) if e.get('coverage_summary')]
         metadata['care_source_context'] = manifests
         metadata.setdefault('care_context_inventory', {})['legacy_source_context'] = manifests
         metadata['care_source_processing'] = report
+        metadata['care_context_inventory']['attachment_excerpts'] = [
+            {'id': item['id'], 'excerpt': item.get('excerpt'), 'content_mode': item.get('content_mode', 'full_extraction'),
+             'payload_sha256': digest(item), 'all_original_pages_processed': item.get('all_original_pages_processed')}
+            for item in files]
+        metadata['care_attachment_context'] = metadata['care_context_inventory']['attachment_excerpts']
         await event(metadata, 'context.sources_processed', {'source_reading': report}, policy=VERSION)

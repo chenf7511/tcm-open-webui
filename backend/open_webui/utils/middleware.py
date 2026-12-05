@@ -3180,6 +3180,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             'summary_attempt_error': metadata.get('care_compaction_error'),
             'preserved_evidence_over_budget': metadata.get('care_preserved_evidence_over_budget', False),
             'source_processing': metadata.get('care_source_processing'),
+            'attachment_excerpts': metadata.get('care_attachment_context'),
         }
         await event(metadata, 'context.prepared', {'messages': form_data.get('messages', [])},
                     inventory=metadata['care_context_inventory'])

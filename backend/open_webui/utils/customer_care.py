@@ -395,16 +395,22 @@ async def archive_attachment_context(resident,user_id,budget=24000):
     async with get_async_db() as db:
         files=(await db.scalars(select(File).join(ChatFile,ChatFile.file_id==File.id)
             .where(ChatFile.chat_id==resident.chat_id).order_by(File.updated_at.desc(),File.id))).unique().all()
+    from open_webui.utils.care_context_budget import enabled, scope_allowed
+    import os
+    complete_reading = (enabled() and scope_allowed(resident.group_id)
+                        and os.getenv('CARE_CONTEXT_SOURCE_REDUCTION') == 'v1')
     items=[];omitted=[]
     for file in files:
         if (file.meta or {}).get('legacy_active') is False or not user or not await has_access_to_file(file.id,'read',user):
             continue
-        if len(items)>=6 or budget<=0:
+        if not complete_reading and (len(items)>=6 or budget<=0):
             omitted.append(file.id);continue
         content=str((file.data or {}).get('content') or '')
-        length=min(len(content),12000,budget);budget-=length
+        length=len(content) if complete_reading else min(len(content),12000,budget)
+        budget-=length
         items.append({'id':file.id,'name':file.filename,'text':content[:length],'excerpt':length<len(content),
             'source':'linked_original_extraction_not_newly_confirmed_fact','updated_at':file.updated_at,
+            'original_bytes_sha256':(file.meta or {}).get('file_hash'),
             'processing_status':(file.data or {}).get('status'),'original_content_type':(file.meta or {}).get('content_type')})
     return {'items':items,'omitted_file_ids':omitted,'boundary':'提取文本不是已查看原始图片的证明，原始核实状态保留；未载入内容不能声称已参与判断。'}
 

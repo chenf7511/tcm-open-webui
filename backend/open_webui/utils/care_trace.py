@@ -333,12 +333,17 @@ async def begin_provider(metadata, user, payload, endpoint):
               for item in BASELINE['methodology_sections']]
     kind = (metadata.get('task') or '').removeprefix('customer_care_')
     kind = kind if kind in ('guidance', 'intake', 'wellness') else 'conversation'
-    from open_webui.utils.care_context import verify_provider_sources
+    from open_webui.utils.care_context import verify_provider_sources, verify_provider_attachments
     try:
         source_coverage = verify_provider_sources(messages, (metadata.get('care_context_inventory') or {}).get('legacy_source_context'),
                                                  allow_user_json=kind != 'conversation')
     except Exception as error:
         source_coverage = [{'coverage_error': type(error).__name__, 'all_selected_sources_present': False}]
+    try:
+        attachment_coverage = verify_provider_attachments(messages,
+            (metadata.get('care_context_inventory') or {}).get('attachment_excerpts'), allow_user_json=kind != 'conversation')
+    except Exception as error:
+        attachment_coverage = [{'coverage_error': type(error).__name__, 'payload_present': False}]
     from open_webui.utils.care_context_budget import active, measure
     budget = measure(parsed) if active(metadata) else None
     await span.save(request=payload, model=parsed.get('model'), provider=urlsplit(endpoint).hostname,
@@ -346,6 +351,7 @@ async def begin_provider(metadata, user, payload, endpoint):
                     tool_names=[(t.get('function') or t).get('name') for t in tools],
                     context_inventory=metadata.get('care_context_inventory', {}),
                     selected_source_transport_coverage=source_coverage,
+                    selected_attachment_transport_coverage=attachment_coverage,
                     unified_context_budget=budget,
                     methodology_sections=method, methodology_version=BASELINE.get('methodology_version', BASELINE.get('version')),
                     reasoning_framework_present=all(item['guidance'] in system for item in BASELINE['reasoning_framework']),
