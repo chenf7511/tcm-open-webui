@@ -33,7 +33,10 @@ class Handler(BaseHTTPRequestHandler):
         messages = payload.get('messages', [])
         last = next((m.get('content', '') for m in reversed(messages) if m.get('role') == 'user'), '')
         text = '\n'.join(m['content'] for m in messages if isinstance(m.get('content'), str))
-        if 'Clinical handover summary for clinicians' in text:
+        if '原资料的分段证据索引' in text:
+            markers = list(dict.fromkeys(re.findall(r'SYNTH_[A-Z0-9_]+', last)))
+            answer = '' if 'SYNTH_SOURCE_READ_FAIL' in last else '合成分段索引，非原文或确认事实：' + '；'.join(markers)
+        elif 'Clinical handover summary for clinicians' in text:
             if 'SYNTH_SUMMARY_FAIL' in text:
                 answer = ''
             else:
