@@ -1,11 +1,40 @@
 import copy
 import unittest
+from types import SimpleNamespace
 from datetime import date, datetime, timezone, timedelta
 from unittest.mock import patch
 from open_webui.utils import care_prompts as care
 
 
 class MasterPromptTest(unittest.TestCase):
+    def test_nonpilot_hospital_keeps_exact_production_prompts_and_policy(self):
+        workspace=SimpleNamespace(explicit_workspace=lambda:{'id':'hospital-existing'})
+        golden={'conversation':'c983db685dd0f0ce4fdc145350c176fef480fe49919551c466c1c6237bc93590',
+                'guidance':'5ece14e4f452ce517bfe0ba3871f915b6b0b272c2499e3b06f9eae3c440d7a7b',
+                'intake':'13dedc49f8ba32dc2f04439fcb8461ac17a58f3bf95f92ae7b496554cb3e0ade',
+                'wellness':'5668fa625c247f517ebf140bc26a796bb47e3b565695af3aec71821dbefea7fc'}
+        with patch.dict('sys.modules',{'open_webui.utils.care_workspace':workspace}), patch.dict('os.environ',{
+            'CARE_CONTEXT_BUDGET_POLICY':'v1','CARE_CONTEXT_HOSPITAL_IDS':'hospital-pilot'}):
+            for kind,expected in golden.items():
+                evidence=care.master_evidence(kind)
+                self.assertEqual(evidence['sha256'],expected)
+                self.assertEqual(evidence['version'],'care-master-20261204-v3')
+                self.assertNotIn('safety_references_version',evidence)
+            policy=care.consultation_policy([],{'reported_intake':{'risk_screening':{
+                'value':'以上情况均无','selected_options':[],'legacy_recorded_at':'2026-11-16'}}})
+            self.assertEqual(policy['screening_status'],'reported_none')
+            self.assertEqual(policy['version'],'care-convergence-20261204-v3')
+            self.assertNotIn('temporal_evidence',policy)
+
+    def test_pilot_prompt_and_safety_references_revert_together(self):
+        workspace=SimpleNamespace(explicit_workspace=lambda:{'id':'hospital-pilot'})
+        with patch.dict('sys.modules',{'open_webui.utils.care_workspace':workspace}), patch.dict('os.environ',{
+            'CARE_CONTEXT_BUDGET_POLICY':'v1','CARE_CONTEXT_HOSPITAL_IDS':'hospital-pilot'}):
+            self.assertEqual(care.master_evidence()['version'],care.SYSTEM['version'])
+            self.assertIn('safety_references_version',care.master_evidence())
+            with patch.dict('os.environ',{'CARE_CONTEXT_BUDGET_POLICY':''}):
+                self.assertEqual(care.master_evidence()['version'],care.BASE_SYSTEM['version'])
+
     def test_explicit_formal_report_is_not_reduced_to_last_chat_delta(self):
         branch=[{'role':'assistant','done':True,'content':'## 康养方案\n'+'既有建议。'*100},
             {'role':'user','content':'近两周未用药，入睡提早半小时。'}]

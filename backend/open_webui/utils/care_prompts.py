@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 from datetime import date, datetime, timedelta, timezone
 
 BASELINE = json.loads(
@@ -12,6 +13,22 @@ BASELINE = json.loads(
 
 SYSTEM = json.loads(Path(__file__).with_name('customer_care_system.json').read_text(encoding='utf-8'))
 SAFETY = json.loads(Path(__file__).with_name('care_safety_references.json').read_text(encoding='utf-8'))
+BASE_SYSTEM = json.loads(Path(__file__).with_name('customer_care_system_baseline.json').read_text(encoding='utf-8'))
+
+
+def candidate_clinical_policy():
+    # Offline evaluation has no application workspace. Running hospital requests
+    # use their already authorized context; never import DB/ACL modules here.
+    workspace_module = sys.modules.get('open_webui.utils.care_workspace')
+    if workspace_module is None:
+        return True
+    workspace = workspace_module.explicit_workspace()
+    from open_webui.utils.care_context_budget import enabled, scope_allowed
+    return bool(workspace and enabled() and scope_allowed(workspace.get('id')))
+
+
+def selected_system():
+    return SYSTEM if candidate_clinical_policy() else BASE_SYSTEM
 
 def methodology_context():
     return ('以下为岐元笔记的版本化诊疗观察方法，仅作为证据组织和辨证参考；资料未知保持未知，'
@@ -21,21 +38,24 @@ def methodology_context():
             + '\n\n'.join(item['content'] for item in BASELINE['methodology_sections']))
 
 def master_prompt(kind='conversation'):
-    approved = [item for item in SYSTEM['approved_experiences']
+    spec = selected_system()
+    approved = [item for item in spec['approved_experiences']
                 if item.get('status') == 'approved' and item.get('scope') == 'general'
                 and item.get('approved_by') and item.get('source_id')]
-    parts = [f"岐元主系统提示词版本：{SYSTEM['version']}；当前任务：{kind}。", SYSTEM['positioning'],
-             *SYSTEM['rules'], *SYSTEM.get('clinical_tasks', []), SYSTEM.get('treatment_selection', ''), methodology_context()]
+    parts = [f"岐元主系统提示词版本：{spec['version']}；当前任务：{kind}。", spec['positioning'],
+             *spec['rules'], *spec.get('clinical_tasks', []), spec.get('treatment_selection', ''), methodology_context()]
     parts.extend('经确认的通用经验（' + item['source_id'] + '）：' + item['content'] for item in approved)
     return '\n\n'.join(parts)
 
 def master_evidence(kind='conversation'):
-    return {'version': SYSTEM['version'], 'sha256': hashlib.sha256(master_prompt(kind).encode()).hexdigest(),
-            'safety_references_version': SAFETY['version'],
-            'safety_references_sha256': hashlib.sha256(json.dumps(SAFETY, ensure_ascii=False, sort_keys=True).encode()).hexdigest(),
-            'clinical_task_version': SYSTEM.get('clinical_task_version'),
+    spec = selected_system()
+    return {'version': spec['version'], 'sha256': hashlib.sha256(master_prompt(kind).encode()).hexdigest(),
+            **({'safety_references_version': SAFETY['version'],
+                'safety_references_sha256': hashlib.sha256(json.dumps(SAFETY, ensure_ascii=False, sort_keys=True).encode()).hexdigest()}
+               if candidate_clinical_policy() else {}),
+            'clinical_task_version': spec.get('clinical_task_version'),
             'methodology_version': BASELINE['methodology_version'],
-            'approved_experience_ids': [item['source_id'] for item in SYSTEM['approved_experiences']
+            'approved_experience_ids': [item['source_id'] for item in spec['approved_experiences']
                 if item.get('status') == 'approved' and item.get('scope') == 'general'
                 and item.get('approved_by') and item.get('source_id')]}
 
@@ -113,6 +133,8 @@ def safety_reference_context(intake, branch):
 
 
 def consultation_policy(branch, care, *, task='conversation'):
+    candidate = candidate_clinical_policy()
+    spec = selected_system()
     cutoff = care.get('adopted_plan_at') or 0
     turns = [item for item in branch if item.get('role') == 'user' and (item.get('timestamp') or 0) >= cutoff]
     latest = turns[-1].get('content', '') if turns else ''
@@ -127,15 +149,15 @@ def consultation_policy(branch, care, *, task='conversation'):
     explicit = treatment_request or bool(re.search(r'(?:先|直接|现在).{0,4}(?:给|出|看).{0,8}(?:方案|建议)|(?:不要|别|不再).{0,3}(?:问|追问)|(?:方案|建议).{0,5}(?:详细|具体|展开)', latest))
     unavailable = latest.strip(' 。！!') in ('不知道', '不清楚', '记不清', '暂时不知道')
     try:
-        maximum = max(0, int(os.getenv('CARE_MAX_FOLLOWUP_ROUNDS', str(SYSTEM['default_max_followup_rounds']))))
+        maximum = max(0, int(os.getenv('CARE_MAX_FOLLOWUP_ROUNDS', str(spec['default_max_followup_rounds']))))
     except ValueError:
-        maximum = SYSTEM['default_max_followup_rounds']
+        maximum = spec['default_max_followup_rounds']
     today = datetime.now(timezone(timedelta(hours=8))).date()
     intake = care.get('reported_intake', {})
     risk = intake.get('risk_screening', {})
     screening = screening_status(risk)
     screening_original = screening
-    if screening == 'reported_none' and observation_date(risk) != today:
+    if candidate and screening == 'reported_none' and observation_date(risk) != today:
         screening = 'unknown'
     prior_plan = bool(care.get('adopted_plan_at')) or any(
         item.get('role') == 'assistant' and item.get('done') is not False and not item.get('error') and isinstance(item.get('content'), str)
@@ -156,11 +178,11 @@ def consultation_policy(branch, care, *, task='conversation'):
                 age = today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
         except (ValueError, TypeError):
             pass
-    return {'version': 'care-convergence-20261205-v4', 'user_turns': len(turns),
+    return {'version': 'care-convergence-20261205-v4' if candidate else 'care-convergence-20261204-v3', 'user_turns': len(turns),
             'max_followup_rounds': maximum, 'explicit_plan_request': explicit,
             'mode': mode, 'reply_intent': intent, 'screening_status': screening,'task_scope':task,
-            'screening_original_report': screening_original,
-            'screening_observation_date': (observation_date(risk).isoformat() if observation_date(risk) else None),
-            'safety_reference_context': safety_reference_context(intake, branch),
-            'temporal_evidence': temporal_evidence(intake, today),
+            **({'screening_original_report': screening_original,
+                'screening_observation_date': (observation_date(risk).isoformat() if observation_date(risk) else None),
+                'safety_reference_context': safety_reference_context(intake, branch),
+                'temporal_evidence': temporal_evidence(intake, today)} if candidate else {}),
             'assessment_date': today.isoformat(), 'age_years_from_reported_solar_birth': age}

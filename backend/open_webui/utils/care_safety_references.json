@@ -1,5 +1,5 @@
 {
-  "version": "clinical-safety-references-20261205-v2",
+  "version": "clinical-safety-references-20261205-v3",
   "reviewed_on": "2026-12-05",
   "scope": "供医生核对的来源摘录，不是患者事实、处方或李老师经验",
   "references": [
@@ -43,7 +43,7 @@
       ],
       "url": "https://guidelines.ukkidney.org/haemodialysis/rationale-for-clinical-practice-guidelines/dialysate/",
       "jurisdiction": "英国肾脏协会血液透析指南；不是本人的医嘱",
-      "note": "血钾需结合采样与透析时点、趋势、临床症状、药物及透析处方解释。指南中的人群目标不等于个体中药或其他治疗的准入阈值；不得把血钾不超过5.5等单一数值当作新增方药已经安全的条件。需由实际照护团队核对个体目标和复查安排。"
+      "note": "UKKA该指南给出的维持性血透透析前血钾人群目标为4.0至6.0 mmol/L，仍需考虑误差和个体处方。不能不分采样时点就把5.5普遍称为维持透析人群偏高，也不能反过来认为在目标范围就一定安全。透析后与透析前不同，且历史值不代表本次；须结合趋势、症状、采样时点和当地团队目标。人群目标不等于新增方药的准入阈值，不以5.5等一个数值代替整体用药评估。"
     },
     {
       "id": "eszopiclone-us-label",
