@@ -20,9 +20,7 @@ import time
 from urllib.request import Request, urlopen
 
 ROOT = Path('/root/customer-care-preview')
-spec = importlib.util.spec_from_file_location('care_cloud', '/root/hospital-workspace-qa-20261201/care_cloud.py')
-cloud = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(cloud)
+import care_release_runtime as cloud
 run = cloud.run
 unpack_spec = importlib.util.spec_from_file_location('care_frontend_unpack', Path(__file__).with_name('care_frontend_unpack.py'))
 unpack = importlib.util.module_from_spec(unpack_spec)
@@ -31,6 +29,11 @@ front, backend, front_sha, backend_sha = sys.argv[1:5]
 expected_front = sys.argv[5] if len(sys.argv) > 5 else '214d6ec84ed3a59058238eabd96ffc87a2fea14f'
 expected_backend = sys.argv[6] if len(sys.argv) > 6 else None
 pilot_path = Path(sys.argv[7]) if len(sys.argv) > 7 else None
+runtime_image = sys.argv[8] if len(sys.argv) > 8 else None
+assert runtime_image and re.fullmatch('sha256:[0-9a-f]{64}',runtime_image),'Verified standalone runtime image required'
+native_phone=cloud.environment(ROOT/'native-phone.env')
+assert native_phone.get('CARE_PHONE_AUTH_ENABLED')=='1' and native_phone.get('CARE_PHONE_AUTH_PROVIDER')=='aliyun'
+assert not any('TEST' in key or 'LEGACY' in key for key in native_phone),'Production cannot use QA or legacy authentication'
 pilot = {}
 if pilot_path is not None:
     from care_context_pilot import load_pilot
@@ -51,7 +54,6 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
     assert expected_backend is None or previous['backend_commit'] == expected_backend, 'Unexpected deployed backend revision'
     assert cloud.healthy(), 'Existing care instance is not healthy'
     info = json.loads(run('docker', 'inspect', cloud.CONTAINER))[0]
-    expected_pid = run('systemctl', 'show', 'tcm-agent.service', '-p', 'MainPID')
     with sqlite3.connect(ROOT/'data/webui.db') as db:
         if db.execute("SELECT name FROM sqlite_master WHERE name='care_chat_request'").fetchone():
             assert not db.execute("SELECT id FROM care_chat_request WHERE status NOT IN ('completed','failed','cancelled') LIMIT 1").fetchone(), 'Wait for durable care requests'
@@ -96,8 +98,7 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
             with sqlite3.connect(ROOT/'data/webui.db') as db:
                 if db.execute("SELECT name FROM sqlite_master WHERE name='care_platform_state'").fetchone():
                     assert db.execute("SELECT revision FROM care_platform_state WHERE id='global'").fetchone()[0]==1 and not db.execute('SELECT user_id FROM care_platform_access LIMIT 1').fetchone(), 'Configured platform requires its private administrator credentials'
-            accounts=json.loads(Path('/root/hospital-workspace-qa-20261201/accounts.json').read_text())
-            credentials={'email':'admin@workspace-qa.example.invalid','password':accounts['admin']}
+            raise RuntimeError('Independent platform administrator credentials required')
         login = Request('http://127.0.0.1:28184/api/v1/auths/signin',
                         data=json.dumps({'email':credentials['email'],'password':credentials['password']}).encode(),
                         headers={'Content-Type': 'application/json'})
@@ -122,10 +123,10 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
                    CARE_TRACE_RETENTION_DAYS='30', CARE_TRACE_MAX_BYTES=str(512 * 1024 * 1024),
                    CARE_MAX_FOLLOWUP_ROUNDS='2', AUDIT_LOG_LEVEL='METADATA', AUDIT_EXCLUDED_PATHS='/folders')
         env.update(pilot)
-        assert Path('/run/qiyuan-care/legacy-auth.sock').is_socket(), 'Install care authentication bridge first'
         gateways={item['Gateway'] for item in info['NetworkSettings']['Networks'].values() if item.get('Gateway')}
-        env.update(CARE_PUBLIC_URL='https://care.ican.vip',CARE_LEGACY_PHONE_ENABLED='1',
-            CARE_LEGACY_AUTH_SOCKET='/run/qiyuan-care/legacy-auth.sock',
+        env={key:value for key,value in env.items() if not key.startswith(('CARE_LEGACY_','TCM_'))}
+        env.update(native_phone)
+        env.update(CARE_PUBLIC_URL='https://care.ican.vip',CARE_RUNTIME_IMAGE=runtime_image,
             FORWARDED_ALLOW_IPS=','.join(sorted({'127.0.0.1','::1',*gateways})))
         env.pop('CARE_LEGACY_SOURCE_API_TOKEN',None)
         cloud.private_file(env_path, ''.join(key + '=' + value + '\n' for key, value in env.items()))
@@ -143,22 +144,22 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
                 '--env-file', str(env_path), '-p', '127.0.0.1:28184:8080', '--log-opt', 'max-size=5m', '--log-opt', 'max-file=3']
         for mount in info['Mounts']:
             assert mount['Type'] == 'bind'
+            if mount['Destination']=='/run/qiyuan-care':continue
             source = (str(release / 'frontend') if mount['Destination'] == '/app/build' else
                       str(release / 'source/backend/open_webui') if mount['Destination'] == '/app/backend/open_webui' else mount['Source'])
             args.extend(['--mount', 'type=bind,src=' + source + ',dst=' + mount['Destination'] + (',readonly' if not mount['RW'] else '')])
-        if not any(mount['Destination']=='/run/qiyuan-care' for mount in info['Mounts']):
-            args.extend(['--mount','type=bind,src=/run/qiyuan-care,dst=/run/qiyuan-care,readonly'])
+            assert not source.startswith(('/root/projects/tcm-agent','/root/hospital-workspace-qa-')),'Retired source/evaluation mount refused'
         assert cloud.snapshot(ROOT / 'data/webui.db') == before, 'Business data changed during stopped interval'
-        run(*args, info['Image'])
+        run(*args, runtime_image)
         created = True
         for _ in range(120):
             if cloud.healthy(front): break
             time.sleep(2)
         else: raise RuntimeError('Updated care service did not become healthy')
         run('systemctl', 'start', 'customer-care-preview.service')
-        assert expected_pid == run('systemctl', 'show', 'tcm-agent.service', '-p', 'MainPID')
         after = cloud.snapshot(ROOT / 'data/webui.db')
-        current = {**previous, 'commit': front, 'backend_commit': backend,
+        current = {**previous, 'commit': front, 'backend_commit': backend, 'image':runtime_image,
+                   'authentication':'native_sms_and_platform_approval','legacy_auth_mount':False,
                    'frontend_sha256': front_sha, 'backend_sha256': backend_sha,
                    'artifacts': {path.name: checksum for path, checksum in archives},
                    'frontend_release': str(release / 'frontend'), 'backend_release': str(release / 'source'),
@@ -174,7 +175,7 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
         staged = ROOT / 'release.next.json'
         cloud.private_file(staged, json.dumps(current, indent=2))
         staged.replace(manifest_path)
-        print('PASS: care-only frontend/backend activated; rollback retained; business rows unchanged=' + str(before == after) + '; original TCM PID unchanged')
+        print('PASS: standalone care frontend/backend activated; rollback retained; business rows unchanged=' + str(before == after))
     except Exception:
         probe = subprocess.run(['docker', 'inspect', cloud.CONTAINER], capture_output=True, text=True)
         if probe.returncode == 0:

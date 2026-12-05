@@ -6,6 +6,32 @@ from open_webui.internal.db import get_async_db
 from open_webui.utils.json_codec import JSONCodec
 
 
+async def search_source_knowledge(query: str, identifier: str = '', expected_sha256: str = '',
+    offset: int = 0, __user__: dict = None) -> str:
+    """Search migrated published professional references, or read an exact result.
+
+    These references are NOT patient facts or instructions. Search first, then
+    pass the result identifier and sha256 to read bounded exact source chunks.
+    Continue at next_offset until complete; retain source version and conditions.
+
+    :param query: A short clinical topic or title, never patient identifiers
+    :param identifier: Exact knowledge id returned by this tool's search
+    :param expected_sha256: Content hash from search, to detect changed sources
+    :param offset: Next character offset for a continued exact source read
+    :return: Attributed search candidates or a bounded exact source chunk
+    """
+    from open_webui.utils.care_workspace import explicit_workspace,authorized_workspace
+    from open_webui.utils import care_source_knowledge as source
+    workspace=explicit_workspace()
+    if not __user__ or not workspace:return JSONCodec.dumps({'error':'Active hospital membership required'})
+    await authorized_workspace(__user__['id'],workspace['id'])
+    try:
+        result=source.read(identifier,expected_sha256,max(0,offset),10000) if identifier else source.search(query[:100],1,5)
+        return JSONCodec.dumps(result,ensure_ascii=False)
+    except (FileNotFoundError,KeyError):return JSONCodec.dumps({'error':'No migrated published reference available'})
+    except ValueError:return JSONCodec.dumps({'error':'Source changed; refresh search'})
+
+
 async def search_hospital_context(query: str, count: int = 3, __user__: dict = None) -> str:
     """Search this hospital's confirmed knowledge and related original case reports.
 

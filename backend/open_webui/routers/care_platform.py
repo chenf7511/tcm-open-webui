@@ -123,6 +123,7 @@ async def rename_organization(identifier:str,payload:OrganizationInput,user=Depe
 
 class AccountInput(Versioned):
     name:str=Field(min_length=1,max_length=100)
+    mobile:str|None=Field(default=None,min_length=11,max_length=20,repr=False)
     status:Literal['approved','pending','rejected','disabled']
     decision_note:str=Field(default='',max_length=1000)
     is_platform_admin:bool=False
@@ -141,6 +142,19 @@ async def save_account(db,state,actor,target,payload):
         raise HTTPException(422,'普通账号审核通过前必须分配所属机构')
     if payload.is_platform_admin and payload.status!='approved':raise HTTPException(422,'超级管理员必须处于启用状态')
     old=await account_card(db,target)
+    if payload.mobile:
+        from open_webui.utils.care_phone_auth import mobile_hash,normalize_mainland_mobile
+        try:mobile=normalize_mainland_mobile(payload.mobile)
+        except ValueError:raise HTTPException(422,'请填写有效手机号') from None
+        prior=await db.scalar(select(CarePhoneIdentity).where(CarePhoneIdentity.user_id==target.id))
+        collision=await db.get(CarePhoneIdentity,mobile_hash(mobile))
+        if (prior and prior.mobile_hash!=mobile_hash(mobile)) or (collision and collision.user_id!=target.id):
+            raise HTTPException(409,'手机号已有关联，请核对原账号；不会合并或覆盖身份')
+        if not prior:
+            now=int(time.time())
+            db.add(CarePhoneIdentity(mobile_hash=mobile_hash(mobile),user_id=target.id,mobile_last4=mobile[-4:],
+                status='active',provenance='explicit_platform_admin_assignment',created_at=now,updated_at=now))
+            await db.flush()
     owns_workspace=bool(await db.scalar(select(HospitalWorkspace.id).where(HospitalWorkspace.owner_id==target.id).limit(1)))
     if owns_workspace and payload.status!='approved':raise HTTPException(409,'此账号负责保管机构档案，请先转交保管职责')
     if old['is_platform_admin'] and not payload.is_platform_admin:

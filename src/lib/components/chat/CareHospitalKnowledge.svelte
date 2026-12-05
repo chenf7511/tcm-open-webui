@@ -48,6 +48,7 @@
 
 <section class="hospital-knowledge">
 	<h2>医院说明与经验</h2>
+	<a href={'/care/knowledge?hospital='+encodeURIComponent(hospitalId)}>查阅知识资料库 →</a>
 	<p class="hint">供本院共享使用。保留适用条件和来源，个别客户的情况仍留在对应档案。</p>
 	{#if error}<p role="alert">{error}</p>{/if}
 	{#if notice}<p role="status">{notice}</p>{/if}

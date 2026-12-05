@@ -10,7 +10,6 @@ import re
 import threading
 import time
 import asyncio
-import sys
 from pathlib import Path
 from dataclasses import dataclass
 from uuid import uuid4
@@ -188,8 +187,12 @@ class IsolatedAliyunProvider(PhoneVerificationProvider):
         if executable != '/opt/care-sms/bin/python':
             raise PhoneVerificationError('Invalid SMS runtime')
         worker = str(Path(__file__).with_name('care_sms_worker.py'))
-        process = await asyncio.create_subprocess_exec(executable, worker,
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        environment={key:value for key,value in os.environ.items() if key.startswith('ALIYUN_SMS_') or key in ('PATH','LANG','SSL_CERT_FILE','SSL_CERT_DIR')}
+        try:
+            process = await asyncio.create_subprocess_exec(executable, worker, env=environment,
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        except OSError:
+            raise PhoneVerificationError('SMS runtime unavailable') from None
         try:
             output, _ = await asyncio.wait_for(process.communicate(json.dumps({
                 'operation': operation, 'mobile': normalize_mainland_mobile(mobile), 'code': code}).encode()), 16)

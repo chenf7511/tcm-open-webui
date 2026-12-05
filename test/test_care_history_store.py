@@ -1,4 +1,5 @@
 import gzip,hashlib,json,sqlite3,tempfile,unittest
+from contextlib import closing
 from pathlib import Path
 from open_webui.utils import care_history_store as store
 
@@ -29,7 +30,8 @@ class RetainedStoreTest(unittest.TestCase):
             with self.assertRaises(sqlite3.OperationalError):db.execute('DELETE FROM records')
 
     def test_tampered_source_is_rejected(self):
-        with sqlite3.connect(self.root/'history.sqlite') as db:db.execute("UPDATE records SET sha256='different'")
+        with closing(sqlite3.connect(self.root/'history.sqlite')) as db:
+            db.execute("UPDATE records SET sha256='different'");db.commit()
         with self.assertRaises(ValueError):store.record(self.root,'tcm_cases','source-1')
 
 

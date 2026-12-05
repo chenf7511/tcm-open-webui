@@ -71,8 +71,10 @@ def main():
         '--log-opt','max-size=5m','--log-opt','max-file=3',image)
     for _ in range(120):
         try:
-            with urlopen('http://127.0.0.1:28187/health',timeout=1) as response:
-                if response.status==200:break
+            check=subprocess.run(['docker','exec',NAME,'python','-c',
+                "from urllib.request import urlopen; assert urlopen('http://127.0.0.1:8080/health',timeout=1).status==200"],
+                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5)
+            if check.returncode==0:break
         except OSError:pass
         time.sleep(1)
     else:raise TimeoutError('Synthetic application readiness')

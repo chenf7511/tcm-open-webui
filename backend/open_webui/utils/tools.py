@@ -840,8 +840,8 @@ async def get_builtin_tools(
         builtin_functions.extend([search_chats, view_chat])
 
     if (extra_params.get('__metadata__') or {}).get('hospital_resident_chat'):
-        from open_webui.tools.care import search_hospital_context, read_care_archive_history
-        builtin_functions.extend([search_hospital_context, read_care_archive_history])
+        from open_webui.tools.care import search_hospital_context, read_care_archive_history, search_source_knowledge
+        builtin_functions.extend([search_hospital_context, read_care_archive_history, search_source_knowledge])
 
     # Users tools - search the user directory (e.g. to resolve @mentions)
     if is_builtin_tool_enabled('users'):

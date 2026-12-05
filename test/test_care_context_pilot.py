@@ -31,3 +31,13 @@ class PilotConfigurationTest(unittest.TestCase):
             path.write_text(json.dumps(value),encoding='utf-8')
             db.execute('UPDATE care_hospital_workspace SET name=?', ('合作机构',))
             with self.assertRaises(ValueError):pilot.load_pilot(path,db)
+
+    def test_all_active_is_an_explicit_platform_rollout(self):
+        value={**dict.fromkeys(pilot.POLICIES,'v1'),**{key:bounds[0] for key,bounds in pilot.LIMITS.items()},
+            'CARE_CONTEXT_HOSPITAL_IDS':'all_active','CARE_CONTEXT_MODEL_ID':'deepseek-v4.1-flash-1017'}
+        with tempfile.TemporaryDirectory() as folder,sqlite3.connect(':memory:') as db:
+            db.execute('CREATE TABLE care_hospital_workspace(id TEXT,name TEXT,active INTEGER)')
+            path=Path(folder)/'rollout.json';path.write_text(json.dumps(value))
+            with self.assertRaises(ValueError):pilot.load_pilot(path,db)
+            db.execute("INSERT INTO care_hospital_workspace VALUES('formal','正式合作机构',1)")
+            self.assertEqual(pilot.load_pilot(path,db)['CARE_CONTEXT_HOSPITAL_IDS'],'')

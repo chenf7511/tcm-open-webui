@@ -23,11 +23,15 @@ def load_pilot(path, database):
     if any(value[key] != 'v1' for key in POLICIES):
         raise ValueError('Pilot policies must be enabled together')
     hospital = value['CARE_CONTEXT_HOSPITAL_IDS']
-    if str(UUID(hospital)) != hospital:
-        raise ValueError('Pilot must select exactly one canonical institution')
-    row = database.execute('SELECT name,active FROM care_hospital_workspace WHERE id=?', (hospital,)).fetchone()
-    if not row or not row[1] or row[0] != '岐元测试机构':
-        raise ValueError('This rollout is restricted to the existing test institution')
+    if hospital=='all_active':
+        if not database.execute('SELECT id FROM care_hospital_workspace WHERE active=1 LIMIT 1').fetchone():
+            raise ValueError('At least one active institution is required')
+    else:
+        if str(UUID(hospital)) != hospital:
+            raise ValueError('Select one canonical institution or all_active')
+        row = database.execute('SELECT name,active FROM care_hospital_workspace WHERE id=?', (hospital,)).fetchone()
+        if not row or not row[1] or row[0] != '岐元测试机构':
+            raise ValueError('Single-institution pilot must use the existing test institution')
     if value['CARE_CONTEXT_MODEL_ID'] != 'deepseek-v4.1-flash-1017':
         raise ValueError('Unverified model operating capacity')
     for key, (minimum, maximum) in LIMITS.items():
@@ -35,4 +39,4 @@ def load_pilot(path, database):
             raise ValueError('Unreviewed context limit: ' + key)
     if value['CARE_CONTEXT_SOFT_INPUT_TOKENS'] + value['CARE_CONTEXT_OUTPUT_RESERVE_TOKENS'] + value['CARE_CONTEXT_SAFETY_TOKENS'] >= value['CARE_CONTEXT_WINDOW_TOKENS']:
         raise ValueError('No remaining context operating headroom')
-    return {key: str(item) for key, item in value.items()}
+    return {key: '' if key=='CARE_CONTEXT_HOSPITAL_IDS' and item=='all_active' else str(item) for key, item in value.items()}
