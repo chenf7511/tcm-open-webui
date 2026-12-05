@@ -32,6 +32,9 @@ async def guard_native_account_change(db,user_id):
     from open_webui.models.care_workspace import HospitalWorkspace
     from open_webui.models.groups import GroupMember
     from open_webui.models.care_legacy import CareLegacyIdentity
+    from open_webui.models.care_phone import CarePhoneIdentity
+    if await db.scalar(select(CarePhoneIdentity.user_id).where(CarePhoneIdentity.user_id==user_id)):
+        raise HTTPException(409,'手机号专业账号请在平台管理审核、编辑或停用')
     protected=await db.get(PlatformAccess,user_id)
     if protected or await db.scalar(select(HospitalWorkspace.id).where(HospitalWorkspace.owner_id==user_id).limit(1)):
         raise HTTPException(409,'请在平台管理编辑此账号，保留超级管理员及档案保管保护')

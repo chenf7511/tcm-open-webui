@@ -112,6 +112,7 @@ async def continue_verified(request,mobile,response,session_db,*,application_all
             if user.role in ('admin','user'):
                 auth=AuthModel.model_validate(auth_row)
             elif application and application.status=='pending':
+                if not application_allowed:raise HTTPException(403,'账号申请待审核，请审核通过后再登录')
                 return {'status':'application_pending','masked_mobile':phone.mask_mobile(mobile),
                     'application_name':application.name,'application_organization':application.organization,
                     'application_department':application.department}

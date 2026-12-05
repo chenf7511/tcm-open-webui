@@ -2,4 +2,8 @@ ARG CARE_BASE_IMAGE
 FROM ${CARE_BASE_IMAGE}
 USER root
 COPY backend/requirements-care-sms.txt /tmp/requirements-care-sms.txt
-RUN pip install --no-cache-dir -r /tmp/requirements-care-sms.txt && pip check
+RUN python -m venv /opt/care-sms \
+    && /opt/care-sms/bin/pip install --no-cache-dir -r /tmp/requirements-care-sms.txt \
+    && /opt/care-sms/bin/pip check \
+    && /opt/care-sms/bin/pip freeze > /opt/care-sms/installed.txt
+ENV CARE_SMS_PYTHON=/opt/care-sms/bin/python

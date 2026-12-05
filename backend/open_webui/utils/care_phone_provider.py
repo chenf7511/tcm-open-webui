@@ -9,6 +9,9 @@ import os
 import re
 import threading
 import time
+import asyncio
+import sys
+from pathlib import Path
 from dataclasses import dataclass
 from uuid import uuid4
 
@@ -178,6 +181,38 @@ class AliyunPhoneVerificationProvider(PhoneVerificationProvider):
         return bool(body.model and str(body.model.verify_result or "").upper() == "PASS")
 
 
+class IsolatedAliyunProvider(PhoneVerificationProvider):
+    """SDK runs in this image's own venv. No phone/code/secrets in argv or logs."""
+    async def _request(self, operation, mobile, code=''):
+        executable = os.getenv('CARE_SMS_PYTHON', '/opt/care-sms/bin/python')
+        if executable != '/opt/care-sms/bin/python':
+            raise PhoneVerificationError('Invalid SMS runtime')
+        worker = str(Path(__file__).with_name('care_sms_worker.py'))
+        process = await asyncio.create_subprocess_exec(executable, worker,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        try:
+            output, _ = await asyncio.wait_for(process.communicate(json.dumps({
+                'operation': operation, 'mobile': normalize_mainland_mobile(mobile), 'code': code}).encode()), 16)
+            if process.returncode or len(output) > 1024:
+                raise PhoneVerificationError('SMS worker failed')
+            result = json.loads(output)
+            if result.get('ok') is not True:
+                raise PhoneVerificationError('SMS provider unavailable')
+            return result.get('accepted') is True
+        except (TimeoutError, ValueError, OSError):
+            raise PhoneVerificationError('SMS worker unavailable') from None
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+
+    async def send_code(self, mobile):
+        await self._request('send', mobile)
+
+    async def check_code(self, mobile, code):
+        return await self._request('check', mobile, code)
+
+
 def create_phone_verification_provider() -> PhoneVerificationProvider:
     if not phone_login_enabled():
         return DisabledPhoneVerificationProvider()
@@ -185,7 +220,7 @@ def create_phone_verification_provider() -> PhoneVerificationProvider:
     if provider == "mock":
         return MockPhoneVerificationProvider()
     if provider == "aliyun":
-        return AliyunPhoneVerificationProvider()
+        return IsolatedAliyunProvider()
     return DisabledPhoneVerificationProvider()
 
 
