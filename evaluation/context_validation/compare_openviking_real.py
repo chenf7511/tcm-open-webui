@@ -32,12 +32,13 @@ def main():
     ledger = args.output.with_suffix('.calls.jsonl')
     key = secrets.token_urlsafe(24)
     counters = {'requests': 0, 'failures': 0}
+    gate = threading.BoundedSemaphore(2)
 
     class Bridge(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
         def do_POST(self):
-            if self.headers.get('Authorization') != 'Bearer ' + key or counters['requests'] >= 80:
+            if self.headers.get('Authorization') != 'Bearer ' + key or counters['requests'] >= 120:
                 self.send_error(403); return
             payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             counters['requests'] += 1
@@ -48,7 +49,8 @@ def main():
             else:
                 payload.update(max_tokens=4000, enable_thinking=False, stream=False)
             try:
-                response = remote(path, payload, ledger)['response']
+                with gate:
+                    response = remote(path, payload, ledger)['response']
                 data = json.dumps(response, ensure_ascii=False).encode()
                 self.send_response(200); self.send_header('Content-Type', 'application/json')
                 self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
@@ -73,10 +75,25 @@ def main():
     report = {'synthetic_only': True, 'real_models': True, 'usage_class': 'development_test',
               'latency_boundary': 'Local OpenViking plus SSH bridge to cloud; not production latency', 'queries': []}
     server = None
+    container = None
     try:
         log = (work / 'server.log').open('w', encoding='utf-8')
         boot = "import faulthandler; faulthandler.enable(); faulthandler.dump_traceback_later(45,repeat=True); from importlib.metadata import entry_points; next(e for e in entry_points(group='console_scripts') if e.name=='openviking-server').load()()"
-        server = subprocess.Popen([sys.executable, '-c', boot, '--config', str(path)],
+        command = [sys.executable, '-c', boot, '--config', str(path)]
+        runtime_python = os.getenv('CARE_OPENVIKING_CONTAINER_PYTHON')
+        if runtime_python:
+            container = 'care-viking-acceptance-' + run
+            mount = args.workdir.resolve().parent
+            assert str(mount) == '/root/care-openviking-acceptance-20261205'
+            command = ['docker','run','--rm','--pull=never','--name',container,
+                       '--label','qiyuan.synthetic-only=true','--network','host','--memory=600m',
+                       '--memory-swap=800m','--cpus=0.5','-v',str(mount)+':'+str(mount),
+                       '--entrypoint',runtime_python,
+                       'sha256:ac84352b677ab62ebcd82b0c514eb285020c68389b1cd81f9672de10dd87cec6',
+                       '-c',boot,'--config',str(path)]
+            report['runtime'] = 'Isolated Linux container, existing image; provider bridge stays on host'
+            report['latency_boundary'] = 'Same cloud host with loopback bridge; CPU 0.5, memory 600MiB. Not production throughput.'
+        server = subprocess.Popen(command,
             env=environment, cwd=work, stdout=log, stderr=subprocess.STDOUT,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
         deadline = time.monotonic() + 180
@@ -150,6 +167,8 @@ def main():
     except Exception as exc:
         report['error'] = type(exc).__name__ + ': ' + str(exc)
     finally:
+        if container:
+            subprocess.run(['docker','stop','--time','5',container],capture_output=True,timeout=15)
         if server:
             server.terminate()
             try:

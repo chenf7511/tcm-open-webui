@@ -3,6 +3,7 @@ import asyncio
 import gzip
 import json
 import os
+import sys
 from pathlib import Path
 import time
 from uuid import uuid4
@@ -11,8 +12,12 @@ import httpx
 
 def main():
     assert os.getenv('APP_BUILD_HASH') == 'care-context-qa-20261205'
+    sys.path[:0] = ['/app/backend', '/tmp']
     from open_webui.internal.db import get_async_db
     from open_webui.models.care_legacy import CareLegacyArchive
+    from open_webui.models.hospital import Resident
+    from open_webui.models.chats import Chats
+    from open_webui.models.chat_messages import ChatMessages
     from open_webui.utils.care_context import digest, canonical
     from context_synthetic_cases import source_rows
     accounts = json.loads(Path('/tmp/care-context-qa-accounts.json').read_text())
@@ -25,7 +30,7 @@ def main():
                 'password': accounts[role]}).raise_for_status().json()
             users[role] = value['id']; headers[role] = {'Authorization': 'Bearer '+value['token']}
         group = client.post('/api/v1/groups/create', headers=headers['admin'], json={
-            'name': 'Synthetic acceptance '+uuid4().hex[:6]}).raise_for_status().json()['id']
+            'name': 'Synthetic acceptance '+uuid4().hex[:6], 'description': 'Synthetic-only acceptance'}).raise_for_status().json()['id']
         client.post('/api/v1/groups/id/'+group+'/users/add', headers=headers['admin'],
             json={'user_ids': list(users.values())}).raise_for_status()
         client.post('/api/v1/hospital/workspaces', headers=headers['admin'], json={'group_id': group,
@@ -38,7 +43,7 @@ def main():
         archive = str(uuid4())
         sections = source_rows(job_size=10000)[0]['sections']
         # One continuous original, including first/last-page markers.
-        sections['current']['clinical_state']['long_source'] = 'SYNTH_LONG_BEGIN '+('无新增临床事实。'*8000)+' SYNTH_LONG_END'
+        sections['current']['clinical_state']['long_source'] = 'SYNTH_LONG_BEGIN '+('无新增临床事实。'*20000)+' SYNTH_LONG_END'
         async def seed():
             async with get_async_db() as db:
                 db.add(CareLegacyArchive(id=archive, namespace='synthetic-long-source', source_case_id=archive,

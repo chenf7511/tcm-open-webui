@@ -43,7 +43,7 @@ class Handler(BaseHTTPRequestHandler):
                 markers = list(dict.fromkeys(re.findall(r'SYNTH_[A-Z0-9_]+', text)))
                 answer = '派生交接摘要，历史资料不等于当前事实。来源标记：' + '；'.join(markers)
         else:
-            time.sleep(1)
+            time.sleep(12 if isinstance(last, str) and 'SYNTH_BROWSER_QUEUE' in last else 1)
             answer = '合成传输验证回复，非临床建议。已接收：' + (last if isinstance(last, str) else '多模态消息')
         identifier = 'fixture-' + uuid4().hex
         usage = {'prompt_tokens': 100, 'completion_tokens': 20, 'total_tokens': 120}
