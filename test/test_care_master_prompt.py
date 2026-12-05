@@ -140,5 +140,24 @@ class MasterPromptTest(unittest.TestCase):
                 'profile.birth_date': {'value': '2000-01-01'}, 'profile.calendar_type': {'value': calendar}}})
             self.assertIsNone(policy['age_years_from_reported_solar_birth'])
 
+    def test_safety_references_are_scoped_navigation_not_new_patient_facts(self):
+        self.assertIsNone(care.safety_reference_context({'sleep': {'value': '难入睡'}}, []))
+        selected = care.safety_reference_context({'history': {'value': '过去肾功能不足；度洛西汀、利伐沙班、右佐匹克隆用药史'}}, [])
+        self.assertEqual(selected['selection'], 'lexical_recall_not_diagnosis')
+        self.assertEqual({item['id'] for item in selected['references']},
+                         {item['id'] for item in care.SAFETY['references']})
+        # A negated mention may trigger review, never a new confirmed diagnosis.
+        self.assertEqual(care.safety_reference_context({'history': {'value': '否认肾病'}}, [])['selection'],
+                         'lexical_recall_not_diagnosis')
+        ignored = care.safety_reference_context({'history': {'value': '透析', 'state': 'unknown'}}, [])
+        self.assertIsNone(ignored)
+
+    def test_changed_reference_content_changes_source_provenance_even_at_same_version(self):
+        before = care.master_evidence()['safety_references_sha256']
+        changed = copy.deepcopy(care.SAFETY)
+        changed['references'][0]['note'] += '经核实的来源更正。'
+        with patch.object(care, 'SAFETY', changed):
+            self.assertNotEqual(care.master_evidence()['safety_references_sha256'], before)
+
 
 if __name__ == '__main__': unittest.main()

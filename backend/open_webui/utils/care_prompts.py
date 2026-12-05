@@ -11,6 +11,7 @@ BASELINE = json.loads(
 )
 
 SYSTEM = json.loads(Path(__file__).with_name('customer_care_system.json').read_text(encoding='utf-8'))
+SAFETY = json.loads(Path(__file__).with_name('care_safety_references.json').read_text(encoding='utf-8'))
 
 def methodology_context():
     return ('以下为岐元笔记的版本化诊疗观察方法，仅作为证据组织和辨证参考；资料未知保持未知，'
@@ -30,6 +31,8 @@ def master_prompt(kind='conversation'):
 
 def master_evidence(kind='conversation'):
     return {'version': SYSTEM['version'], 'sha256': hashlib.sha256(master_prompt(kind).encode()).hexdigest(),
+            'safety_references_version': SAFETY['version'],
+            'safety_references_sha256': hashlib.sha256(json.dumps(SAFETY, ensure_ascii=False, sort_keys=True).encode()).hexdigest(),
             'clinical_task_version': SYSTEM.get('clinical_task_version'),
             'methodology_version': BASELINE['methodology_version'],
             'approved_experience_ids': [item['source_id'] for item in SYSTEM['approved_experiences']
@@ -89,6 +92,26 @@ def temporal_evidence(intake, today):
                     '同日记录也须核对实际采样、透析前后、适用场景与后续变化。'}
 
 
+def safety_reference_context(intake, branch):
+    # Lexical recall only: a mention (even a negated/historical one) is not a diagnosis.
+    texts = [str(row.get('value', '')) for row in intake.values()
+             if isinstance(row, dict) and row.get('state', 'reported') == 'reported']
+    texts.extend(item['content'] for item in branch if item.get('role') == 'user' and isinstance(item.get('content'), str))
+    text = '\n'.join(texts).lower()
+    renal_mention = any(term in text for term in ('透析', '肾衰', '肾功能', '肾病', 'ckd', 'egfr'))
+    if not renal_mention:
+        return None
+    refs = [item for item in SAFETY['references'] if any(term in text for term in item['terms'])
+            or item['id'] in ('liquorice-medsafe', 'ukka-dialysate')]
+    return {'version': SAFETY['version'], 'selection': 'lexical_recall_not_diagnosis',
+            'boundary': SAFETY['scope'] + '；仅术语命中不证明相关疾病或药物当前成立。',
+            'references': refs,
+            'treatment_boundary': '若证实存在透析/严重肾病且合并多药、抗凝或近期电解质问题，'
+                '先在本轮方案中完成现有药物风险核对；关键资料不全时给有条件的治法和候选，'
+                '不套普通成人方药剂量，不列新增个体中药组成剂量与固定疗程。'
+                '不能用一个血钾门槛、简单减量或错开服药替代核对。仍提供有依据的诊断鉴别、可执行康养和下一步治疗路径。'}
+
+
 def consultation_policy(branch, care, *, task='conversation'):
     cutoff = care.get('adopted_plan_at') or 0
     turns = [item for item in branch if item.get('role') == 'user' and (item.get('timestamp') or 0) >= cutoff]
@@ -138,5 +161,6 @@ def consultation_policy(branch, care, *, task='conversation'):
             'mode': mode, 'reply_intent': intent, 'screening_status': screening,'task_scope':task,
             'screening_original_report': screening_original,
             'screening_observation_date': (observation_date(risk).isoformat() if observation_date(risk) else None),
+            'safety_reference_context': safety_reference_context(intake, branch),
             'temporal_evidence': temporal_evidence(intake, today),
             'assessment_date': today.isoformat(), 'age_years_from_reported_solar_birth': age}
