@@ -42,6 +42,9 @@ class SourceReadingTest(unittest.IsolatedAsyncioTestCase):
             reused = await reading.read_long_source(item, scope=SCOPE, model='m', read=read, root=folder)
             self.assertEqual(len(captured), count)
             self.assertEqual(reused['attempted_pages'], 0)
+            with patch.object(reading, 'INSTRUCTIONS', reading.INSTRUCTIONS + ' 更新读取规则。'):
+                refreshed = await reading.read_long_source(item, scope=SCOPE, model='m', read=read, root=folder)
+                self.assertEqual(refreshed['cached_pages'], 0)
             changed = {**item, 'content': {'text': item['content']['text'] + '更正：值为6.1 mmol/L'}}
             revised = await reading.read_long_source(changed, scope=SCOPE, model='m', read=read, root=folder)
             self.assertEqual(revised['cached_pages'], 0)

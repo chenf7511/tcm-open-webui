@@ -74,7 +74,8 @@ def reading_decision(source, *, trigger=None, meter=None):
 async def read_long_source(item, *, scope, model, read, root, page_size=12000, max_calls=24):
     original = canonical(item['content'])
     checksum = digest(item['content'])
-    binding = {'policy': VERSION, 'hospital': scope['hospital_id'], 'resident': scope['resident_id'],
+    binding = {'policy': VERSION, 'instructions_sha256': digest(INSTRUCTIONS),
+               'hospital': scope['hospital_id'], 'resident': scope['resident_id'],
                'model': model, 'archive': item['archive_id'], 'ref': item['ref'],
                'original_sha256': checksum, 'page_size': page_size}
     path = cache_path(root, scope, digest(binding))

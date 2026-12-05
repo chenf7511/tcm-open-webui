@@ -410,7 +410,7 @@ async def archive_attachment_context(resident,user_id,budget=24000):
         budget-=length
         items.append({'id':file.id,'name':file.filename,'text':content[:length],'excerpt':length<len(content),
             'source':'linked_original_extraction_not_newly_confirmed_fact','updated_at':file.updated_at,
-            'original_bytes_sha256':(file.meta or {}).get('file_hash'),
+            **({'original_bytes_sha256':(file.meta or {}).get('file_hash')} if complete_reading else {}),
             'processing_status':(file.data or {}).get('status'),'original_content_type':(file.meta or {}).get('content_type')})
     return {'items':items,'omitted_file_ids':omitted,'boundary':'提取文本不是已查看原始图片的证明，原始核实状态保留；未载入内容不能声称已参与判断。'}
 
