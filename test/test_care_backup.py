@@ -47,5 +47,17 @@ class IndependentBackupTest(unittest.TestCase):
             self.assertTrue(previous.is_dir());self.assertFalse((previous.parent/'20261205T120000Z').exists())
             self.assertTrue((previous.parent/'20261205T120000Z.partial/webui.db').is_file())
 
+    def test_verified_source_packages_are_backed_up_but_partial_packages_are_not(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);(root/'data').mkdir()
+            with backup.closing(sqlite3.connect(root/'data/webui.db')) as db:db.execute('CREATE TABLE proof(value)');db.commit()
+            archive=root/'source-archives/20261204T120000Z';archive.mkdir(parents=True)
+            (archive/'manifest.json').write_text('{"status":"verified","unique_blobs":1}');(archive/'inventory.sqlite').write_text('synthetic inventory');(archive/'blob').write_bytes(b'original source')
+            partial=archive.parent/'20261205T110000Z.partial';partial.mkdir();(partial/'secret').write_text('incomplete')
+            with patch.object(backup.time,'strftime',return_value='20261205T120000Z'):backup.backup(root,dump_vector=False)
+            saved=root/'backups/daily/20261205T120000Z/source-archives'
+            self.assertEqual((saved/archive.name/'blob').read_bytes(),b'original source')
+            self.assertFalse((saved/partial.name).exists())
+
 
 if __name__=='__main__':unittest.main()

@@ -67,7 +67,17 @@ def backup(root,*,dump_vector=True,retention=14):
         if source.is_symlink():raise ValueError('Unexpected clinical storage symlink')
         if source.is_dir():counts[name]=immutable_tree(source,stage/name)
     verified=verify_referenced_originals(stage)
-    for name in ('env','native-phone.env','release.json'):
+    # Immutable early-source packages are outside the application data mount.
+    source_archives=root/'source-archives'
+    if source_archives.is_symlink():raise ValueError('Unexpected source archive symlink')
+    if source_archives.is_dir():
+        for batch in source_archives.iterdir():
+            if re.fullmatch(r'\d{8}T\d{6}Z',batch.name) and batch.is_dir() and not batch.is_symlink():
+                manifest=json.loads((batch/'manifest.json').read_text())
+                assert manifest['status']=='verified','Unverified source batch'
+                counts['source-archives/'+batch.name]=immutable_tree(batch,stage/'source-archives'/batch.name)
+                assert counts['source-archives/'+batch.name]==manifest['unique_blobs']+2,'Source package file inventory is incomplete'
+    for name in ('env','native-phone.env','release.json','source-preservation-report.json'):
         if (root/name).is_file():shutil.copyfile(root/name,stage/name);(stage/name).chmod(0o600)
     if dump_vector:
         values=dict(line.split('=',1) for line in (root/'env').read_text().splitlines() if '=' in line and not line.startswith('#'))
