@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 岐元独立平台 2026.12.05.2 - 2026-12-05
+
+- 手机号登录、专业账号申请与审核由新平台独立提供，沿用确证的原账号身份及机构权限。
+- 超级管理员可查看尚未确认机构归属的受限历史存档；专业人员可在机构内读取迁入的专业知识原文。
+- 医院资料迁移保留原诊断、康养及治疗辅助版本，并保护新平台人工修改、已采用方案及附件历史文字。
+- 独立发布、兼容回退与每日备份不再调用旧系统；备份完成前核对快照引用原件，缺件不会标为成功。
+
 ## 岐元历史内容阅读 2026.12.05.1 - 2026-12-05
 
 - 康养与治疗辅助卡片优先预览原安排及项目；原记录暂缓干预、需补资料或未建议新增干预的结论单独显示，不再以诊断依据代替方案摘要。

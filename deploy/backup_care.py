@@ -6,7 +6,7 @@ Diagnostics keep their own live retention. No automatic restore is provided.
 """
 import argparse,json,os,re,shutil,sqlite3,subprocess,time
 from contextlib import closing
-from pathlib import Path
+from pathlib import Path,PurePosixPath
 ROOT=Path('/root/customer-care-preview')
 
 
@@ -27,6 +27,33 @@ def sqlite_snapshot(source,target):
     target.chmod(0o600)
 
 
+def verify_referenced_originals(stage):
+    """Validate against the frozen DB, not the concurrently changing directory.
+
+    A delete between the SQLite snapshot and os.walk must fail this batch;
+    otherwise a successful manifest could refer to an original never linked.
+    """
+    required=[]
+    with closing(sqlite3.connect((stage/'webui.db').resolve().as_uri()+'?mode=ro',uri=True)) as db:
+        tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'file' in tables:
+            prefix=PurePosixPath('/app/backend/data')
+            for (raw,) in db.execute("SELECT path FROM file WHERE path IS NOT NULL AND path!=''"):
+                path=PurePosixPath(raw)
+                if not path.is_relative_to(prefix) or '..' in path.parts:raise ValueError('Unsupported original storage path')
+                relative=path.relative_to(prefix)
+                if not relative.parts or relative.parts[0]!='uploads':raise ValueError('Unexpected original storage scope')
+                required.append(stage.joinpath(*relative.parts))
+        if 'care_legacy_revision' in tables:
+            for (raw,) in db.execute('SELECT raw_file FROM care_legacy_revision'):
+                relative=PurePosixPath(raw)
+                if relative.is_absolute() or '..' in relative.parts:raise ValueError('Unexpected source version path')
+                required.append((stage/'care_legacy_sources').joinpath(*relative.parts))
+    missing=sum(not p.is_file() or p.is_symlink() for p in required)
+    if missing:raise ValueError('Backup is incomplete: '+str(missing)+' referenced originals missing')
+    return len(required)
+
+
 def backup(root,*,dump_vector=True,retention=14):
     assert retention>=1,'Keep at least one completed snapshot'
     data=root/'data';assert (data/'webui.db').is_file()
@@ -39,6 +66,7 @@ def backup(root,*,dump_vector=True,retention=14):
         source=data/name
         if source.is_symlink():raise ValueError('Unexpected clinical storage symlink')
         if source.is_dir():counts[name]=immutable_tree(source,stage/name)
+    verified=verify_referenced_originals(stage)
     for name in ('env','native-phone.env','release.json'):
         if (root/name).is_file():shutil.copyfile(root/name,stage/name);(stage/name).chmod(0o600)
     if dump_vector:
@@ -49,7 +77,7 @@ def backup(root,*,dump_vector=True,retention=14):
             result=subprocess.run(['docker','exec','hospital-eval-pgvector','pg_dump','-U','evaluation','-Fc','--no-owner','--no-acl','customer_care_preview'],stdout=output,stderr=error)
         for file in (stage/'care-vector.dump',stage/'vector-backup.log'):file.chmod(0o600)
         assert result.returncode==0,'Own vector database backup failed; inspect private diagnostic'
-    manifest={'created_at_utc':stamp,'sqlite_quick_check':'ok','original_links':counts,'vector_dump':dump_vector,
+    manifest={'created_at_utc':stamp,'sqlite_quick_check':'ok','original_links':counts,'verified_required_originals':verified,'vector_dump':dump_vector,
         'cross_database_transaction':False,'diagnostics_store':'live_store_with_own_retention','retention_snapshots':retention}
     (stage/'manifest.json').write_text(json.dumps(manifest,indent=2));(stage/'manifest.json').chmod(0o600)
     final=daily/stamp;stage.rename(final)

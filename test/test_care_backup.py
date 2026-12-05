@@ -33,5 +33,19 @@ class IndependentBackupTest(unittest.TestCase):
                 with patch.object(backup.time,'strftime',return_value=stamp):backup.backup(root,dump_vector=False,retention=1)
             self.assertTrue(unrelated.is_dir());self.assertFalse((daily/'20261204T120000Z').exists())
 
+    def test_delete_after_database_snapshot_never_completes_or_prunes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);data=root/'data';(data/'uploads').mkdir(parents=True)
+            original=data/'uploads/original';original.write_bytes(b'original')
+            with backup.closing(sqlite3.connect(data/'webui.db')) as db:
+                db.execute('CREATE TABLE file(path)');db.execute("INSERT INTO file VALUES('/app/backend/data/uploads/original')");db.commit()
+            previous=root/'backups/daily/20261204T120000Z';previous.mkdir(parents=True);(previous/'manifest.json').write_text('{}')
+            snapshot=backup.sqlite_snapshot
+            def concurrent_delete(source,target):snapshot(source,target);original.unlink()
+            with patch.object(backup,'sqlite_snapshot',side_effect=concurrent_delete),patch.object(backup.time,'strftime',return_value='20261205T120000Z'):
+                with self.assertRaisesRegex(ValueError,'referenced originals missing'):backup.backup(root,dump_vector=False,retention=1)
+            self.assertTrue(previous.is_dir());self.assertFalse((previous.parent/'20261205T120000Z').exists())
+            self.assertTrue((previous.parent/'20261205T120000Z.partial/webui.db').is_file())
+
 
 if __name__=='__main__':unittest.main()
