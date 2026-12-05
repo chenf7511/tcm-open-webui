@@ -56,7 +56,8 @@ def call(messages):
                'temperature': 0, 'messages': messages}
     started = time.monotonic()
     call_id = str(uuid4())
-    log_call({'id': call_id, 'state': 'requested', 'payload': payload, 'usage_class': 'development_test'})
+    log_call({'id': call_id, 'state': 'requested', 'timestamp_unix': time.time(),
+              'payload': payload, 'usage_class': 'development_test'})
     command = 'docker exec -i customer-care-preview python -c ' + shlex.quote(REMOTE)
     result = subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8',
         'root@39.96.116.122', command], input=json.dumps(payload, ensure_ascii=False),
@@ -65,6 +66,7 @@ def call(messages):
         log_call({'id': call_id, 'state': 'failed', 'exit_code': result.returncode, 'usage': None})
         raise RuntimeError('Synthetic provider test failed; exit=' + str(result.returncode))
     response = json.loads(result.stdout)
+    response['call_id'] = call_id
     response['including_transport_seconds'] = time.monotonic() - started
     log_call({'id': call_id, 'state': 'completed', **response})
     return response
