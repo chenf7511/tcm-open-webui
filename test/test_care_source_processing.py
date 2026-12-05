@@ -1,0 +1,101 @@
+import copy
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from open_webui.utils.care_context import canonical, digest
+from open_webui.utils import care_source_processing as reading
+from open_webui.utils.care_context_budget import active
+
+
+SCOPE = {'hospital_id': 'hospital-A', 'resident_id': '00000000-0000-4000-8000-000000000001', 'source_version': 'v1'}
+
+
+class SourceReadingTest(unittest.IsolatedAsyncioTestCase):
+    async def test_lossless_pages_cache_resume_and_changed_source(self):
+        item = {'archive_id': 'archive-A', 'ref': 'document:doc-A',
+                'content': {'text': '2026-11-16 5.5 mmol/L；原草稿撤回；过敏史未知。' * 1200}}
+        captured = []
+        async def read(page, provenance):
+            captured.append((page, provenance))
+            return {'text': '仅为派生资料：日期、数值和未知原话待回查。', 'finish_reason': 'stop', 'usage': {'prompt_tokens': 12}}
+        with tempfile.TemporaryDirectory() as folder:
+            partial = await reading.read_long_source(item, scope=SCOPE, model='m', read=read, root=folder, max_calls=2)
+            self.assertFalse(partial['all_original_pages_processed'])
+            self.assertEqual(partial['processed_pages'], 2)
+            complete = await reading.read_long_source(item, scope=SCOPE, model='m', read=read, root=folder)
+            self.assertTrue(complete['all_original_pages_processed'])
+            self.assertEqual(complete['cached_pages'], 2)
+            self.assertEqual(''.join(page for page, _ in captured), canonical(item['content']))
+            count = len(captured)
+            reused = await reading.read_long_source(item, scope=SCOPE, model='m', read=read, root=folder)
+            self.assertEqual(len(captured), count)
+            self.assertEqual(reused['attempted_pages'], 0)
+            changed = {**item, 'content': {'text': item['content']['text'] + '更正：值为6.1 mmol/L'}}
+            revised = await reading.read_long_source(changed, scope=SCOPE, model='m', read=read, root=folder)
+            self.assertEqual(revised['cached_pages'], 0)
+            self.assertNotEqual(revised['original_sha256'], complete['original_sha256'])
+
+    async def test_empty_truncated_and_failed_reads_are_not_complete_or_cached(self):
+        item = {'archive_id': 'a', 'ref': 'document:d', 'content': '合成内容' * 5000}
+        with tempfile.TemporaryDirectory() as folder:
+            for finish, text in [('length', '截断内容'), ('stop', '')]:
+                async def read(page, provenance):
+                    return {'text': text, 'finish_reason': finish}
+                result = await reading.read_long_source(item, scope=SCOPE, model='m', read=read, root=folder)
+                self.assertEqual(result['processed_pages'], 0)
+                self.assertFalse(result['all_original_pages_processed'])
+                self.assertEqual(result['attempted_pages'], 1)
+                self.assertTrue(result['read_error'])
+                self.assertEqual(list(Path(folder).rglob('*.json')), [])
+
+    async def test_cache_is_bound_to_tenant_model_and_all_preceding_pages(self):
+        item = {'archive_id': 'a', 'ref': 'document:d', 'content': '合成内容' * 5000}
+        async def read(page, provenance):
+            return {'text': '合成索引', 'finish_reason': 'stop'}
+        with tempfile.TemporaryDirectory() as folder:
+            first = await reading.read_long_source(item, scope=SCOPE, model='m', read=read, root=folder)
+            for scope, model in [({**SCOPE, 'hospital_id': 'hospital-B'}, 'm'), (SCOPE, 'other-model')]:
+                result = await reading.read_long_source(item, scope=scope, model=model, read=read, root=folder)
+                self.assertEqual(result['cached_pages'], 0)
+            path = next(p for p in Path(folder).rglob('*.json') if json.loads(p.read_text(encoding='utf-8'))['binding']['model'] == 'other-model')
+            cached = json.loads(path.read_text(encoding='utf-8'))
+            cached['notes'][0]['text'] = '伪造已读摘要'
+            path.write_text(json.dumps(cached), encoding='utf-8')
+            result = await reading.read_long_source(item, scope=SCOPE, model='other-model', read=read, root=folder)
+            self.assertEqual(result['cached_pages'], 0)
+
+    async def test_envelope_never_labels_notes_as_full_original_and_global_call_limit(self):
+        item = {'archive_id': 'a', 'ref': 'document:d', 'content': '合成内容' * 5000}
+        envelope = {'sources': [item, {**item, 'ref': 'document:d2'}],
+                    'catalog': [{'archive_id': 'a', 'ref': ref, 'coverage': 'full_original'} for ref in ('document:d', 'document:d2')],
+                    'coverage_summary': {'source_snapshot_sha256': 'original-hash'}}
+        original = copy.deepcopy(envelope)
+        calls = []
+        async def read(page, provenance):
+            calls.append(page)
+            raise RuntimeError('synthetic failure')
+        with tempfile.TemporaryDirectory() as folder:
+            result, reports = await reading.process_sources({'legacy_sources': [envelope]}, scope=SCOPE,
+                model='m', read=read, root=folder, threshold=1, max_calls=1)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(envelope, original)
+        updated = result['legacy_sources'][0]
+        self.assertEqual(updated['coverage_summary']['full_sources'], 0)
+        self.assertFalse(updated['coverage_summary']['all_catalog_sources_loaded'])
+        self.assertFalse(updated['coverage_summary']['all_catalog_originals_in_final_request'])
+        self.assertEqual({e['coverage'] for e in updated['catalog']}, {'derived_pages_partial'})
+
+    def test_pilot_allowlist_and_rollback_disable_other_hospitals(self):
+        metadata = {'care_budget_scope': SCOPE}
+        with patch.dict('os.environ', {'CARE_CONTEXT_BUDGET_POLICY': 'v1', 'CARE_CONTEXT_HOSPITAL_IDS': 'hospital-A'}):
+            self.assertTrue(active(metadata))
+            self.assertFalse(active({'care_budget_scope': {**SCOPE, 'hospital_id': 'hospital-B'}}))
+        with patch.dict('os.environ', {'CARE_CONTEXT_BUDGET_POLICY': ''}):
+            self.assertFalse(active(metadata))
+
+
+if __name__ == '__main__':
+    unittest.main()

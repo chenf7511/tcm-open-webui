@@ -282,7 +282,8 @@ async def process_file_cleanup(*, request_id=None, limit=5):
     async with get_async_db() as db:
         deleted_groups = (await db.scalars(select(PurgeReceipt.record_ids))).all()
     from open_webui.utils.care_legacy import raw_root
-    roots = [snapshot_root().resolve(), raw_root().resolve()]
+    from open_webui.utils.care_source_processing import cache_root
+    roots = [snapshot_root().resolve(), raw_root().resolve(), cache_root().resolve()]
     for identifiers in deleted_groups:
         for resident_id in identifiers:
             if str(UUID(resident_id)) != resident_id:

@@ -122,8 +122,8 @@ async def get_resident_context(chat_id: str, user_id: str, diagnostics: dict | N
     if diagnostics is not None:
         diagnostics['care_master_prompt'] = master_evidence('conversation')
         diagnostics['care_conversation_policy'] = context['conversation_policy']
-        from open_webui.utils.care_context_budget import enabled, clinical_scope
-        if enabled():
+        from open_webui.utils.care_context_budget import enabled, clinical_scope, scope_allowed
+        if enabled() and scope_allowed(resident.group_id):
             care = context['care']
             diagnostics['care_budget_scope'] = clinical_scope(resident.group_id, resident.id,
                 summary=resident.summary, revision=resident.revision, intake=care['reported_intake'],

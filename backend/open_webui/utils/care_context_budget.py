@@ -37,9 +37,16 @@ def enabled():
     return os.getenv('CARE_CONTEXT_BUDGET_POLICY', '').strip() == 'v1'
 
 
+def scope_allowed(hospital_id):
+    """An explicit allowlist isolates the pilot; unset keeps existing QA behavior."""
+    value = os.getenv('CARE_CONTEXT_HOSPITAL_IDS', '').strip()
+    return bool(hospital_id) and (not value or hospital_id in {part.strip() for part in value.split(',') if part.strip()})
+
+
 def active(metadata):
     scope = (metadata or {}).get('care_budget_scope')
-    return enabled() and isinstance(scope, dict) and all(scope.get(k) for k in ('hospital_id', 'resident_id', 'source_version'))
+    return (enabled() and isinstance(scope, dict) and scope_allowed(scope.get('hospital_id'))
+            and all(scope.get(k) for k in ('hospital_id', 'resident_id', 'source_version')))
 
 
 def clinical_scope(hospital_id, resident_id, *, summary, revision, intake, notes, plan, feedback,

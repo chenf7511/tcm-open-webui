@@ -3099,6 +3099,8 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     form_data = normalize_messages_for_model(form_data)
 
     if resident_context:
+        from open_webui.utils.care_source_processing import prepare_source_context
+        await prepare_source_context(request, form_data, metadata, user)
         from open_webui.utils.care_context_budget import prepare_history_budget
         prepare_history_budget(form_data, metadata)
 
@@ -3177,6 +3179,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             'context_source_version': (metadata.get('care_budget_scope') or {}).get('source_version'),
             'summary_attempt_error': metadata.get('care_compaction_error'),
             'preserved_evidence_over_budget': metadata.get('care_preserved_evidence_over_budget', False),
+            'source_processing': metadata.get('care_source_processing'),
         }
         await event(metadata, 'context.prepared', {'messages': form_data.get('messages', [])},
                     inventory=metadata['care_context_inventory'])

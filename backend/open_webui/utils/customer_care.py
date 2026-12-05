@@ -365,8 +365,8 @@ async def source_snapshot(resident, user_id):
     from open_webui.utils.care_legacy import legacy_context
     source['legacy_sources'] = await legacy_context(resident.id)
     source['attachment_excerpts'] = (await archive_attachment_context(resident,user_id))['items']
-    from open_webui.utils.care_context_budget import enabled as budget_enabled, clinical_scope, clinical_history_view
-    if budget_enabled():
+    from open_webui.utils.care_context_budget import enabled as budget_enabled, clinical_scope, clinical_history_view, scope_allowed
+    if budget_enabled() and scope_allowed(resident.group_id):
         # Use the same facts/version key as ordinary shared chat; avoid a second
         # independently clipped history for guidance, intake and plan generation.
         source['context_scope'] = clinical_scope(resident.group_id, resident.id,
@@ -479,8 +479,8 @@ async def generate_document(request, document_id, user):
         if kind == 'guidance' and not source['recent_conversation'] and not source['active_plan']:
             prompt += '当前是初次了解情况，尚无历史会话或采用的方案。直接围绕已报告的目标补问。'
         from open_webui.utils.care_context import manifest_from_envelope
-        from open_webui.utils.care_context_budget import enabled as budget_enabled
-        result = await generate_chat_completion(request, {
+        from open_webui.utils.care_context_budget import enabled as budget_enabled, scope_allowed
+        payload = {
             'model': workspace_model(), 'stream': False, 'max_tokens': 24000 if kind == 'wellness' else 12000,
             'messages': [
                 {'role': 'system', 'content': prompt},
@@ -489,7 +489,7 @@ async def generate_document(request, document_id, user):
             'metadata': {'task': 'customer_care_' + kind, 'chat_id': resident.chat_id,
                          'care_document_id': document_id,
                          **({'care_budget_scope': source.get('context_scope') or {'hospital_id': resident.group_id,
-                             'resident_id': resident_id, 'source_version': digest(source)}} if budget_enabled() else {}),
+                             'resident_id': resident_id, 'source_version': digest(source)}} if budget_enabled() and scope_allowed(resident.group_id) else {}),
                          'care_context_inventory': {'methodology_injected': True,
                              'legacy_source_context': [manifest_from_envelope(item) for item in source.get('legacy_sources', [])
                                                       if isinstance(item, dict) and item.get('coverage_summary')],
@@ -498,7 +498,10 @@ async def generate_document(request, document_id, user):
                              'source_snapshot_sha256': digest(source),
                              'attachment_excerpts': [{'id': f['id'], 'excerpt': f['excerpt'], 'characters': len(f['text'])}
                                                      for f in source.get('attachment_excerpts', [])]}},
-        }, user=user)
+        }
+        from open_webui.utils.care_source_processing import prepare_source_context
+        await prepare_source_context(request, payload, payload['metadata'], user)
+        result = await generate_chat_completion(request, payload, user=user)
         raw_result = result if isinstance(result, dict) else None
         if not isinstance(result, dict):
             raise ValueError('模型未返回完整正文')
