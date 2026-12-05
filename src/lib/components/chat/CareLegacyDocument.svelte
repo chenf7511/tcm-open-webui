@@ -1,11 +1,23 @@
 <script lang="ts">
 	import Markdown from '$lib/components/chat/Messages/Markdown.svelte';
+	import {
+		careResult,
+		readableValue,
+		readingItemTitle,
+		technicalField,
+		referenceOnly
+	} from '$lib/utils/careLegacyCards';
 	export let value: any;
 	export let label = '';
 	export let navigation = false;
-	let selectedSection = '__overview';
+	export let kind = '';
+	export let fieldKey = '';
+	let selectedSection = '__default';
 	let selectedItem = 0;
 	const names: Record<string, string> = {
+		__care_basis: '原记录的目标与依据',
+		amount: '数值',
+		detail: '补充说明',
 		clinical_summary: '诊疗概要',
 		clinical_diagnosis: '诊断分析',
 		current_pathogenesis_text: '当前病机',
@@ -144,29 +156,45 @@
 		!(Array.isArray(item) && !item.length) &&
 		!(typeof item === 'object' && !Object.keys(item).length);
 	const container = (item: any) => item !== null && typeof item === 'object';
-	const itemTitle = (item: any, index: number) =>
-		item?.title || item?.name || item?.name_or_strategy || item?.id || `第 ${index + 1} 项`;
+	const itemTitle = readingItemTitle;
+	const fieldName = (key: string) =>
+		names[key] ?? (/[\u3400-\u9fff]/.test(key) ? key : '其他原记录字段');
 	$: entries = (
 		Array.isArray(value)
 			? value.map((item, index) => [String(index), item])
 			: value && typeof value === 'object'
-				? Object.entries(value).filter(([key]) => !['format', 'mode'].includes(key))
+				? Object.entries(value).filter(([key]) => !technicalField(key))
 				: []
 	) as [string, any][];
-	$: filled = entries.filter(([, item]) => present(item));
+	$: care = navigation ? careResult(value, kind) : null;
+	$: readingEntries = care
+		? ([
+				['actions', value.actions],
+				[
+					'__care_basis',
+					{ title: value.title, goal: value.goal, overall_strategy: value.overall_strategy }
+				],
+				...entries.filter(
+					([key]) => !['actions', 'title', 'goal', 'overall_strategy', 'outcome'].includes(key)
+				)
+			] as [string, any][])
+		: entries;
+	$: filled = readingEntries.filter(([, item]) => present(item));
 	$: narrative = value?.format === 'narrative' && typeof value.summary === 'string';
 	$: chapters = filled.filter(
 		([, item]) => container(item) || (typeof item === 'string' && item.length > 1000)
 	);
 	$: overview = filled.filter(([key]) => !chapters.some(([chapter]) => chapter === key));
 	$: activeSection =
-		selectedSection === '__overview' && overview.length
-			? '__overview'
-			: chapters.some(([key]) => key === selectedSection)
-				? selectedSection
-				: overview.length
-					? '__overview'
-					: chapters[0]?.[0];
+		care && selectedSection === '__default' && chapters.some(([key]) => key === 'actions')
+			? 'actions'
+			: selectedSection === '__overview' && overview.length
+				? '__overview'
+				: chapters.some(([key]) => key === selectedSection)
+					? selectedSection
+					: overview.length
+						? '__overview'
+						: chapters[0]?.[0];
 	$: sectionValue =
 		activeSection === '__overview'
 			? Object.fromEntries(overview)
@@ -183,28 +211,38 @@
 </script>
 
 {#if navigation && !narrative && value && typeof value === 'object' && !Array.isArray(value)}
-	<div class="document-layout">
-		<nav aria-label="内容章节">
-			{#if overview.length}<button
-					type="button"
-					aria-pressed={activeSection === '__overview'}
-					class:chosen={activeSection === '__overview'}
-					on:click={() => (selectedSection = '__overview')}>内容概览</button
-				>{/if}
-			{#each chapters as [key]}
-				<button
-					type="button"
-					aria-pressed={activeSection === key}
-					class:chosen={activeSection === key}
-					on:click={() => (selectedSection = key)}>{names[key] ?? key}</button
-				>
-			{/each}
-		</nav>
-		<div class="chapter-body">
-			<h3>
-				{activeSection === '__overview' ? '内容概览' : (names[activeSection] ?? activeSection)}
-			</h3>
-			{#key activeSection}<svelte:self value={sectionValue} navigation={false} />{/key}
+	<div class="document-wrapper">
+		{#if care}<div class="care-conclusion" aria-label="原方案结论">
+				<strong>{care.label}</strong>
+				<p>{care.notice}</p>
+			</div>{/if}
+		<div class="document-layout">
+			<nav aria-label="内容章节">
+				{#if overview.length}<button
+						type="button"
+						aria-pressed={activeSection === '__overview'}
+						class:chosen={activeSection === '__overview'}
+						on:click={() => (selectedSection = '__overview')}>内容概览</button
+					>{/if}
+				{#each chapters as [key]}
+					<button
+						type="button"
+						aria-pressed={activeSection === key}
+						class:chosen={activeSection === key}
+						on:click={() => (selectedSection = key)}>{fieldName(key)}</button
+					>
+				{/each}
+			</nav>
+			<div class="chapter-body">
+				<h3>
+					{activeSection === '__overview' ? '内容概览' : fieldName(activeSection)}
+				</h3>
+				{#key activeSection}<svelte:self
+						value={sectionValue}
+						fieldKey={activeSection}
+						navigation={false}
+					/>{/key}
+			</div>
 		</div>
 	</div>
 {:else if narrative}
@@ -218,6 +256,11 @@
 			editCodeBlock={false}
 		/>
 	</div>
+{:else if referenceOnly(value)}
+	{#if label}<strong class="section-label">{label}</strong>{/if}
+	<p class="reference-note">
+		原记录关联了{Array.isArray(value) ? value.length : 1}条资料引用，编号与版本可在来源页查看。
+	</p>
 {:else if value !== null && typeof value === 'object'}
 	{#if label}<strong class="section-label">{label}</strong>{/if}
 	{#if objectList}
@@ -238,8 +281,8 @@
 	{:else if compact}
 		<dl class="compact-fields">
 			{#each filled as [key, item]}<div>
-					<dt>{names[key] ?? key}</dt>
-					<dd>{String(item)}</dd>
+					<dt>{fieldName(key)}</dt>
+					<dd>{readableValue(item, key)}</dd>
 				</div>{/each}
 		</dl>
 	{:else}
@@ -248,7 +291,8 @@
 				<section class="field" class:wide={container(item) || String(item).length > 140}>
 					<svelte:self
 						value={item}
-						label={Array.isArray(value) ? '' : (names[key] ?? key)}
+						label={Array.isArray(value) ? '' : fieldName(key)}
+						fieldKey={Array.isArray(value) ? fieldKey : key}
 						navigation={false}
 					/>
 				</section>
@@ -259,7 +303,7 @@
 	{#if label}<strong class="section-label">{label}</strong>{/if}
 	<div class="reading-text prose dark:prose-invert max-w-none" class:scrolling={navigation}>
 		<Markdown
-			content={String(value)}
+			content={readableValue(value, fieldKey)}
 			verbatim={true}
 			allowHtml={false}
 			allowRemoteContent={false}
@@ -270,11 +314,44 @@
 {/if}
 
 <style>
+	.document-wrapper {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		min-height: 0;
+	}
+	.care-conclusion {
+		flex-shrink: 0;
+		padding: 0.8rem 1rem;
+		margin-bottom: 1rem;
+		background: #f5f5eb;
+		border: 1px solid #e5e6d7;
+		border-radius: 0.7rem;
+		font-size: 0.85rem;
+		line-height: 1.7;
+		color: #5e684c;
+	}
+	.care-conclusion p {
+		margin: 0.3rem 0 0;
+	}
+	.reference-note {
+		font-size: 0.85rem;
+		line-height: 1.7;
+		color: #667b70;
+	}
+	:global(.dark) .care-conclusion {
+		background: #353a28;
+		color: #e0e5c9;
+		border-color: #566142;
+	}
+	:global(.dark) .reference-note {
+		color: #adc1b4;
+	}
 	.document-layout {
 		display: grid;
 		grid-template-columns: 11rem minmax(0, 1fr);
 		gap: 1.3rem;
-		height: 100%;
+		flex: 1;
 		min-height: 0;
 	}
 	nav {

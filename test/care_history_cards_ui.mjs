@@ -58,6 +58,41 @@ try {
 		);
 		await picker.selectOption(value);
 	}
+	const reader = page.getByRole('dialog', { name: '历史结果阅读' });
+	const card = (title) =>
+		history.locator('.history-card').filter({
+			has: page.getByRole('heading', { name: title, exact: true })
+		});
+	await visit(1);
+	const heldWellness = card('康养方案');
+	assert((await heldWellness.textContent()).includes('原结果：暂缓康养干预'));
+	assert((await heldWellness.locator('.excerpt').textContent()).includes('合成资料核实安排'));
+	assert(!(await heldWellness.locator('.excerpt').textContent()).includes('合成诊断依据'));
+	await heldWellness.getByRole('button', { name: '查看完整内容' }).click();
+	await reader.getByText('原检查执行内容', { exact: true }).waitFor();
+	await reader
+		.getByText('原记录仅列观察、检查和转诊安排，未列出具体康养干预项目。', { exact: true })
+		.waitFor();
+	await reader.getByText('不适用', { exact: true }).waitFor();
+	assert(!/safety_hold|not_applicable|synthetic-check/.test(await reader.innerText()));
+	await reader.getByRole('button', { name: '来源与原始内容', exact: true }).click();
+	assert((await reader.locator('pre').textContent()).includes('safety_hold'));
+	assert((await reader.locator('pre').textContent()).includes('synthetic-check'));
+	await reader.getByRole('button', { name: '关闭历史结果', exact: true }).click();
+	await card('治疗辅助').getByRole('button', { name: '查看完整内容' }).click();
+	await reader.getByText('原结果：暂缓治疗干预', { exact: true }).waitFor();
+	await reader.getByText('原协作执行内容', { exact: true }).waitFor();
+	assert(!(await reader.innerText()).includes('原检查执行内容'));
+	await reader.getByRole('button', { name: '关闭历史结果', exact: true }).click();
+	await card('中西医诊断').getByRole('button', { name: '查看完整内容' }).click();
+	await reader.getByRole('button', { name: '辨证维度', exact: true }).click();
+	await reader.getByRole('button', { name: '八纲辨证', exact: true }).waitFor();
+	await reader.getByText('本轮相关', { exact: true }).waitFor();
+	assert(!/eight_principles|synthetic-evidence|conflict/.test(await reader.innerText()));
+	await reader.getByRole('button', { name: '问题分析', exact: true }).click();
+	await reader.getByText('其他疾病的可能', { exact: true }).waitFor();
+	await reader.getByText('资料不足', { exact: true }).waitFor();
+	await reader.getByRole('button', { name: '关闭历史结果', exact: true }).click();
 	await visit(2);
 	const wellness = history
 		.locator('.history-card')
@@ -68,8 +103,20 @@ try {
 		).startsWith('原版本 3')
 	);
 	await wellness.getByRole('button', { name: '查看完整内容' }).click();
-	const reader = page.getByRole('dialog', { name: '历史结果阅读' });
-	await reader.getByText('原目标', { exact: true }).waitFor();
+	await reader.getByText('原执行内容甲', { exact: true }).waitFor();
+	await reader.getByText('数值', { exact: true }).waitFor();
+	await reader.getByText('原补充说明', { exact: true }).waitFor();
+	await reader.getByText('已明确', { exact: true }).waitFor();
+	await reader.getByRole('button', { name: '内容概览', exact: true }).click();
+	await reader
+		.getByText('原安全目标独立保存，不可因默认项目页而无法查看。', { exact: true })
+		.waitFor();
+	await reader.getByRole('button', { name: '具体项目', exact: true }).click();
+	assert(
+		!/specified|not_applicable|diet_nutrition|synthetic-wellness-action/.test(
+			await reader.innerText()
+		)
+	);
 	if (fixture) {
 		await reader.getByRole('button', { name: '关闭历史结果', exact: true }).focus();
 		await page.keyboard.press('Shift+Tab');
@@ -90,6 +137,7 @@ try {
 			(el) => [...el.options].find((option) => option.textContent.startsWith('原版本 1')).value
 		);
 	await reader.getByLabel('阅读版本').selectOption(oldVersion);
+	await reader.getByRole('button', { name: '原记录的目标与依据', exact: true }).click();
 	await reader.getByText('合成康养版本1', { exact: true }).waitFor();
 	await reader.getByRole('button', { name: '来源与原始内容', exact: true }).click();
 	assert((await reader.locator('pre').textContent()).includes('原执行内容甲'));
@@ -100,6 +148,13 @@ try {
 			await wellness.locator('select').evaluate((el) => el.selectedOptions[0].textContent)
 		).startsWith('原版本 1')
 	);
+	await card('治疗辅助').getByRole('button', { name: '查看完整内容' }).click();
+	await reader.getByText('原治疗辅助执行说明，仅用于界面测试。', { exact: true }).waitFor();
+	await reader.getByText('中药方药', { exact: true }).waitFor();
+	await reader.getByText('每剂', { exact: true }).waitFor();
+	await reader.getByText('0', { exact: true }).waitFor();
+	await reader.getByText('g', { exact: true }).waitFor();
+	await reader.getByRole('button', { name: '关闭历史结果', exact: true }).click();
 	await visit(3);
 	await history
 		.locator('.history-card')
@@ -131,7 +186,7 @@ try {
 	assert.equal(generationCalls, 0);
 	assert.deepEqual(errors, []);
 	console.log(
-		'PASS: three encounter cards, latest default, source versions 3→1, chapter/item navigation, original source and tokens, confirmation distinction, desktop/mobile, no model calls'
+		'PASS: separate diagnosis/wellness/treatment, safety-held original results, arrangements first, Chinese enums/references, preserved quantities and raw source, versions 3→1, exact narrative, desktop/mobile real-modal behavior, no model calls'
 	);
 } catch (error) {
 	await page.screenshot({ path: output + '/failure.png', fullPage: true }).catch(() => {});

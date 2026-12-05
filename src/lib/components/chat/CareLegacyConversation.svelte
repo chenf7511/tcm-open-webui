@@ -4,6 +4,7 @@
 	import Modal from '$lib/components/common/Modal.svelte';
 	import CareLegacyDocument from './CareLegacyDocument.svelte';
 	import {
+		careResult,
 		historyGroups,
 		historyTitles,
 		sourceStatus,
@@ -125,6 +126,7 @@
 			<div class="history-cards">
 				{#each group.cards as card (card.kind)}
 					{@const item = current(card, selectedIds, group.key)}
+					{@const result = careResult(item.content, item.kind)}
 					<article class="history-card" data-source-document={item.id}>
 						<div class="card-heading">
 							<span class="card-icon" aria-hidden="true"
@@ -139,6 +141,7 @@
 							<h3>{historyTitles[card.kind] ?? item.title}</h3>
 						</div>
 						<p class="state">{sourceStatus(item)}</p>
+						{#if result}<p class="plan-outcome">{result.label}</p>{/if}
 						<p class="excerpt" title="原文节选">{excerpt(item)}</p>
 						<div class="card-version">
 							{#if card.records.length > 1}<label
@@ -240,12 +243,15 @@
 						<dd>{readerDocument.source_revision}</dd>
 						<dt>原记录位置</dt>
 						<dd>{readerDocument.source_path}</dd>
+						<dt>原状态值</dt>
+						<dd>{readerDocument.source_status}</dd>
 						<dt>正文校验</dt>
 						<dd>{readerDocument.content_sha256}</dd>
 					</dl>
 					<pre>{readerDocument.raw_output ?? JSON.stringify(readerDocument.content, null, 2)}</pre>
 				{:else}{#key readerDocument.id}<CareLegacyDocument
 							value={readerDocument.content}
+							kind={readerDocument.kind}
 							navigation={true}
 						/>{/key}{/if}
 			</div>
@@ -254,6 +260,18 @@
 </Modal>
 
 <style>
+	.plan-outcome {
+		font-size: 0.8rem;
+		font-weight: 600;
+		color: #68724f;
+		background: #f5f6ed;
+		padding: 0.3rem 0.45rem;
+		border-radius: 0.4rem;
+	}
+	:global(.dark) .plan-outcome {
+		background: #353d2b;
+		color: #d4e2b6;
+	}
 	.legacy-conversation {
 		width: 100%;
 		max-width: 64rem;
