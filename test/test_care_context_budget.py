@@ -151,11 +151,15 @@ class ClinicalBudgetContracts(unittest.TestCase):
         self.assertNotIn('contextSummary', guarded[2])
         self.assertIn('contextSummary', messages[2])
 
-    def test_disabled_or_unscoped_paths_remain_unchanged(self):
+    def test_rollback_replays_originals_without_reusing_unverified_clinical_checkpoint(self):
         messages, metadata = self.checkpoint()
         with patch.dict(os.environ, {'CARE_CONTEXT_BUDGET_POLICY': ''}):
-            self.assertIs(budget.guard_checkpoints(messages, metadata), messages)
-        self.assertIs(budget.guard_checkpoints(messages, {}), messages)
+            result = budget.guard_checkpoints(messages, metadata)
+            self.assertEqual(len(result), len(messages))
+            self.assertNotIn('contextSummary', result[2])
+        self.assertNotIn('contextSummary', budget.guard_checkpoints(messages, {})[2])
+        ordinary = [{'role': 'user', 'contextSummary': 'ordinary summary', 'content': 'original'}]
+        self.assertIs(budget.guard_checkpoints(ordinary, {}), ordinary)
 
     def test_medication_date_and_unknown_original_survive_a_bad_summary(self):
         import json

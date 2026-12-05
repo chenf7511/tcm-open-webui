@@ -210,7 +210,20 @@ def original_chat_payload(message):
 def guard_checkpoints(messages, metadata):
     """Validate every checkpoint against the complete original branch prefix."""
     if not active(metadata):
-        return messages
+        # A rollback must replay originals. The generic compactor must not
+        # silently reuse clinical checkpoints without their source checks.
+        clinical = {id(m) for m in messages if isinstance(m.get('contextSummaryProvenance'), dict)
+                    and str(m['contextSummaryProvenance'].get('policy_version', '')).startswith('care-context-budget-')}
+        if not clinical:
+            return messages
+        result = []
+        for message in messages:
+            item = dict(message)
+            if id(message) in clinical:
+                for key in ('contextSummary', 'context_summary', 'contextSummaryProvenance'):
+                    item.pop(key, None)
+            result.append(item)
+        return result
     prefix_hash = hashlib.sha256(b'care-original-prefix-v1\x00')
     prefix_count = 0
     hashes = {}
@@ -227,6 +240,7 @@ def guard_checkpoints(messages, metadata):
         item = dict(message)
         text = item.get('contextSummary') or item.get('context_summary')
         provenance = item.get('contextSummaryProvenance') or {}
+        provenance = provenance if isinstance(provenance, dict) else {}
         valid = (provenance.get('policy_version') == VERSION
                  and provenance.get('scope') == metadata['care_budget_scope']
                  and provenance.get('prefix_digest_method') == PREFIX_METHOD
