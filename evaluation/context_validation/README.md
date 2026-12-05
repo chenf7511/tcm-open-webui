@@ -19,4 +19,12 @@ python evaluation/context_validation/live_summary.py --live-synthetic --output <
 
 已保存的原提示结果可用 `--reuse-native` 复用，脚本先核对原始合成输入。比较时校验 LangMem 已摘要的消息集合与原提示来源完全一致；被替代的比较保留在结果中。超时、异常和缺失 usage 不能当作零成本。首次调试中发生过一次完成请求未落盘，已在[验证记录](../../docs/testing/care-context-validation-20261205.md)说明。
 
-目前不自动连接或部署 OpenViking 服务。安装成功、SDK 能导入、服务能启动、真实资源检索和删除失效，是不同的验收阶段，分别记录。
+OpenViking 服务另用独立环境安装 `openviking==0.5.7`，实际解析到 SDK 0.1.22。Windows测试建议安装时使用 `--no-compile`，避免无关大型SDK的字节码编译扩大安装耗时。不要把这套服务依赖装进医院应用环境。
+
+以下显式入口只启动本轮本地服务，嵌入与生成请求均指向脚本内的回环模型替身，没有真实模型费用；结束后停止本轮服务进程树。使用纯英文私有数据目录，禁止传入生产服务或客户数据：
+
+```text
+python evaluation/context_validation/probe_openviking.py --start-local-service --workdir <ascii-private-output>
+```
+
+它核对导入、原文件字节、检索接口、账号隔离及删除后不可读／不可检索。结果、配置和独立服务日志只写入指定私有目录。模拟模型的检索通过不等于真实语义检索质量通过，也不能拿它的模型用量冒充真实计费。后续仍需使用真实模型和冻结样本比较检索质量与完整任务成本。
