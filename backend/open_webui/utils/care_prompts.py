@@ -47,6 +47,46 @@ def screening_status(row):
     return 'unknown'
 
 
+def observation_date(row):
+    """Clinical/report time only. Migration, verification and update times aren't observations."""
+    if not isinstance(row, dict):
+        return None
+    for key in ('observed_at', 'event_at', 'reported_at', 'recorded_at', 'legacy_recorded_at'):
+        value = row.get(key)
+        if value is None or value == '':
+            continue
+        try:
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return datetime.fromtimestamp(value, timezone(timedelta(hours=8))).date()
+            return datetime.fromisoformat(str(value).replace('Z', '+00:00')).astimezone(
+                timezone(timedelta(hours=8))
+            ).date() if 'T' in str(value) else date.fromisoformat(str(value))
+        except (ValueError, TypeError, OverflowError, OSError):
+            # An invalid explicit observation time isn't repaired using a later
+            # migration/verification time, nor a less authoritative fallback.
+            return None
+    return None
+
+
+def temporal_evidence(intake, today):
+    """Compact navigation, never a new fact or an invented medical expiry period."""
+    grouped = {}
+    for field, row in intake.items():
+        if not isinstance(row, dict) or row.get('state', 'reported') != 'reported':
+            continue
+        observed = observation_date(row)
+        status = ('date_unknown' if not observed else 'future_record' if observed > today
+                  else 'reported_today' if observed == today else 'historical_report')
+        key = (status, observed.isoformat() if observed else None)
+        grouped.setdefault(key, []).append(field)
+    return {'version': 'clinical-time-v1', 'groups': [
+        {'status': status, 'observation_date': recorded, 'fields': fields}
+        for (status, recorded), fields in grouped.items()],
+        'boundary': '记录时间不等于医学有效期；历史、日期未知及未来记录均不能当成本次新报告。'
+                    '既往确诊和未解决风险保留参考；核实、迁移、文件更新时间不刷新临床发生日期。'
+                    '同日记录也须核对实际采样、透析前后、适用场景与后续变化。'}
+
+
 def consultation_policy(branch, care, *, task='conversation'):
     cutoff = care.get('adopted_plan_at') or 0
     turns = [item for item in branch if item.get('role') == 'user' and (item.get('timestamp') or 0) >= cutoff]
@@ -65,7 +105,13 @@ def consultation_policy(branch, care, *, task='conversation'):
         maximum = max(0, int(os.getenv('CARE_MAX_FOLLOWUP_ROUNDS', str(SYSTEM['default_max_followup_rounds']))))
     except ValueError:
         maximum = SYSTEM['default_max_followup_rounds']
-    screening = screening_status(care.get('reported_intake', {}).get('risk_screening', {}))
+    today = datetime.now(timezone(timedelta(hours=8))).date()
+    intake = care.get('reported_intake', {})
+    risk = intake.get('risk_screening', {})
+    screening = screening_status(risk)
+    screening_original = screening
+    if screening == 'reported_none' and observation_date(risk) != today:
+        screening = 'unknown'
     prior_plan = bool(care.get('adopted_plan_at')) or any(
         item.get('role') == 'assistant' and item.get('done') is not False and not item.get('error') and isinstance(item.get('content'), str)
         and len(item['content']) >= 300
@@ -77,8 +123,6 @@ def consultation_policy(branch, care, *, task='conversation'):
               'clinical_plan' if mode == 'plan_first' else 'focused_question')
     if task=='wellness' and screening!='reported_positive':
         mode='plan_first';intent='clinical_plan'
-    today = datetime.now(timezone(timedelta(hours=8))).date()
-    intake = care.get('reported_intake', {})
     age = None
     if (intake.get('profile.calendar_type') or {}).get('value') == 'solar':
         try:
@@ -87,7 +131,10 @@ def consultation_policy(branch, care, *, task='conversation'):
                 age = today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
         except (ValueError, TypeError):
             pass
-    return {'version': 'care-convergence-20261204-v3', 'user_turns': len(turns),
+    return {'version': 'care-convergence-20261205-v4', 'user_turns': len(turns),
             'max_followup_rounds': maximum, 'explicit_plan_request': explicit,
             'mode': mode, 'reply_intent': intent, 'screening_status': screening,'task_scope':task,
+            'screening_original_report': screening_original,
+            'screening_observation_date': (observation_date(risk).isoformat() if observation_date(risk) else None),
+            'temporal_evidence': temporal_evidence(intake, today),
             'assessment_date': today.isoformat(), 'age_years_from_reported_solar_birth': age}

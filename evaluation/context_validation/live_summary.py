@@ -26,7 +26,7 @@ REMOTE = '''
 import json,os,sqlite3,sys,time,urllib.request,urllib.parse
 payload=json.load(sys.stdin)
 assert payload['model']=='deepseek-v4.1-flash-1017'
-assert payload['max_tokens']<=3000 and payload['stream'] is False
+assert 0<payload['max_tokens']<=24000 and payload['stream'] is False
 with sqlite3.connect('file:/app/backend/data/webui.db?mode=ro',uri=True) as db:
     cfg={k:json.loads(v) for k,v in db.execute("SELECT key,value FROM config WHERE key LIKE 'openai.%'")}
 bases=cfg.get('openai.api_base_urls') or []
@@ -51,8 +51,10 @@ print(json.dumps({'text':choice['message'].get('content') or '',
 '''
 
 
-def call(messages):
-    payload = {'model': 'deepseek-v4.1-flash-1017', 'stream': False, 'max_tokens': 3000,
+def call(messages, *, max_tokens=3000):
+    if not 0 < max_tokens <= 24000:
+        raise ValueError('Explicit bounded development-test output limit required')
+    payload = {'model': 'deepseek-v4.1-flash-1017', 'stream': False, 'max_tokens': max_tokens,
                'temperature': 0, 'messages': messages}
     started = time.monotonic()
     call_id = str(uuid4())

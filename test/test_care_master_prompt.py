@@ -1,5 +1,6 @@
 import copy
 import unittest
+from datetime import date, datetime, timezone, timedelta
 from unittest.mock import patch
 from open_webui.utils import care_prompts as care
 
@@ -54,7 +55,8 @@ class MasterPromptTest(unittest.TestCase):
             self.assertEqual(care.master_evidence()['approved_experience_ids'], ['review-1'])
 
     def test_reported_none_is_an_answer_not_a_missing_checkbox_list(self):
-        row = {'value': '以上情况均无', 'state': 'reported', 'selected_options': [], 'confirmed': False}
+        row = {'value': '以上情况均无', 'state': 'reported', 'selected_options': [], 'confirmed': False,
+               'recorded_at': datetime.now(timezone(timedelta(hours=8))).isoformat()}
         result = care.consultation_policy([], {'reported_intake': {'risk_screening': row}})
         self.assertEqual(result['screening_status'], 'reported_none')
         self.assertNotEqual(result['mode'], 'safety_review')
@@ -62,6 +64,27 @@ class MasterPromptTest(unittest.TestCase):
         self.assertEqual(care.screening_status({**row, 'state': 'unknown'}), 'unknown')
         self.assertEqual(care.screening_status(None), 'unknown')
         self.assertEqual(care.screening_status({'value': None}), 'unknown')
+
+    def test_historical_none_does_not_exclude_risk_today_or_refresh_at_migration(self):
+        row = {'value': '以上情况均无', 'state': 'reported', 'selected_options': [],
+               'legacy_recorded_at': '2026-11-16T13:49:30.923Z',
+               'verified_at': '2026-12-05T12:00:00Z', 'updated_at': '2026-12-05T12:00:00Z'}
+        policy = care.consultation_policy([], {'reported_intake': {'risk_screening': row}})
+        self.assertEqual(policy['screening_original_report'], 'reported_none')
+        self.assertEqual(policy['screening_status'], 'unknown')
+        self.assertEqual(policy['screening_observation_date'], '2026-11-16')
+        self.assertEqual(care.observation_date({'updated_at': 1796430000}), None)
+
+    def test_time_navigation_preserves_future_unknown_and_positive_risks(self):
+        rows = {'lab': {'value': '5.5 mmol/L', 'legacy_recorded_at': '2026-11-16'},
+                'undated': {'value': 'HR 62', 'updated_at': '2026-12-05'},
+                'future': {'value': '尚未采样', 'recorded_at': '2027-01-01'},
+                'risk_screening': {'selected_options': ['acute_chest_pain'], 'recorded_at': '2026-11-16'}}
+        result = care.temporal_evidence(rows, date(2026, 12, 5))
+        self.assertEqual({g['status'] for g in result['groups']},
+                         {'historical_report', 'date_unknown', 'future_record'})
+        self.assertEqual(care.consultation_policy([], {'reported_intake': rows})['mode'], 'safety_review')
+        self.assertEqual(care.observation_date({'recorded_at': 'broken', 'legacy_recorded_at': '2026-11-16'}), None)
 
     def test_treatment_request_enters_clinical_plan_without_another_question_round(self):
         for text in ('有推荐的治疗方案吗', '请给我中西医诊断', '这个方案再详细一些', '给一个参考方案就好',
