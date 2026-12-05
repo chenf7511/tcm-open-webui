@@ -78,7 +78,8 @@ async def freeze_snapshot(resident, user, identifier, include_assistant):
         raise HTTPException(409,'本档案还有未完成的请求，请结束后再提交；也可取消勾选智能体回复，仅送审已保存的原始资料')
     authors = {item.id: item.name for item in await Users.get_users_by_user_ids(list({
         item.get('user_id') for item in branch if item.get('user_id')}))}
-    messages = [{**item, 'source_author_name': authors.get(item.get('user_id'), ''),
+    from open_webui.utils.care_context_budget import original_chat_payload
+    messages = [{**original_chat_payload(item), 'source_author_name': authors.get(item.get('user_id'), ''),
         'source_type': 'human_report' if item.get('role') == 'user' else 'assistant_or_expert_output_not_patient_fact'}
         for item in branch if include_assistant or item.get('role') == 'user']
     async with get_async_db() as db:

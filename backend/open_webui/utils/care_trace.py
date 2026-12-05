@@ -339,11 +339,14 @@ async def begin_provider(metadata, user, payload, endpoint):
                                                  allow_user_json=kind != 'conversation')
     except Exception as error:
         source_coverage = [{'coverage_error': type(error).__name__, 'all_selected_sources_present': False}]
+    from open_webui.utils.care_context_budget import active, measure
+    budget = measure(parsed) if active(metadata) else None
     await span.save(request=payload, model=parsed.get('model'), provider=urlsplit(endpoint).hostname,
                     message_count=len(messages), roles=[m.get('role') for m in messages if isinstance(m, dict)],
                     tool_names=[(t.get('function') or t).get('name') for t in tools],
                     context_inventory=metadata.get('care_context_inventory', {}),
                     selected_source_transport_coverage=source_coverage,
+                    unified_context_budget=budget,
                     methodology_sections=method, methodology_version=BASELINE.get('methodology_version', BASELINE.get('version')),
                     reasoning_framework_present=all(item['guidance'] in system for item in BASELINE['reasoning_framework']),
                     master_prompt={**master_evidence(kind), 'present': master_prompt(kind) in system},

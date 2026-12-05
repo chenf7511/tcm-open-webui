@@ -365,6 +365,24 @@ async def source_snapshot(resident, user_id):
     from open_webui.utils.care_legacy import legacy_context
     source['legacy_sources'] = await legacy_context(resident.id)
     source['attachment_excerpts'] = (await archive_attachment_context(resident,user_id))['items']
+    from open_webui.utils.care_context_budget import enabled as budget_enabled, clinical_scope, clinical_history_view
+    if budget_enabled():
+        # Use the same facts/version key as ordinary shared chat; avoid a second
+        # independently clipped history for guidance, intake and plan generation.
+        source['context_scope'] = clinical_scope(resident.group_id, resident.id,
+            summary=resident.summary, revision=resident.revision, intake=source['reported_intake'],
+            notes=source['recorded_notes'], plan={'body': source['active_plan']['body'] if source['active_plan'] else None,
+                'at': source['active_plan']['adopted_at'] if source['active_plan'] else None},
+            feedback=source['feedback'], hospital=source['hospital'], legacy=source['legacy_sources'],
+            attachments=source['attachment_excerpts'], prompt=master_evidence('conversation'))
+        from open_webui.utils.misc import is_empty_reply
+        history_view = clinical_history_view([m for m in raw_branch if not is_empty_reply(m)],
+                                            {'care_budget_scope': source['context_scope']})
+        selected_ids = set(history_view.pop('selected_message_ids'))
+        source['recent_conversation'] = [m for m in branch if m['id'] in selected_ids]
+        source['conversation_summary'] = history_view.pop('conversation_summary')
+        source['history_scope'] = history_view
+        source['earlier_report_references'] = []
     return source
 
 
@@ -461,6 +479,7 @@ async def generate_document(request, document_id, user):
         if kind == 'guidance' and not source['recent_conversation'] and not source['active_plan']:
             prompt += '当前是初次了解情况，尚无历史会话或采用的方案。直接围绕已报告的目标补问。'
         from open_webui.utils.care_context import manifest_from_envelope
+        from open_webui.utils.care_context_budget import enabled as budget_enabled
         result = await generate_chat_completion(request, {
             'model': workspace_model(), 'stream': False, 'max_tokens': 24000 if kind == 'wellness' else 12000,
             'messages': [
@@ -469,6 +488,8 @@ async def generate_document(request, document_id, user):
             ],
             'metadata': {'task': 'customer_care_' + kind, 'chat_id': resident.chat_id,
                          'care_document_id': document_id,
+                         **({'care_budget_scope': source.get('context_scope') or {'hospital_id': resident.group_id,
+                             'resident_id': resident_id, 'source_version': digest(source)}} if budget_enabled() else {}),
                          'care_context_inventory': {'methodology_injected': True,
                              'legacy_source_context': [manifest_from_envelope(item) for item in source.get('legacy_sources', [])
                                                       if isinstance(item, dict) and item.get('coverage_summary')],

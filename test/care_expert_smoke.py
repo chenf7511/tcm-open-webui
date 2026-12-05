@@ -1,5 +1,6 @@
 """Real HTTP/OAuth/MCP exact-text round trip, isolated synthetic environment only."""
 import base64
+import asyncio
 import hashlib
 import json
 import os
@@ -12,8 +13,9 @@ import httpx
 
 
 def verify():
-    assert os.getenv('APP_BUILD_HASH') == 'care-platform-qa-20261204'
-    accounts = json.loads(Path('/tmp/care-qa-accounts.json').read_text())
+    build = os.getenv('APP_BUILD_HASH')
+    assert build in ('care-platform-qa-20261204', 'care-context-qa-20261205')
+    accounts = json.loads(Path('/tmp/care-context-qa-accounts.json' if build == 'care-context-qa-20261205' else '/tmp/care-qa-accounts.json').read_text())
     with httpx.Client(base_url='http://127.0.0.1:8080', timeout=60, follow_redirects=False) as client:
         headers, users = {}, {}
         for role in ('admin', 'doctor', 'expert', 'outsider'):
@@ -36,6 +38,17 @@ def verify():
             'name': '专家合成客户'+run, 'number': 'EXPERT-'+run}).raise_for_status().json()['resident']
         care = '/api/v1/hospital/care/'+resident['id']
         client.post(care+'/start', headers=headers['doctor'], json={}).raise_for_status()
+        if build == 'care-context-qa-20261205':
+            async def seed_checkpoint():
+                from open_webui.models.chats import Chats
+                chat = await Chats.get_chat_by_id(resident['chat_id'])
+                await Chats.upsert_message_to_chat_by_id_and_message_id(resident['chat_id'], str(uuid4()), {
+                    'role': 'user', 'content': 'ORIGINAL_EXPERT_SOURCE 完整原话', 'user_id': users['doctor'],
+                    'parentId': chat.current_message_id, 'timestamp': int(time.time()),
+                    'contextSummary': 'DERIVED_CHECKPOINT_SHOULD_NOT_TRANSMIT',
+                    'contextSummaryProvenance': {'status': 'derived_not_clinically_confirmed'},
+                })
+            asyncio.run(seed_checkpoint())
         path = care+'/expert-reviews'
         command = {'target_id': target['id'], 'question': '请复核合成记录 '+run,
             'include_assistant_messages': True, 'command_id': str(uuid4())}
@@ -87,7 +100,6 @@ def verify():
                     assert 'Clinical records' in session.instructions
                     definitions=await session.list_tools()
                     assert len(definitions.tools)==6
-        import asyncio
         asyncio.run(sdk_roundtrip())
         pending = call('list_pending_care_reviews', {'limit':1})
         while review['id'] not in [item['id'] for item in pending['items']] and pending['next_cursor']:
@@ -104,6 +116,10 @@ def verify():
                     break
                 offset = part['next_offset']
             assert hashlib.sha256(content.encode()).hexdigest() == section['sha256']
+            if build == 'care-context-qa-20261205' and section['ref'] == 'conversation':
+                assert 'ORIGINAL_EXPERT_SOURCE' in content
+                assert 'DERIVED_CHECKPOINT_SHOULD_NOT_TRANSMIT' not in content
+                assert all('contextSummary' not in message and 'contextSummaryProvenance' not in message for message in json.loads(content))
         opinion = '合成专家完整意见 '+run+'\n\n第一段保留原样。\n第二段：不进行服务端改写。  \n\n末尾。'
         saved = call('save_care_expert_opinion', {'review_id':review['id'], 'opinion_text':opinion, 'expected_revision':1})
         assert saved['body'] == opinion and saved['body_digest'] == hashlib.sha256(opinion.encode()).hexdigest()
@@ -147,7 +163,8 @@ def verify():
             'revision':current['revision'],'number':resident['number'],'confirmed':True,'request_id':str(uuid4())}).raise_for_status()
         print(json.dumps({key:'passed' for key in ['oauth_pkce_replay_rejection','dedicated_token_scope','pending_pagination',
             'immutable_source_chunk_hash','private_draft','exact_full_text_delivery','delivery_idempotency',
-            'comparison_separate_from_clinical_adoption','refresh_rotation_and_revocation','synthetic_cleanup']}))
+            'comparison_separate_from_clinical_adoption','refresh_rotation_and_revocation','synthetic_cleanup',
+            'server_summary_metadata_excluded_from_original_transport']}))
 
 
 if __name__ == '__main__':

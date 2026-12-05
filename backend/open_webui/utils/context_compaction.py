@@ -64,8 +64,12 @@ class MessageSplit:
 async def split_messages(messages: list[dict], metadata: dict, system_prompt: str = '') -> MessageSplit:
     """Divide messages at the compaction boundary; under the threshold nothing is compacted."""
     config = await _load_config()
-    if not config['enable']:
+    from open_webui.utils.care_context_budget import active, guard_checkpoints, Meter, history_boundary
+    clinical = active(metadata)
+    if not config['enable'] and not clinical:
         return MessageSplit([], None, [], messages)
+
+    messages = guard_checkpoints(messages, metadata)
 
     system_messages = [messages[0]] if messages and messages[0].get('role') == 'system' else []
     messages = messages[1:] if system_messages else messages
@@ -73,12 +77,24 @@ async def split_messages(messages: list[dict], metadata: dict, system_prompt: st
     messages, summary = _apply_latest_summary_checkpoint(messages)
     system_prompt = system_prompt or (get_content_from_message(system_messages[0]) if system_messages else '')
     token_threshold = _resolve_token_threshold(config['token_threshold'], config['token_cap'], metadata)
-    if token_threshold <= 0 or _estimate_request_tokens(messages, system_prompt, summary) <= token_threshold:
+    if clinical:
+        token_threshold = metadata.get('care_history_budget_tokens', token_threshold)
+        estimated = Meter().count(messages) + Meter().count(summary or '')
+    else:
+        estimated = _estimate_request_tokens(messages, system_prompt, summary)
+    if token_threshold <= 0 or estimated <= token_threshold:
         return MessageSplit(system_messages, summary, [], messages)
+
+    if clinical:
+        from open_webui.utils.care_context_budget import preserved_evidence_over_budget
+        if preserved_evidence_over_budget(messages, summary, token_threshold):
+            metadata['care_preserved_evidence_over_budget'] = True
+            return MessageSplit(system_messages, summary, [], messages)
 
     # A tool loop's messages carry the turn's summary only in the system message.
     summary = summary or metadata.get('context_summary')
-    boundary = _find_compaction_boundary(messages, config['retention_percentage'])
+    boundary = (history_boundary(messages, token_threshold) if clinical else
+                _find_compaction_boundary(messages, config['retention_percentage']))
     if not messages[:boundary] or not messages[boundary:]:
         return MessageSplit(system_messages, summary, [], messages)
     return MessageSplit(system_messages, summary, messages[:boundary], messages[boundary:])
@@ -109,6 +125,7 @@ async def compact_messages(
         split.summary,
         (await _load_config())['prompt_template'],
         bypass_system_prompt,
+        clinical_metadata=metadata,
     )
 
     chat_id = metadata.get('chat_id')
@@ -116,10 +133,14 @@ async def compact_messages(
     checkpoint_message_id = checkpoint.get('id') or metadata.get('user_message_id') or metadata.get('message_id')
     # Only whole-turn user boundaries correspond to persisted chat checkpoints.
     if checkpoint.get('role') == 'user' and is_saved_chat_id(chat_id) and checkpoint_message_id:
+        from open_webui.utils.care_context_budget import summary_provenance
+        checkpoint_fields = {'contextSummary': new_summary}
+        if provenance := summary_provenance(checkpoint, new_summary, metadata):
+            checkpoint_fields['contextSummaryProvenance'] = provenance
         await Chats.upsert_message_to_chat_by_id_and_message_id(
             chat_id,
             checkpoint_message_id,
-            {'contextSummary': new_summary},
+            checkpoint_fields,
             touch=False,
         )
 
@@ -147,9 +168,12 @@ async def compact_messages(
     return [*split.system_messages, *split.messages], new_summary, split.compacted
 
 
-async def apply_summary_checkpoint(messages: list[dict]) -> tuple[list[dict], str | None]:
-    if not (await _load_config())['enable']:
+async def apply_summary_checkpoint(messages: list[dict], metadata: dict | None = None) -> tuple[list[dict], str | None]:
+    from open_webui.utils.care_context_budget import active, guard_checkpoints
+    if not (await _load_config())['enable'] and not active(metadata):
         return messages, None
+
+    messages = guard_checkpoints(messages, metadata)
 
     system_messages = [messages[0]] if messages and messages[0].get('role') == 'system' else []
     messages = messages[1:] if system_messages else messages
@@ -410,6 +434,7 @@ async def _generate_summary(
     summary: str | None,
     summary_prompt_template: str,
     bypass_system_prompt: bool = False,
+    clinical_metadata: dict | None = None,
 ) -> str:
     from open_webui.utils.chat import generate_chat_completion
     from open_webui.utils.models import add_tether_model
@@ -426,6 +451,12 @@ async def _generate_summary(
         raise ValueError('No available model for context compaction')
 
     summary_prompt_template = summary_prompt_template.strip() or DEFAULT_CONTEXT_COMPACTION_PROMPT
+    from open_webui.utils.care_context_budget import active, clinical_summary, CLINICAL_SUMMARY_INSTRUCTIONS
+    clinical_metadata = clinical_metadata or getattr(request.state, 'metadata', {})
+    clinical = active(clinical_metadata)
+    if clinical:
+        summary_prompt_template = CLINICAL_SUMMARY_INSTRUCTIONS + '\n\n' + summary_prompt_template
+    source_messages = compacted
     boundary_prefix = _message_prefix(messages[0])
     has_unique_prefix = (
         boundary_prefix and sum(_message_prefix(message) == boundary_prefix for message in [*compacted, *messages]) == 1
@@ -443,6 +474,12 @@ async def _generate_summary(
                     **message,
                     'content': f'{get_content_from_message(message) or ""}\n[TOOL CALLS] {JSONCodec.dumps(tool_calls)}',
                 }
+            if clinical:
+                group[idx] = {**group[idx], 'content': JSONCodec.dumps({
+                    'source_message_id': message.get('id'), 'author_id': message.get('user_id'),
+                    'recorded_at': message.get('timestamp'), 'role': message.get('role'),
+                    'original_text': get_content_from_message(group[idx]),
+                })}
 
     async def render_prompt(template: str) -> str:
         all_messages = [*compacted, *messages]
@@ -462,11 +499,14 @@ async def _generate_summary(
         **(request.state.metadata if hasattr(request.state, 'metadata') else {}),
         'task': 'context_compaction',
     }
+    if clinical:
+        metadata['care_budget_scope'] = copy.deepcopy(clinical_metadata['care_budget_scope'])
 
     # Replaying the chat request unchanged lets the provider read the history from its prompt cache.
     # A repeated or transformed boundary cannot safely identify the history to discard.
     if (
         form_data
+        and not clinical
         and task_model_id == model_id
         and has_unique_prefix
         and sum(_message_prefix(message) == boundary_prefix for message in form_data['messages']) == 1
@@ -502,7 +542,7 @@ async def _generate_summary(
             )
         except Exception:
             response = None
-        text = _response_text(response).strip()
+        text = _response_text(response, allow_reasoning=not clinical).strip()
         if text:
             return text
 
@@ -516,9 +556,12 @@ async def _generate_summary(
 
     payload = apply_params_to_form_data(payload, models[task_model_id], task_model_params)
     response = await generate_chat_completion(request, form_data=payload, user=user)
-    text = _response_text(response).strip()
+    text = _response_text(response, allow_reasoning=not clinical).strip()
     if text:
-        return text
+        return clinical_summary(text, source_messages, summary) if clinical else text
+
+    if clinical:
+        raise ValueError('Clinical summary unavailable; replay complete original history')
 
     parts = [summary] if summary else []
     for message in compacted:
@@ -536,7 +579,7 @@ def _message_prefix(message: dict) -> str:
     return content.strip()[:200]
 
 
-def _response_text(response: Any) -> str:
+def _response_text(response: Any, allow_reasoning: bool = True) -> str:
     if isinstance(response, list) and len(response) == 1:
         response = response[0]
 
@@ -554,7 +597,7 @@ def _response_text(response: Any) -> str:
         message = choices[0].get('message') or {}
         if message.get('tool_calls'):
             return ''
-        return message.get('content') or message.get('reasoning_content') or ''
+        return message.get('content') or (message.get('reasoning_content') if allow_reasoning else '') or ''
 
     parts = []
     for item in response.get('output') or []:

@@ -184,13 +184,20 @@ async def legacy_context(resident_id, budget=35000, diagnostics=None):
         rows = (await db.scalars(select(CareLegacyArchive).where(CareLegacyArchive.resident_id==resident_id))).all()
         if os.getenv('CARE_SOURCE_CONTEXT_POLICY', '').strip() == 'v1':
             from open_webui.models.hospital import Resident
-            from open_webui.utils.care_context import assemble_legacy_context
+            from open_webui.utils.care_context import assemble_legacy_context, TokenMeter
+            from open_webui.utils.care_context_budget import enabled as budget_enabled, Meter, positive
+            selection = {}
+            if budget_enabled():
+                meter = Meter()
+                selection = {'meter': TokenMeter(meter.counter, meter.name),
+                    'soft_budget': min(positive('CARE_CONTEXT_SOURCE_SOFT_TOKENS', 16000),
+                                       positive('CARE_CONTEXT_SOFT_INPUT_TOKENS', 32000))}
             hospital_id = await db.scalar(select(Resident.group_id).where(Resident.id == resident_id))
             result, manifest = assemble_legacy_context([
                 {'id': row.id, 'resident_id': row.resident_id, 'hospital_id': row.hospital_id, 'source_case_id': row.source_case_id,
                  'source_revision': row.source_revision, 'source_digest': row.source_digest,
                  'source_updated_at': row.source_updated_at, 'sections': row.sections} for row in rows
-            ], resident_id=resident_id, hospital_id=hospital_id)
+            ], resident_id=resident_id, hospital_id=hospital_id, **selection)
             result['coverage_summary'] = {key: value for key, value in manifest.items() if key not in ('coverage', 'expected_payloads')}
             if diagnostics is not None:
                 diagnostics['care_source_context'] = manifest

@@ -1643,6 +1643,15 @@ async def generate_chat_completion(
     metadata['care_http_request_id'] = getattr(request.state, 'audit_request_id', None)
     trace = await begin_provider(metadata, user, payload, request_url)
 
+    from open_webui.utils.care_context_budget import active, measure
+    if active(metadata):
+        budget = (trace.record.get('unified_context_budget') if trace else None) or measure(JSONCodec.loads(payload))
+        if budget['hard_budget_exceeded']:
+            if trace:
+                await trace.save(state='context_budget_exceeded', capture_complete=False,
+                                 unified_context_budget=budget, ended_at=time.time())
+            raise HTTPException(413, '本轮资料超过已配置的模型容量，原始资料已保留。请缩小本次分析范围或由管理员调整容量设置。')
+
     try:
         session = session or await get_session()
 

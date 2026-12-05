@@ -1929,7 +1929,8 @@ async def convert_url_images_to_base64(form_data, user=None):
     return form_data
 
 
-MESSAGE_REPLAY_KEYS = ('id', 'role', 'content', 'output', 'files', 'contextSummary', 'usage', 'model', 'meta')
+MESSAGE_REPLAY_KEYS = ('id', 'role', 'content', 'output', 'files', 'contextSummary', 'contextSummaryProvenance',
+                       'parentId', 'user_id', 'timestamp', 'usage', 'model', 'meta')
 
 
 async def load_messages_from_db(
@@ -2316,9 +2317,11 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                     )
             else:
                 compaction_messages = form_data.get('messages', [])
-                form_data['messages'], context_summary = await apply_summary_checkpoint(compaction_messages)
-        except Exception:
+                form_data['messages'], context_summary = await apply_summary_checkpoint(compaction_messages, metadata)
+        except Exception as error:
             compaction_messages = None
+            if resident_context:
+                metadata['care_compaction_error'] = type(error).__name__
             log.exception('Context compaction failed; continuing with full chat history')
 
     # Compact the full chain, but prepare history separately from the response being resumed.
@@ -3095,6 +3098,10 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     metadata.pop('initial_output', None)
     form_data = normalize_messages_for_model(form_data)
 
+    if resident_context:
+        from open_webui.utils.care_context_budget import prepare_history_budget
+        prepare_history_budget(form_data, metadata)
+
     if compaction_messages is not None:
         summary_form_data = {**form_data}
         if context_summary:
@@ -3120,7 +3127,9 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                 form_data['messages'] = [
                     message for message in form_data['messages'] if id(message) not in compacted_ids
                 ]
-        except Exception:
+        except Exception as error:
+            if resident_context:
+                metadata['care_compaction_error'] = type(error).__name__
             log.exception('Context compaction failed; continuing with full chat history')
 
         if context_summary:
@@ -3162,6 +3171,12 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             'skill_tools_enabled': skill_tools_enabled,
             'master_prompt': metadata.get('care_master_prompt'),
             'conversation_policy': metadata.get('care_conversation_policy'),
+            'unified_budget': metadata.get('care_context_budget'),
+            'summary_checkpoints_rejected': metadata.get('care_summary_checkpoints_rejected'),
+            'summary_checkpoints_accepted': metadata.get('care_summary_checkpoints_accepted'),
+            'context_source_version': (metadata.get('care_budget_scope') or {}).get('source_version'),
+            'summary_attempt_error': metadata.get('care_compaction_error'),
+            'preserved_evidence_over_budget': metadata.get('care_preserved_evidence_over_budget', False),
         }
         await event(metadata, 'context.prepared', {'messages': form_data.get('messages', [])},
                     inventory=metadata['care_context_inventory'])
