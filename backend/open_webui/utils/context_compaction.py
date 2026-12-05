@@ -556,7 +556,7 @@ async def _generate_summary(
 
     payload = apply_params_to_form_data(payload, models[task_model_id], task_model_params)
     response = await generate_chat_completion(request, form_data=payload, user=user)
-    text = _response_text(response, allow_reasoning=not clinical).strip()
+    text = _response_text(response, allow_reasoning=not clinical, require_complete=clinical).strip()
     if text:
         return clinical_summary(text, source_messages, summary) if clinical else text
 
@@ -579,7 +579,7 @@ def _message_prefix(message: dict) -> str:
     return content.strip()[:200]
 
 
-def _response_text(response: Any, allow_reasoning: bool = True) -> str:
+def _response_text(response: Any, allow_reasoning: bool = True, require_complete: bool = False) -> str:
     if isinstance(response, list) and len(response) == 1:
         response = response[0]
 
@@ -594,11 +594,17 @@ def _response_text(response: Any, allow_reasoning: bool = True) -> str:
 
     choices = response.get('choices') or []
     if choices:
+        if require_complete and choices[0].get('finish_reason') != 'stop':
+            return ''
         message = choices[0].get('message') or {}
         if message.get('tool_calls'):
             return ''
         return message.get('content') or (message.get('reasoning_content') if allow_reasoning else '') or ''
 
+    if require_complete and (response.get('status') != 'completed' or response.get('incomplete_details')
+            or any(item.get('type') != 'message' or item.get('status') != 'completed'
+                   for item in response.get('output') or [])):
+        return ''
     parts = []
     for item in response.get('output') or []:
         for content in item.get('content') or []:

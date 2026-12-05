@@ -84,7 +84,9 @@ async def read_long_source(item, *, scope, model, read, root, page_size=12000, m
         cached = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         pass
-    notes = cached.get('notes', []) if cached.get('binding') == binding else []
+    notes = cached.get('notes', []) if isinstance(cached, dict) and cached.get('binding') == binding else []
+    if not isinstance(notes, list):
+        notes = []
     pages = exact_pages(original, page_size)
     # A cached end offset alone does not prove preceding pages were processed.
     valid = []
@@ -92,7 +94,7 @@ async def read_long_source(item, *, scope, model, read, root, page_size=12000, m
         if index >= len(pages):
             break
         offset, page = pages[index]
-        if (entry.get('offset') != offset or entry.get('page_sha256') != digest(page)
+        if (not isinstance(entry, dict) or entry.get('offset') != offset or entry.get('page_sha256') != digest(page)
                 or not isinstance(entry.get('text'), str) or not entry['text'].strip()
                 or entry.get('note_sha256') != digest(entry['text'])):
             break

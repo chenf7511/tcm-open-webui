@@ -2,6 +2,7 @@
 import ast
 import asyncio
 import hashlib
+import json
 import logging
 import unittest
 from pathlib import Path
@@ -24,6 +25,23 @@ class StreamIntegration(unittest.IsolatedAsyncioTestCase):
     setUp = storage.TraceTest.setUp
     tearDown = storage.TraceTest.tearDown
     span = storage.TraceTest.span
+    def test_clinical_summary_rejects_nonempty_truncation_and_incomplete_responses(self):
+        class JSONResponse:
+            def __init__(self, value):self.body = json.dumps(value).encode()
+        namespace = {'JSONResponse': JSONResponse, 'JSONCodec': SimpleNamespace(loads=json.loads)}
+        functions('context_compaction.py', {'_response_text'}, namespace)
+        text = namespace['_response_text']
+        truncated = {'choices': [{'finish_reason': 'length', 'message': {'content': '有正文但未完成'}}]}
+        self.assertEqual(text(truncated, require_complete=True), '')
+        self.assertTrue(text(truncated))  # Ordinary upstream behavior is unchanged.
+        complete = {'choices': [{'finish_reason': 'stop', 'message': {'content': '完整摘要'}}]}
+        self.assertEqual(text(JSONResponse(complete), require_complete=True), '完整摘要')
+        for status in ('incomplete', 'failed', None):
+            self.assertEqual(text({'status': status, 'output': [{'type': 'message', 'status': 'completed',
+                'content': [{'type': 'output_text', 'text': '不完整'}]}]}, require_complete=True), '')
+        response = {'status': 'completed', 'output': [{'type': 'message', 'status': 'completed',
+            'content': [{'type': 'output_text', 'text': '完整'}]}]}
+        self.assertEqual(text(response, require_complete=True), '完整')
     async def test_line_filter_difference_is_observable_and_original_capture_is_lossless(self):
         namespace = {'hashlib': hashlib, 'log': logging.getLogger('transport-fixture'),
                      'CHAT_STREAM_RESPONSE_CHUNK_MAX_BUFFER_SIZE': 64}

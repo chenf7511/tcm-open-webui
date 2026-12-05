@@ -33,11 +33,14 @@ class Handler(BaseHTTPRequestHandler):
         messages = payload.get('messages', [])
         last = next((m.get('content', '') for m in reversed(messages) if m.get('role') == 'user'), '')
         text = '\n'.join(m['content'] for m in messages if isinstance(m.get('content'), str))
+        finish_reason = 'stop'
         if '原资料的分段证据索引' in text:
             markers = list(dict.fromkeys(re.findall(r'SYNTH_[A-Z0-9_]+', last)))
             answer = '' if 'SYNTH_SOURCE_READ_FAIL' in last else '合成分段索引，非原文或确认事实：' + '；'.join(markers)
         elif 'Clinical handover summary for clinicians' in text:
-            if 'SYNTH_SUMMARY_FAIL' in text:
+            if 'SYNTH_SUMMARY_LENGTH' in text:
+                answer, finish_reason = '合成截断摘要，有正文但未完成', 'length'
+            elif 'SYNTH_SUMMARY_FAIL' in text:
                 answer = ''
             else:
                 markers = list(dict.fromkeys(re.findall(r'SYNTH_[A-Z0-9_]+', text)))
@@ -56,7 +59,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b'data: [DONE]\n\n'); self.wfile.flush()
         else:
             self.respond({'id': identifier, 'object': 'chat.completion', 'model': 'eval-context-model',
-                          'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': answer}, 'finish_reason': 'stop'}], 'usage': usage})
+                          'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': answer}, 'finish_reason': finish_reason}], 'usage': usage})
 
 
 if __name__ == '__main__':

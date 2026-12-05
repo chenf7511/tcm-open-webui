@@ -79,6 +79,20 @@ class SourceReadingTest(unittest.IsolatedAsyncioTestCase):
             result = await reading.read_long_source(item, scope=SCOPE, model='other-model', read=read, root=folder)
             self.assertEqual(result['cached_pages'], 0)
 
+    async def test_valid_json_with_invalid_cache_shape_is_discarded(self):
+        item = {'archive_id': 'a', 'ref': 'document:d', 'content': '合成资料' * 1000}
+        async def read(page, provenance):
+            return {'text': '合成索引', 'finish_reason': 'stop'}
+        with tempfile.TemporaryDirectory() as folder:
+            await reading.read_long_source(item, scope=SCOPE, model='m', read=read, root=folder)
+            path = next(Path(folder).rglob('*.json'))
+            original = json.loads(path.read_text(encoding='utf-8'))
+            for malformed in ([], None, {**original, 'notes': None}, {**original, 'notes': [None]}):
+                path.write_text(json.dumps(malformed), encoding='utf-8')
+                result = await reading.read_long_source(item, scope=SCOPE, model='m', read=read, root=folder)
+                self.assertEqual(result['cached_pages'], 0)
+                self.assertTrue(result['all_original_pages_processed'])
+
     async def test_envelope_never_labels_notes_as_full_original_and_global_call_limit(self):
         item = {'archive_id': 'a', 'ref': 'document:d', 'content': '合成内容' * 5000}
         envelope = {'sources': [item, {**item, 'ref': 'document:d2'}],

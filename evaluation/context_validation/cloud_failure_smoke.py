@@ -36,12 +36,12 @@ def main():
         def chat():
             return client.get('/api/v1/chats/' + chat_id, headers=headers['doctor']).raise_for_status().json()['chat']['history']
         new_ids = []
-        async def append_history():
+        async def append_history(marker='SYNTH_SUMMARY_FAIL'):
             async with Chats._chat_transaction(chat_id) as (db, row):
                 parent = row.current_message_id
                 for i in range(100):
                     mid = str(uuid4()); new_ids.append(mid)
-                    text = ('SYNTH_SUMMARY_FAIL 2026-11-16：药物甲5 mg，过敏未知。' if i == 0 else '') + ('合成历史记录，无新的临床结论。'*20)
+                    text = (marker+' 2026-11-16：药物甲5 mg，过敏未知。' if i == 0 else '') + ('合成历史记录，无新的临床结论。'*20)
                     await ChatMessages.upsert_message(mid, chat_id, users['doctor'], {'id': mid, 'parentId': parent,
                         'childrenIds': [], 'role': 'user' if i % 2 == 0 else 'assistant', 'content': text,
                         'user_id': users['doctor'], 'timestamp': 1794816200 + i}, db=db)
@@ -76,6 +76,13 @@ def main():
         text = json.dumps(body, ensure_ascii=False)
         assert 'SYNTH_SUMMARY_FAIL' in text and '药物甲5 mg，过敏未知' in text
         assert set(new_ids).issubset(chat()['messages'])
+        asyncio.run(append_history('SYNTH_SUMMARY_LENGTH'))
+        item, reply_id = submit('SYNTH_TRUNCATED_SUMMARY_FALLBACK_CHECK')
+        assert item['status'] == 'completed', item
+        provider = next(r for r in records() if r['stage'] == 'provider' and r.get('message_id') == reply_id and r.get('task') == 'conversation')
+        assert provider['context_inventory']['summary_attempt_error'] == 'ValueError'
+        body = json.loads(gzip.decompress((root / 'blobs' / (provider['request']['sha256'] + '.gz')).read_bytes()))
+        assert 'SYNTH_SUMMARY_LENGTH' in json.dumps(body) and set(new_ids).issubset(chat()['messages'])
         # This is a deliberately impossible single turn, not a routine field-validation block.
         item, reply_id = submit('SYNTH_HARD_CAP ' + '超长合成材料'*50000)
         assert item['status'] == 'failed', item
@@ -83,6 +90,7 @@ def main():
         assert blocked and blocked[-1]['unified_context_budget']['hard_budget_exceeded']
         assert not blocked[-1]['capture_complete']
         result = {'synthetic_only': True, 'summary_failure_preserves_original_history': True,
+                  'nonempty_truncated_summary_preserves_original_history': True,
                   'failed_summary_is_observable': True, 'hard_window_limit_stops_before_provider': True,
                   'blocked_provider_record_ids': [r['id'] for r in blocked], 'resident_id': resident,
                   'original_new_message_count': len(new_ids)}

@@ -30,6 +30,12 @@ unpack_spec.loader.exec_module(unpack)
 front, backend, front_sha, backend_sha = sys.argv[1:5]
 expected_front = sys.argv[5] if len(sys.argv) > 5 else '214d6ec84ed3a59058238eabd96ffc87a2fea14f'
 expected_backend = sys.argv[6] if len(sys.argv) > 6 else None
+pilot_path = Path(sys.argv[7]) if len(sys.argv) > 7 else None
+pilot = {}
+if pilot_path is not None:
+    from care_context_pilot import load_pilot
+    with sqlite3.connect(ROOT / 'data/webui.db') as database:
+        pilot = load_pilot(pilot_path, database)
 assert all(re.fullmatch('[0-9a-f]{40}', value) for value in (front, backend))
 assert all(re.fullmatch('[0-9a-f]{64}', value) for value in (front_sha, backend_sha))
 archives = [(ROOT / ('care-frontend-' + front[:7] + '.tar.gz'), front_sha),
@@ -115,6 +121,7 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
                    CARE_TRACE_ENABLED='true', CARE_TRACE_DIR='/app/backend/data/care_diagnostics',
                    CARE_TRACE_RETENTION_DAYS='30', CARE_TRACE_MAX_BYTES=str(512 * 1024 * 1024),
                    CARE_MAX_FOLLOWUP_ROUNDS='2', AUDIT_LOG_LEVEL='METADATA', AUDIT_EXCLUDED_PATHS='/folders')
+        env.update(pilot)
         assert Path('/run/qiyuan-care/legacy-auth.sock').is_socket(), 'Install care authentication bridge first'
         gateways={item['Gateway'] for item in info['NetworkSettings']['Networks'].values() if item.get('Gateway')}
         env.update(CARE_PUBLIC_URL='https://care.ican.vip',CARE_LEGACY_PHONE_ENABLED='1',
@@ -162,6 +169,8 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
                    'snapshot_preserved_at_activation': before == after,
                    'master_prompt_version': json.loads((release / 'source/backend/open_webui/utils/customer_care_system.json').read_text())['version'],
                    'diagnostics_enabled': True}
+        if pilot:
+            current['context_pilot'] = {'configuration': pilot, 'sha256': hashlib.sha256(pilot_path.read_bytes()).hexdigest()}
         staged = ROOT / 'release.next.json'
         cloud.private_file(staged, json.dumps(current, indent=2))
         staged.replace(manifest_path)

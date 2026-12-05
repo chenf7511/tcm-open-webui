@@ -31,6 +31,12 @@ def main():
     headers={'Authorization':'Bearer '+auth['token'],'X-Care-Hospital-ID':fixture['hospital_id']}
     care='/api/v1/hospital/care/'+fixture['resident_id']
     chatpath='/api/v1/chats/'+fixture['chat_id']
+    # Recover only this deterministic fixture if a preceding harness readiness
+    # failure left its already-ended synthetic upstream in the recovery state.
+    for pending in api(care+'/requests',headers=headers)['items']:
+        if pending['status']=='recovery_required' and pending['content'].startswith('SYNTH_BROWSER_QUEUE_RESTART_'):
+            assert time.time()-pending['created_at']>30
+            api(care+'/requests/'+pending['id'],{'action':'recover','confirmed_stopped':True},headers)
     history=api(chatpath,headers=headers)['chat']['history']
     identifier,reply=str(uuid4()),str(uuid4())
     marker='SYNTH_BROWSER_QUEUE_RESTART_'+uuid4().hex[:8]
@@ -49,7 +55,7 @@ def main():
     for _ in range(120):
         try:
             if api('/health').get('status') is True:break
-        except (URLError,TimeoutError):pass
+        except (OSError,URLError,TimeoutError):pass
         time.sleep(1)
     else:raise TimeoutError('QA restart readiness')
     for _ in range(60):
