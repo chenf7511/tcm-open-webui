@@ -3,6 +3,7 @@
 	import { platformRequest as api } from '$lib/apis/carePlatform';
 	import { userSignOut } from '$lib/apis/auths';
 	import { APP_NAME, CARE_PRODUCT_VERSION } from '$lib/constants';
+	import CareRetainedHistory from '$lib/components/admin/CareRetainedHistory.svelte';
 	let data: any = null;
 	let error = '', notice = '', tab = 'overview', busy = false;
 	let account: any = null;
@@ -64,7 +65,7 @@
 	{#if data}
 		<p class="scope">平台超级管理员 · 查看全部机构与账号；进入档案后仍按其所属机构使用资料。</p>
 		<nav aria-label="平台管理导航">
-			{#each [['overview', '总览'], ['organizations', '机构管理'], ['accounts', '账号审核与权限'], ['directory', '全部档案'], ['audit', '操作记录']] as [id, label]}
+			{#each [['overview', '总览'], ['organizations', '机构管理'], ['accounts', '账号审核与权限'], ['directory', '全部档案'], ['retained', '受限历史存档'], ['audit', '操作记录']] as [id, label]}
 				<button class:active={tab === id} on:click={() => selectTab(id)}>{label}</button>
 			{/each}
 		</nav>
@@ -92,6 +93,8 @@
 		<section><h1>全部机构档案</h1><form class="search" on:submit|preventDefault={() => searchDirectory()}><input aria-label="搜索全部档案" placeholder="姓名、编号或机构" bind:value={query} /><button>搜索</button></form>
 			{#if directory}<p>共 {directory.total} 份，包含回收站记录</p>{#each directory.items as item}<div class="row"><div><strong>{item.name} {item.deleted ? '（回收站）' : ''}</strong><small>{item.number} · 所属机构：{item.hospital_name}</small></div><a class="button" href={'/care?hospital=' + item.hospital_id + (item.deleted ? '&recycle=1' : '&resident=' + item.id)}>{item.deleted ? '进入机构回收站' : '打开档案'}</a></div>{/each}<div class="heading"><button disabled={directory.page <= 1} on:click={() => searchDirectory(directory.page - 1)}>上一页</button><span>第 {directory.page} 页</span><button disabled={directory.page * 40 >= directory.total} on:click={() => searchDirectory(directory.page + 1)}>下一页</button></div>{/if}
 		</section>
+	{:else if data && tab === 'retained'}
+		<CareRetainedHistory />
 	{:else if data && tab === 'audit'}
 		<section><h1>最近的管理操作</h1>{#if !audit.length}<p>暂无操作记录</p>{/if}{#each audit as item}<details><summary>{new Date(item.created_at * 1000).toLocaleString('zh-CN')} · {item.action} · 版本 {item.revision}</summary><pre>{JSON.stringify(item.details, null, 2)}</pre><small>操作者：{data.users.find((u: any) => u.id === item.actor_id)?.name ?? item.actor_id}</small></details>{/each}</section>
 	{/if}

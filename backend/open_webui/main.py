@@ -882,6 +882,8 @@ from open_webui.routers import care_phone
 app.include_router(care_phone.router, tags=['care-phone'])
 from open_webui.routers import care_platform
 app.include_router(care_platform.router, prefix='/api/v1/care-platform', tags=['care-platform'])
+from open_webui.routers import care_history
+app.include_router(care_history.router, prefix='/api/v1/care-platform/retained-history', tags=['care-history'])
 app.include_router(groups.router, prefix='/api/v1/groups', tags=['groups'])
 app.include_router(files.router, prefix='/api/v1/files', tags=['files'])
 app.include_router(functions.router, prefix='/api/v1/functions', tags=['functions'])
