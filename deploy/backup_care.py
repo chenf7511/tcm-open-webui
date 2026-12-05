@@ -1,0 +1,67 @@
+"""Independent on-host clinical backup. No old service/code/venv required.
+
+SQLite is copied online. Immutable originals/source versions use hardlinks.
+The separately dumped vector index is rebuildable, not a cross-DB transaction.
+Diagnostics keep their own live retention. No automatic restore is provided.
+"""
+import argparse,json,os,re,shutil,sqlite3,subprocess,time
+from contextlib import closing
+from pathlib import Path
+ROOT=Path('/root/customer-care-preview')
+
+
+def immutable_tree(source,target):
+    source=source.resolve();target.mkdir(mode=0o700,parents=True,exist_ok=True);count=0
+    for folder,dirs,files in os.walk(source,followlinks=False):
+        relative=Path(folder).relative_to(source);dest=target/relative;dest.mkdir(mode=0o700,parents=True,exist_ok=True)
+        if any((Path(folder)/name).is_symlink() for name in dirs+files):raise ValueError('Backup does not follow symlinks')
+        for name in files:
+            item=Path(folder)/name
+            os.link(item,dest/name);count+=1
+    return count
+
+
+def sqlite_snapshot(source,target):
+    with closing(sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True)) as src,closing(sqlite3.connect(target)) as dest:
+        src.backup(dest);dest.commit();assert dest.execute('PRAGMA quick_check').fetchone()[0]=='ok'
+    target.chmod(0o600)
+
+
+def backup(root,*,dump_vector=True,retention=14):
+    assert retention>=1,'Keep at least one completed snapshot'
+    data=root/'data';assert (data/'webui.db').is_file()
+    assert shutil.disk_usage(root).free>512*1024**2,'Keep free space for live care'
+    daily=root/'backups/daily';daily.mkdir(mode=0o700,parents=True,exist_ok=True)
+    stamp=time.strftime('%Y%m%dT%H%M%SZ',time.gmtime());stage=daily/(stamp+'.partial');stage.mkdir(mode=0o700)
+    sqlite_snapshot(data/'webui.db',stage/'webui.db')
+    counts={}
+    for name in ('uploads','care_legacy_sources','retained_history'):
+        source=data/name
+        if source.is_symlink():raise ValueError('Unexpected clinical storage symlink')
+        if source.is_dir():counts[name]=immutable_tree(source,stage/name)
+    for name in ('env','native-phone.env','release.json'):
+        if (root/name).is_file():shutil.copyfile(root/name,stage/name);(stage/name).chmod(0o600)
+    if dump_vector:
+        values=dict(line.split('=',1) for line in (root/'env').read_text().splitlines() if '=' in line and not line.startswith('#'))
+        from urllib.parse import urlsplit
+        assert urlsplit(values['PGVECTOR_DB_URL']).path=='/customer_care_preview','Only the new care vector database may be backed up'
+        with (stage/'care-vector.dump').open('wb') as output,(stage/'vector-backup.log').open('w') as error:
+            result=subprocess.run(['docker','exec','hospital-eval-pgvector','pg_dump','-U','evaluation','-Fc','--no-owner','--no-acl','customer_care_preview'],stdout=output,stderr=error)
+        for file in (stage/'care-vector.dump',stage/'vector-backup.log'):file.chmod(0o600)
+        assert result.returncode==0,'Own vector database backup failed; inspect private diagnostic'
+    manifest={'created_at_utc':stamp,'sqlite_quick_check':'ok','original_links':counts,'vector_dump':dump_vector,
+        'cross_database_transaction':False,'diagnostics_store':'live_store_with_own_retention','retention_snapshots':retention}
+    (stage/'manifest.json').write_text(json.dumps(manifest,indent=2));(stage/'manifest.json').chmod(0o600)
+    final=daily/stamp;stage.rename(final)
+    completed=sorted([p for p in daily.iterdir() if re.fullmatch(r'\d{8}T\d{6}Z',p.name) and p.is_dir() and not p.is_symlink() and (p/'manifest.json').is_file()],key=lambda p:p.name,reverse=True)
+    for old in completed[retention:]:
+        assert old.resolve().parent==daily.resolve() and old!=final
+        shutil.rmtree(old)
+    return manifest
+
+
+if __name__=='__main__':
+    import fcntl
+    parser=argparse.ArgumentParser();parser.add_argument('--apply',action='store_true',required=True);parser.parse_args()
+    with open('/run/lock/customer-care-preview-release.lock','a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX);print(json.dumps(backup(ROOT)))

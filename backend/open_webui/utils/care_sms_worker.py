@@ -2,7 +2,7 @@
 import asyncio
 import json
 import sys
-from care_phone_provider import AliyunPhoneVerificationProvider
+from care_phone_provider import AliyunPhoneVerificationProvider,exception_metadata
 
 
 async def main():
@@ -17,8 +17,8 @@ async def main():
         else:
             raise ValueError('operation')
         print(json.dumps({'ok': True, 'accepted': accepted}))
-    except Exception:
-        print('{"ok":false}')
+    except Exception as error:
+        print(json.dumps({'ok':False,**exception_metadata(error)}))
         sys.exit(1)
 
 

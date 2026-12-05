@@ -4,9 +4,16 @@ import unittest
 from unittest.mock import patch
 from open_webui.utils import care_phone_auth as auth
 from open_webui.utils.care_phone_provider import PhoneAuthGuard,PhoneAuthRateLimitError
+from open_webui.utils.care_phone_provider import sms_metadata,exception_metadata,PhoneVerificationError
 
 
 class PhonePolicyTest(unittest.TestCase):
+    def test_sms_diagnostics_never_return_phone_codes_messages_or_credential_text(self):
+        result=sms_metadata('PhoneVerificationError','mobile=13900000101','13900000101')
+        self.assertEqual(result,{'error_type':'PhoneVerificationError','provider_code':'','request_id':''})
+        result=exception_metadata(PhoneVerificationError('secret-code-246810 credential-text',provider_code='InvalidAccessKeyId.NotFound',request_id='12345678-1234-1234-1234-123456789abc'))
+        self.assertEqual(result['provider_code'],'InvalidAccessKeyId.NotFound')
+        self.assertNotIn('246810',str(result));self.assertNotIn('credential-text',str(result))
     def test_existing_verified_hash_is_preserved_after_normalizing(self):
         expected=hashlib.sha256(b'tcm-phone-login:13900000001').hexdigest()
         for phone in ['13900000001','+86 139-0000-0001','008613900000001']:

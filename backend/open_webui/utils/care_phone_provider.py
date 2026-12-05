@@ -10,6 +10,7 @@ import re
 import threading
 import time
 import asyncio
+import logging
 from pathlib import Path
 from dataclasses import dataclass
 from uuid import uuid4
@@ -20,6 +21,21 @@ MAINLAND_MOBILE_RE = re.compile(r"1[3-9]\d{9}")
 
 class PhoneVerificationError(RuntimeError):
     """The SMS provider could not complete the requested operation."""
+    def __init__(self,message='',*,provider_code='',request_id=''):
+        super().__init__(message);self.provider_code=provider_code;self.request_id=request_id
+
+
+def sms_metadata(error_type='',provider_code='',request_id=''):
+    def allow(value,pattern):return str(value) if re.fullmatch(pattern,str(value or '')) else ''
+    return {'error_type':allow(error_type,r'[A-Za-z][A-Za-z0-9_]{0,79}'),
+        'provider_code':allow(provider_code,r'[A-Za-z][A-Za-z0-9_.-]{0,79}'),
+        'request_id':allow(request_id,r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')}
+
+
+def exception_metadata(error):
+    cause=error.__cause__;data=getattr(cause,'data',{})
+    return sms_metadata(type(error).__name__,getattr(error,'provider_code','') or getattr(cause,'code',''),
+        getattr(error,'request_id','') or (data.get('RequestId','') if isinstance(data,dict) else ''))
 
 
 class PhoneAuthRateLimitError(RuntimeError):
@@ -156,7 +172,7 @@ class AliyunPhoneVerificationProvider(PhoneVerificationProvider):
             raise PhoneVerificationError("Alibaba Cloud SMS send request failed") from exc
         body = response.body
         if not body or body.success is not True or str(body.code or "").upper() != "OK":
-            raise PhoneVerificationError(f"Alibaba Cloud SMS send rejected: {getattr(body, 'code', '')}")
+            raise PhoneVerificationError('Alibaba Cloud SMS send rejected',provider_code=getattr(body,'code',''),request_id=getattr(body,'request_id',''))
 
     async def check_code(self, mobile: str, code: str) -> bool:
         try:
@@ -176,7 +192,7 @@ class AliyunPhoneVerificationProvider(PhoneVerificationProvider):
             raise PhoneVerificationError("Alibaba Cloud SMS check request failed") from exc
         body = response.body
         if not body or body.success is not True or str(body.code or "").upper() != "OK":
-            raise PhoneVerificationError(f"Alibaba Cloud SMS check rejected: {getattr(body, 'code', '')}")
+            raise PhoneVerificationError('Alibaba Cloud SMS check rejected',provider_code=getattr(body,'code',''),request_id=getattr(body,'request_id',''))
         return bool(body.model and str(body.model.verify_result or "").upper() == "PASS")
 
 
@@ -187,6 +203,7 @@ class IsolatedAliyunProvider(PhoneVerificationProvider):
         if executable != '/opt/care-sms/bin/python':
             raise PhoneVerificationError('Invalid SMS runtime')
         worker = str(Path(__file__).with_name('care_sms_worker.py'))
+        started=time.monotonic();log=logging.getLogger(__name__)
         environment={key:value for key,value in os.environ.items() if key.startswith('ALIYUN_SMS_') or key in ('PATH','LANG','SSL_CERT_FILE','SSL_CERT_DIR')}
         try:
             process = await asyncio.create_subprocess_exec(executable, worker, env=environment,
@@ -196,13 +213,17 @@ class IsolatedAliyunProvider(PhoneVerificationProvider):
         try:
             output, _ = await asyncio.wait_for(process.communicate(json.dumps({
                 'operation': operation, 'mobile': normalize_mainland_mobile(mobile), 'code': code}).encode()), 16)
-            if process.returncode or len(output) > 1024:
+            if len(output) > 1024:
                 raise PhoneVerificationError('SMS worker failed')
             result = json.loads(output)
-            if result.get('ok') is not True:
+            if process.returncode or result.get('ok') is not True:
+                details=sms_metadata(result.get('error_type',''),result.get('provider_code',''),result.get('request_id',''))
+                log.warning('Care SMS operation=%s outcome=failed duration_ms=%s details=%s',operation,int((time.monotonic()-started)*1000),details)
                 raise PhoneVerificationError('SMS provider unavailable')
+            log.info('Care SMS operation=%s outcome=completed accepted=%s duration_ms=%s',operation,result.get('accepted') is True,int((time.monotonic()-started)*1000))
             return result.get('accepted') is True
-        except (TimeoutError, ValueError, OSError):
+        except (TimeoutError, ValueError, OSError) as error:
+            log.warning('Care SMS operation=%s outcome=failed duration_ms=%s error_type=%s',operation,int((time.monotonic()-started)*1000),type(error).__name__)
             raise PhoneVerificationError('SMS worker unavailable') from None
         finally:
             if process.returncode is None:

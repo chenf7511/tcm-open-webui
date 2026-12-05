@@ -40,8 +40,10 @@ def verify(before,after,resident_sources):
                 assert {k:v for k,v in old_chat.items() if k!='files'}=={k:v for k,v in new_chat.items() if k!='files'},'Native conversation body changed'
                 assert all(item in new_chat.get('files',[]) for item in old_chat.get('files',[]) if item.get('id') not in owned_files),'Native attachment removed'
             elif table=='file' and key in owned_files and new:
+                if obj(new['meta']).get('legacy_active') is False:
+                    assert obj(new['data']).get('content')==obj(old['data']).get('content'),'Withdrawn source overwrote historical native text'
                 assert {k:v for k,v in old.items() if k not in ('hash','filename','path','updated_at','data','meta')}=={k:v for k,v in new.items() if k not in ('hash','filename','path','updated_at','data','meta')}
-                for field,allowed in [('data',{'legacy_attachment','source_revision','content','legacy_source_content_sha256','legacy_content_confirmation','legacy_incoming_content'}),('meta',{'legacy_active','legacy_source_case_id','name','content_type','size'})]:
+                for field,allowed in [('data',{'legacy_attachment','source_revision','content','legacy_source_content_sha256','legacy_content_confirmation','legacy_incoming_content','legacy_withdrawal_note'}),('meta',{'legacy_active','legacy_source_case_id','name','content_type','size'})]:
                     assert {k:v for k,v in obj(old[field]).items() if k not in allowed}=={k:v for k,v in obj(new[field]).items() if k not in allowed},'Native file annotations changed'
             elif table=='chat_file' and new is None and old['chat_id'] in owned_chats and old['file_id'] in owned_files:continue
             else:raise AssertionError('Existing native clinical row changed: '+table)

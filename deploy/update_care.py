@@ -220,7 +220,10 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
         if json.loads(manifest_path.read_text())['commit'] == front:
             cloud.private_file(manifest_path, json.dumps(previous, indent=2))
         if renamed:
-            run('docker', 'rename', old_name, cloud.CONTAINER)
-            run('docker', 'update', '--restart', 'unless-stopped', cloud.CONTAINER)
+            cloud.compatible_rollback(info,original_env,stamp)
+            restored=json.loads(manifest_path.read_text())
+            restored['runtime_rollback']={'database_restored':False,'schema_retained':True,
+                'db_upgrades_disabled':True,'original_retained_container':old_name}
+            cloud.private_file(manifest_path,json.dumps(restored,indent=2))
         if stopped: run('systemctl', 'start', 'customer-care-preview.service')
         raise

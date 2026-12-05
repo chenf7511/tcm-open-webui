@@ -39,3 +39,26 @@ def healthy(commit=None):
             if response.status!=200:return False
         with urlopen('http://127.0.0.1:28184/_app/version.json',timeout=3) as response:return json.load(response)['version']==commit
     except Exception:return False
+
+
+def compatible_rollback(info,original_env,stamp):
+    """Retain new business data and additive schema when starting the old code.
+
+    An old Alembic graph cannot resolve a newer revision, even if all its tables
+    are compatible. Recreate only the old runtime, explicitly skipping upgrades;
+    never downgrade the live revision or restore an old business database.
+    """
+    assert info['Name']=='/'+CONTAINER
+    values=dict(line.split('=',1) for line in original_env.splitlines() if '=' in line and not line.startswith('#'))
+    values['ENABLE_DB_MIGRATIONS']='false'
+    raw=''.join(k+'='+v+'\n' for k,v in values.items())
+    path=ROOT/'backups'/('compatible-rollback-env-'+stamp);private_file(path,raw);private_file(ROOT/'env',raw)
+    args=['docker','run','-d','--pull=never','--name',CONTAINER,'--restart','unless-stopped',
+        '--network',info['HostConfig']['NetworkMode'],'--add-host','host.docker.internal:host-gateway',
+        '--memory',str(info['HostConfig']['Memory']),'--memory-swap',str(info['HostConfig']['MemorySwap']),
+        '--cpus','0.6','--env-file',str(path),'-p','127.0.0.1:28184:8080','--log-opt','max-size=5m','--log-opt','max-file=3']
+    for key,value in (info['Config']['Labels'] or {}).items():args+=['--label',key+'='+value]
+    for mount in info['Mounts']:
+        assert mount['Type']=='bind'
+        args+=['--mount','type=bind,src='+mount['Source']+',dst='+mount['Destination']+(',readonly' if not mount['RW'] else '')]
+    run(*args,info['Image'])

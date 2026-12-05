@@ -25,6 +25,13 @@ class MigrationProtectionTest(unittest.TestCase):
         after=copy.deepcopy(self.before);intake=json.loads(after['customer_care_state']['r']['intake']);intake['cleared']={'value':'source value','source_case_id':'s'}
         after['customer_care_state']['r']['intake']=json.dumps(intake)
         with self.assertRaises(AssertionError):guard.verify(self.before,after,{'r':'s'})
+    def test_source_withdrawal_cannot_erase_native_attachment_text(self):
+        self.before['file']['file']={'id':'file','data':json.dumps({'content':'native correction'}),'meta':json.dumps({'source':'legacy_original','legacy_source_case_id':'s','legacy_active':True})}
+        after=copy.deepcopy(self.before)
+        after['file']['file']['meta']=json.dumps({'source':'legacy_original','legacy_source_case_id':'s','legacy_active':False})
+        self.assertTrue(guard.verify(self.before,after,{'r':'s'}))
+        after['file']['file']['data']=json.dumps({'content':'source withdrawal notice'})
+        with self.assertRaises(AssertionError):guard.verify(self.before,after,{'r':'s'})
 
 
 if __name__=='__main__':unittest.main()

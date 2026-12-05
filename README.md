@@ -1,8 +1,8 @@
 <h2>Open WebUI</h2>
 
-This fork powers the 岐元中医智能体 hospital workspace. See the [current care operations and usage guide](docs/ops/care-hospital-platform-20261204.md) and [verification record](docs/testing/care-hospital-platform-20261204.md). Upstream attribution and license are retained below.
+This fork powers the 岐元中医智能体 hospital workspace. See the [standalone platform and migration guide](docs/ops/care-standalone-platform-20261205.md) and [standalone verification record](docs/testing/care-standalone-platform-20261205.md), plus the [care workspace usage guide](docs/ops/care-hospital-platform-20261204.md). Upstream attribution and license are retained below.
 
-The clinical-context policy is documented in the [operations guide](docs/ops/care-context-policy.md) and [five-workstream acceptance record](docs/testing/care-context-acceptance-20261205.md). Flags remain off by default; a single allowlisted test institution runs the verified pilot while partner hospitals retain their existing policy.
+The clinical-context policy is documented in the [operations guide](docs/ops/care-context-policy.md) and [five-workstream acceptance record](docs/testing/care-context-acceptance-20261205.md). Flags remain off by default; the standalone deployment explicitly enables the reviewed policy for all active institutions. Earlier records describing the single-institution pilot are historical, not the standalone rollout configuration.
 
 For the separate platform super-admin account, institution and account management, see the [platform administration guide](docs/ops/care-platform-administration-20261204.md) and [administration verification record](docs/testing/care-platform-admin-20261204.md). See [branding and protected diagnostics](docs/ops/care-branding-and-diagnostics.md) for prompt provenance and diagnostic access.
 

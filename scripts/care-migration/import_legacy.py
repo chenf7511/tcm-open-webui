@@ -318,7 +318,9 @@ async def run(args):
                 original_id=(old.data or {}).get('legacy_attachment',{}).get('id')
                 if original_id and old.id==file_id(namespace,case['id'],original_id) and old.id not in current_ids:
                     old.meta={**(old.meta or {}),'legacy_active':False,'legacy_source_case_id':case['id']}
-                    old.data={**(old.data or {}),'content':'原系统已撤回此附件，历史引用待核对，不得再当作当前依据。'}
+                    old.data={**(old.data or {}),
+                        'legacy_withdrawal_note':'原系统已撤回此附件，历史引用待核对，不得再当作当前依据。',
+                        'legacy_content_confirmation':'withdrawn_at_source_preserved_as_history'}
                     withdrawn.append({'file_id':old.id,'source_attachment_id':original_id,'source_revision':prior.source_revision,
                         'status':'withdrawn_at_source','note':'原系统已移除，历史引用待核对；未继续作为当前资料'})
                     await db.execute(delete(ChatFile).where(ChatFile.chat_id==resident.chat_id,ChatFile.file_id==old.id))
