@@ -62,6 +62,15 @@ def exact_pages(text, size):
     return [(offset, text[offset:offset + size]) for offset in range(0, len(text), size)]
 
 
+def reading_decision(source, *, trigger=None, meter=None):
+    files = (source.get('attachment_sources') or {}).get('items') or source.get('attachment_excerpts') or []
+    tokens = (meter or Meter()).count({'legacy_sources': source.get('legacy_sources', []), 'files': files})
+    trigger = trigger or positive('CARE_CONTEXT_SOURCE_REDUCTION_TRIGGER_TOKENS', 64000)
+    return {'estimated_source_tokens': tokens, 'trigger_tokens': trigger,
+            'action': 'paged_reading' if tokens > trigger else 'originals_retained',
+            'boundary': 'Preserve raw sources within budget; fewer input tokens alone do not prove lower cost or latency.'}
+
+
 async def read_long_source(item, *, scope, model, read, root, page_size=12000, max_calls=24):
     original = canonical(item['content'])
     checksum = digest(item['content'])
@@ -189,11 +198,15 @@ async def prepare_source_context(request, form_data, metadata, user):
             continue
         if not isinstance(value, dict):
             continue
-        value, report = await process_sources(value, scope=scope, model=model, read=read, root=cache_root(),
-            threshold=positive('CARE_CONTEXT_LONG_SOURCE_TOKENS', 6000),
-            max_calls=positive('CARE_CONTEXT_SOURCE_MAX_CALLS', 24))
+        decision = reading_decision(value)
+        metadata['care_source_processing_decision'] = decision
+        report = []
+        if decision['action'] == 'paged_reading':
+            value, report = await process_sources(value, scope=scope, model=model, read=read, root=cache_root(),
+                threshold=positive('CARE_CONTEXT_LONG_SOURCE_TOKENS', 6000),
+                max_calls=positive('CARE_CONTEXT_SOURCE_MAX_CALLS', 24))
         files = (value.get('attachment_sources') or {}).get('items') or value.get('attachment_excerpts') or []
-        if files:
+        if files and decision['action'] == 'paged_reading':
             # Reuse the same reader for complete extracted documents. Original
             # image bytes remain separate and aren't called OCR/vision evidence.
             envelope = {'sources': [{'archive_id': scope['resident_id'], 'ref': 'file:' + item['id'],
@@ -224,4 +237,4 @@ async def prepare_source_context(request, form_data, metadata, user):
              'payload_sha256': digest(item), 'all_original_pages_processed': item.get('all_original_pages_processed')}
             for item in files]
         metadata['care_attachment_context'] = metadata['care_context_inventory']['attachment_excerpts']
-        await event(metadata, 'context.sources_processed', {'source_reading': report}, policy=VERSION)
+        await event(metadata, 'context.sources_processed', {'source_reading': report}, policy=VERSION, decision=decision)

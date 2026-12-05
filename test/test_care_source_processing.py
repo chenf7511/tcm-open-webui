@@ -15,6 +15,14 @@ SCOPE = {'hospital_id': 'hospital-A', 'resident_id': '00000000-0000-4000-8000-00
 
 
 class SourceReadingTest(unittest.IsolatedAsyncioTestCase):
+    def test_short_sources_keep_originals_without_an_extra_model_call(self):
+        from open_webui.utils.care_context_budget import Meter
+        meter=Meter(counter=len)
+        short={'attachment_sources':{'items':[{'id':'f','text':'2026-11-16 5.5 mmol/L 未知'}]}}
+        self.assertEqual(reading.reading_decision(short,trigger=1000,meter=meter)['action'],'originals_retained')
+        long={'attachment_sources':{'items':[{'id':'f','text':'合成长文'*1000}]}}
+        self.assertEqual(reading.reading_decision(long,trigger=1000,meter=meter)['action'],'paged_reading')
+
     async def test_lossless_pages_cache_resume_and_changed_source(self):
         item = {'archive_id': 'archive-A', 'ref': 'document:doc-A',
                 'content': {'text': '2026-11-16 5.5 mmol/L；原草稿撤回；过敏史未知。' * 1200}}
