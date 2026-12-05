@@ -45,11 +45,13 @@ async def account_card(db,row):
     access=await db.get(PlatformAccess,row.id)
     phone=await db.scalar(select(CarePhoneIdentity).where(CarePhoneIdentity.user_id==row.id))
     application=await db.scalar(select(CarePhoneApplication).where(CarePhoneApplication.user_id==row.id))
+    source_profile=await db.scalar(select(PlatformEvent).where(PlatformEvent.target_id==row.id,PlatformEvent.action=='account.source_profile').order_by(PlatformEvent.revision.desc()).limit(1))
     groups=(await db.scalars(select(GroupMember.group_id).join(HospitalWorkspace,HospitalWorkspace.id==GroupMember.group_id)
         .where(GroupMember.user_id==row.id))).all()
     return {'id':row.id,'name':row.name,'email':row.email,'native_role':row.role,
         'status':'disabled' if access and access.disabled else ('rejected' if application and application.status=='rejected' else 'pending') if row.role=='pending' else 'approved',
         'mobile_hint':('尾号 '+phone.mobile_last4) if phone else '',
+        'source_approval':source_profile.details if source_profile else None,
         'application':{'organization':application.organization,'department':application.department,'decision_note':application.decision_note} if application else None,
         'is_platform_admin':bool(access and access.is_admin and not access.disabled and row.role=='admin'),
         'hospital_ids':list(groups),

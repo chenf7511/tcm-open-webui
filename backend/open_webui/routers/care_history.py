@@ -5,11 +5,35 @@ from fastapi.responses import FileResponse
 from open_webui.env import DATA_DIR
 from open_webui.utils.care_platform import platform_admin
 from open_webui.utils import care_history_store as store
+from sqlalchemy import select
+from uuid import uuid5,NAMESPACE_URL
+from open_webui.internal.db import get_async_db
+from open_webui.models.care_legacy import CareLegacyArchive
+from open_webui.models.customer_purge import PurgeReceipt
 
 router = APIRouter(dependencies=[Depends(platform_admin)])
 
 
 def root(): return Path(DATA_DIR) / 'retained_history'
+
+
+async def exclusions():
+    async with get_async_db() as db:
+        mapped=set((await db.scalars(select(CareLegacyArchive.source_case_id).where(CareLegacyArchive.namespace=='api.ican.vip'))).all())
+        receipts={value for row in (await db.scalars(select(PurgeReceipt.record_ids))).all() for value in row}
+    blocked=set()
+    if receipts:
+        try:
+            with store.connect(root()) as db:
+                for row in db.execute("SELECT id FROM records WHERE kind='tcm_cases'"):
+                    if str(uuid5(NAMESPACE_URL,'care-legacy-v1:api.ican.vip:resident:'+row['id'])) in receipts:blocked.add(row['id'])
+        except FileNotFoundError:pass
+    return mapped,blocked
+
+
+async def retained(identifier):
+    _,blocked=await exclusions()
+    if identifier in blocked:raise HTTPException(410,'该档案已在新平台永久删除，历史存档不会将其恢复')
 
 
 def read(kind, identifier):
@@ -26,14 +50,17 @@ def status(response:Response):
 
 
 @router.get('/cases')
-def cases(response:Response,q:str=Query('',max_length=80),page:int=Query(1,ge=1,le=100000)):
+async def cases(response:Response,q:str=Query('',max_length=80),page:int=Query(1,ge=1,le=100000)):
     response.headers['Cache-Control']='private, no-store'
-    try:return store.catalog(root(),query=q,page=page)
+    mapped,blocked=await exclusions()
+    try:return {**store.catalog(root(),query=q,page=page,exclude_ids=sorted(mapped|blocked)),
+        'already_migrated':len(mapped),'scope':'unassigned_retained_sources'}
     except FileNotFoundError:raise HTTPException(404,'历史存档尚未安装') from None
 
 
 @router.get('/cases/{identifier}')
-def case(identifier:str,response:Response):
+async def case(identifier:str,response:Response):
+    await retained(identifier)
     from open_webui.utils.care_legacy import clinical_projection
     from open_webui.utils.care_legacy_conversation import conversation_documents
     source,row=read('tcm_cases',identifier)
@@ -49,14 +76,16 @@ def case(identifier:str,response:Response):
 
 
 @router.get('/cases/{identifier}/original')
-def original(identifier:str,response:Response):
+async def original(identifier:str,response:Response):
+    await retained(identifier)
     source,row=read('tcm_cases',identifier)
     response.headers['Cache-Control']='private, no-store'
     return {'source':source,'sha256':row['sha256']}
 
 
 @router.get('/cases/{identifier}/files/{asset_id}')
-def asset(identifier:str,asset_id:str):
+async def asset(identifier:str,asset_id:str):
+    await retained(identifier)
     with store.connect(root()) as db:
         row=db.execute('SELECT * FROM assets WHERE case_id=? AND id=?',(identifier,asset_id)).fetchone()
         if not row or not row['available']:raise HTTPException(404,'原文件在来源中不可用')

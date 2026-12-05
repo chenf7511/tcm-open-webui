@@ -25,7 +25,7 @@
   <small>来源快照：{status.manifest.captured_at} · 档案 {status.counts.tcm_cases ?? 0} 份 · 原文件 {status.files} 份</small>
   {#if status.missing_files}<p>来源中有 {status.missing_files} 个文件引用不可用，已保留引用及缺失状态。</p>{/if}
   <form on:submit|preventDefault={()=>search()}><input aria-label="查找受限历史档案" placeholder="姓名或原档案标识" bind:value={query}/><button>搜索</button></form>
-  {#if list}<p>共 {list.total} 份</p>{#each list.items as item}<div class="row"><div><strong>{item.name}</strong><small>{item.updated_at} · {item.id}</small></div><button disabled={busy} on:click={()=>open(item.id)}>查看</button></div>{/each}
+  {#if list}<p>待核对归属 {list.total} 份；另有 {list.already_migrated ?? 0} 份已迁入机构，可从客户工作台查看。</p>{#each list.items as item}<div class="row"><div><strong>{item.name}</strong><small>{item.updated_at} · {item.id}</small></div><button disabled={busy} on:click={()=>open(item.id)}>查看</button></div>{/each}
    <div class="pager"><button disabled={list.page<=1} on:click={()=>search(list.page-1)}>上一页</button><span>第 {list.page} 页</span><button disabled={list.page*30>=list.total} on:click={()=>search(list.page+1)}>下一页</button></div>
   {/if}
  {:else if status}<p>历史存档正在准备，迁移完成后可在这里查看。</p>{/if}

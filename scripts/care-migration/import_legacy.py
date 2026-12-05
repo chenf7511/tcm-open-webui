@@ -55,6 +55,7 @@ async def run(args):
     from open_webui.utils.customer_care import intake_progress_id
     from open_webui.utils.care_expert import canonical, sha
     from open_webui.utils.auth import get_password_hash
+    from open_webui.utils.care_import_content import attachment_content,merge_content
     from open_webui.config import UPLOAD_DIR
     import secrets
     snapshot_path=Path(args.snapshot).resolve()
@@ -189,6 +190,15 @@ async def run(args):
                 # Exercise projection in dry run too; preserve original raw separately.
                 clinical_projection(case)
                 continue
+            previous_case=None
+            if prior:
+                from open_webui.utils.care_legacy import raw_root,verify_raw
+                previous_version=await db.scalar(select(CareLegacyRevision).where(CareLegacyRevision.archive_id==prior.id,CareLegacyRevision.source_digest==prior.source_digest))
+                if previous_version:
+                    previous_path=(raw_root()/previous_version.raw_file).resolve()
+                    if previous_path.is_relative_to(raw_root().resolve()) and verify_raw(previous_path,prior.source_digest):
+                        import gzip
+                        with gzip.open(previous_path,'rt',encoding='utf-8') as stream:previous_case=json.load(stream)
             resident_id=prior.resident_id if prior else stable(namespace+':resident:'+case['id'])
             source_file=preserve_raw(resident_id,raw,ref['sha256'])
             if not prior:
@@ -263,11 +273,8 @@ async def run(args):
                     continue
                 identifier=file_id(namespace,case['id'],item['source_attachment_id'])
                 original=item['original']
-                observations=[{key:value for key,value in event.items() if key in ('id','event_type','content','source',
-                    'occurred_at','created_at','review_status','review_note','reviewed_by_user_id','reviewed_at')}
-                    for event in case.get('events') or [] if event.get('related_attachment_id')==item['source_attachment_id']]
                 existing_file=await db.get(File,identifier)
-                content=canonical({'source':'原系统识别与人工核实记录','records':observations}) if observations else ''
+                content=attachment_content(case,item['source_attachment_id'])
                 if not existing_file:
                     db.add(File(id=identifier,user_id=hospital.owner_id,hash=item['sha256'],filename=original['filename'],
                         path=str(Path(UPLOAD_DIR)/blob_name(namespace,case['id'],item)),
@@ -282,10 +289,15 @@ async def run(args):
                     db.add(ChatFile(id=stable(resident.chat_id+':'+identifier),user_id=hospital.owner_id,
                         chat_id=resident.chat_id,message_id=None,file_id=identifier,created_at=now,updated_at=now))
                 else:
+                    content_update,content_conflict=merge_content(str((existing_file.data or {}).get('content') or ''),
+                        attachment_content(previous_case,item['source_attachment_id']) if previous_case is not None else None,content)
+                    if content_conflict:
+                        prior.sections={**prior.sections,'migration_conflicts':[*prior.sections.get('migration_conflicts',[]),
+                            {'file_id':identifier,'resolution':'保留新平台附件文字；原系统变更单独留存，待医护核对'}]}
                     existing_file.hash=item['sha256'];existing_file.filename=original['filename']
                     existing_file.path=str(Path(UPLOAD_DIR)/blob_name(namespace,case['id'],item))
                     existing_file.data={**(existing_file.data or {}),'legacy_attachment':original,
-                        'source_revision':prior.source_revision,'content':content}
+                        'source_revision':prior.source_revision,**content_update}
                     existing_file.meta={**(existing_file.meta or {}),'legacy_active':True,'legacy_source_case_id':case['id'],
                         'name':original['filename'],'content_type':original['content_type'],'size':item['bytes']}
                     existing_file.updated_at=now

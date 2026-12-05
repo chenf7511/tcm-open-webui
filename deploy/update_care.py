@@ -32,6 +32,8 @@ pilot_path = Path(sys.argv[7]) if len(sys.argv) > 7 else None
 runtime_image = sys.argv[8] if len(sys.argv) > 8 else None
 assert runtime_image and re.fullmatch('sha256:[0-9a-f]{64}',runtime_image),'Verified standalone runtime image required'
 native_phone=cloud.environment(ROOT/'native-phone.env')
+from care_tokenizer_cache import ensure_cache
+ensure_cache(ROOT/'data/cache/tiktoken')
 assert native_phone.get('CARE_PHONE_AUTH_ENABLED')=='1' and native_phone.get('CARE_PHONE_AUTH_PROVIDER')=='aliyun'
 assert not any('TEST' in key or 'LEGACY' in key for key in native_phone),'Production cannot use QA or legacy authentication'
 pilot = {}
@@ -150,6 +152,23 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
             args.extend(['--mount', 'type=bind,src=' + source + ',dst=' + mount['Destination'] + (',readonly' if not mount['RW'] else '')])
             assert not source.startswith(('/root/projects/tcm-agent','/root/hospital-workspace-qa-')),'Retired source/evaluation mount refused'
         assert cloud.snapshot(ROOT / 'data/webui.db') == before, 'Business data changed during stopped interval'
+        history=ROOT/'data/retained_history'
+        assert (history/'history.sqlite').is_file() and (history/'knowledge.sqlite').is_file(),'Install and verify independent retained sources first'
+        migration=release/'source/scripts/care-migration'
+        assert (migration/'import_native_accounts.py').is_file()
+        for mode in ('preflight','apply','repeat'):
+            command=['docker','run','--rm','--pull=never','--network=none','--memory=500m','--memory-swap=700m','--cpus=.5',
+                '--label','vip.ican.care.identity-migration='+backend,'--env-file',str(env_path),'-e','PYTHONPATH=/app/backend',
+                '-e','ENABLE_DB_MIGRATIONS=true',
+                '--mount','type=bind,src='+str(release/'source/backend/open_webui')+',dst=/app/backend/open_webui,readonly',
+                '--mount','type=bind,src='+str(ROOT/'data')+',dst=/app/backend/data',
+                '--mount','type=bind,src='+str(migration)+',dst=/migration,readonly','--entrypoint','python',runtime_image,
+                '/migration/import_native_accounts.py','--source','/app/backend/data/retained_history']
+            if mode!='preflight':command.append('--apply')
+            result=subprocess.run(command,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=180)
+            cloud.private_file(ROOT/'migration'/('native-'+stamp+'-'+mode+'.log'),result.stdout)
+            assert result.returncode==0,'Native account migration failed; inspect private migration log'
+            assert cloud.snapshot(ROOT/'data/webui.db')==before,'Account migration changed clinical rows'
         run(*args, runtime_image)
         created = True
         for _ in range(120):

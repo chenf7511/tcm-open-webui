@@ -32,9 +32,12 @@ def escaped(value):
     return '%' + value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
 
 
-def catalog(root, kind='tcm_cases', query='', page=1, size=30):
+def catalog(root, kind='tcm_cases', query='', page=1, size=30, exclude_ids=()):
     with connect(root) as db:
         where = 'kind=?'; args = [kind]
+        if exclude_ids:
+            where+=' AND id NOT IN ('+','.join('?' for _ in exclude_ids)+')'
+            args+=list(exclude_ids)
         if query.strip():
             where += " AND (name LIKE ? ESCAPE '\\' OR id LIKE ? ESCAPE '\\')"
             args += [escaped(query.strip())] * 2

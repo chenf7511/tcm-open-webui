@@ -38,6 +38,20 @@ def build(root):
         output.execute('INSERT INTO knowledge VALUES(?,?,?,?,?,?,?,?)',(item['id'],item['title'],item['summary'],item['current_version_id'],item['access_policy_id'],item['updated_at'],hashlib.sha256(raw).hexdigest(),gzip.compress(raw,mtime=0)))
         count+=1
         if count%500==0:output.commit()
+    # The original v1 library has no draft flag: visibility was explicitly
+    # audience=doctor OR all (app/ingestion.py). Keep that policy, not author guesses.
+    for row in source.execute("SELECT * FROM records WHERE kind='tcm_knowledge_items'"):
+        original=unpack(row)
+        if original['audience'] not in ('doctor','all'):continue
+        item=original['data'];identifier='v1:'+original['id']
+        content={'id':identifier,'title':item['title'],'summary':str(item.get('content') or '')[:400],
+            'version_id':row['sha256'],'source_fingerprint':row['sha256'],'source_updated_at':original['updated_at'],
+            'policy':'legacy_audience_'+original['audience'],'source_platform':item.get('source_platform'),
+            'blocks':[{'name':item['title'],'type':item.get('content_type','text'),'content':item.get('content',''),'position':0}],
+            'boundary':'原知识资料库，保留原受众范围、来源与版本；不是当前客户事实或已采用方案。'}
+        raw=json.dumps(content,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
+        output.execute('INSERT INTO knowledge VALUES(?,?,?,?,?,?,?,?)',(identifier,item['title'],content['summary'],row['sha256'],content['policy'],original['updated_at'],hashlib.sha256(raw).hexdigest(),gzip.compress(raw,mtime=0)))
+        count+=1
     output.commit();assert output.execute('PRAGMA quick_check').fetchone()[0]=='ok';output.close();source.close();path.rename(root/'knowledge.sqlite')
     print(json.dumps({'published_professional_knowledge':count,'source_writes':0,'model_requests':0}))
 

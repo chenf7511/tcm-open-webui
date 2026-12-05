@@ -64,6 +64,10 @@ def stop_import(container, label):
 
 
 def migrate(args):
+    global EXPORT
+    EXPORT=Path(args.export).resolve()
+    assert EXPORT.parent==Path('/root') and EXPORT.name.startswith('care-migration-')
+    from care_migration_guard import capture,verify
     release=json.loads((ROOT/'release.json').read_text())
     assert release['backend_commit']==args.commit,'Wrong deployed care version'
     manifest=json.loads((EXPORT/'manifest.json').read_text())
@@ -78,8 +82,6 @@ def migrate(args):
     assert snapshot['hospital_scope_digest']==hashlib.sha256(json.dumps(scope,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()).hexdigest()
     assert snapshot['organizations']==scope['aliases'] and not snapshot['quarantine']
     assert manifest['originals_available']==manifest['attachments']
-    source_pid=run('systemctl','show','tcm-agent.service','-p','MainPID')
-    assert source_pid!='MainPID=0'
     info=json.loads(run('docker','inspect',NAME))[0]
     assert info['State']['Running']
     assert any(item['Destination']=='/app/backend/data' and item['Source']==str(ROOT/'data') for item in info['Mounts'])
@@ -90,9 +92,7 @@ def migrate(args):
     assert shutil.disk_usage(ROOT).free>400*1024**2,'Insufficient space for migration backup and data'
     credentials_path=ROOT/'platform-admin.json'
     if credentials_path.exists():credentials=json.loads(credentials_path.read_text())
-    else:
-        accounts=json.loads(Path('/root/hospital-workspace-qa-20261201/accounts.json').read_text())
-        credentials={'email':'admin@workspace-qa.example.invalid','password':accounts['admin']}
+    else:raise RuntimeError('Independent platform administrator credentials required')
     auth=http('/api/v1/auths/signin',{'email':credentials['email'],'password':credentials['password']})
     token=auth['token'];mapping_path=ROOT/'migration/target.json'
     if mapping_path.exists():
@@ -133,7 +133,9 @@ def migrate(args):
     try:
         stopped=True;run('systemctl','stop','customer-care-preview.service')
         with sqlite3.connect(ROOT/'data/webui.db') as db:
-            baseline=originals(db)
+            baseline=capture(db)
+            affected={r['id'] for r in snapshot['cases'] if db.execute('SELECT 1 FROM care_legacy_archive WHERE source_case_id=? AND source_digest!=?',(r['id'],r['sha256'])).fetchone()}
+            resident_sources={r[0]:r[1] for r in db.execute('SELECT resident_id,source_case_id FROM care_legacy_archive') if r[1] in affected}
             backup=ROOT/'backups'/('before-legacy-'+stamp+'.db')
             with sqlite3.connect(backup) as target:db.backup(target);assert target.execute('PRAGMA quick_check').fetchone()[0]=='ok'
             backup.chmod(0o600)
@@ -164,8 +166,8 @@ def migrate(args):
             if mode=='repeat':assert result['counts']['archives_new']==0 and result['counts']['archives_unchanged']==len(snapshot['cases'])
             results.append(result)
         with sqlite3.connect(ROOT/'data/webui.db') as db:
-            current=originals(db)
-            assert all(current[table].get(key)==digest for table,rows in baseline.items() for key,digest in rows.items()), 'Existing care row changed during import'
+            current=capture(db)
+            assert verify(baseline,current,resident_sources),'Native clinical changes were not preserved'
             assert db.execute('PRAGMA quick_check').fetchone()[0]=='ok'
             # Limit model access to the new hospital group, preserving old grants.
             from uuid import uuid4
@@ -181,12 +183,12 @@ def migrate(args):
         if stopped:
             stop_import(container,import_label)
             run('systemctl','start','customer-care-preview.service')
-        assert source_pid==run('systemctl','show','tcm-agent.service','-p','MainPID')
-    print('PASS: hospital migration complete; existing care rows preserved; original service PID unchanged')
+    print('PASS: hospital migration complete from portable export; native clinical rows preserved')
 
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--commit',required=True);parser.add_argument('--apply',action='store_true')
+    parser.add_argument('--export',default=str(EXPORT))
     args=parser.parse_args()
     with open('/run/lock/customer-care-preview-release.lock','a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX);migrate(args)

@@ -72,6 +72,14 @@ def plan(root):
     return accounts
 
 
+def application_decision(account,pending):
+    profile=account['profile']
+    if not pending:return 'approved',str(profile.get('decision_note') or '')
+    if account['approved']:return 'pending','原专业审核通过；待管理员核对所属机构'
+    status='rejected' if profile.get('status')=='rejected' else 'pending'
+    return status,str(profile.get('decision_note') or '')
+
+
 async def run(args):
     from sqlalchemy import select,text
     from open_webui.internal.db import get_async_db
@@ -103,6 +111,15 @@ async def run(args):
             known={r.source_user_id for r in rows}
             for alias in account['aliases']:
                 if alias not in known:db.add(CareLegacyIdentity(id=str(uuid4()),namespace='api.ican.vip',source_user_id=alias,source_principal_id=account['principal'],user_id=identifier,source_status='active',created_at=now))
+            prior_profile=await db.scalar(select(PlatformEvent.id).where(PlatformEvent.target_id==identifier,PlatformEvent.action=='account.source_profile').limit(1))
+            if not prior_profile:
+                profile=account['profile'];state.revision+=1
+                db.add(PlatformEvent(id=str(uuid4()),actor_id='one-time-native-migration',action='account.source_profile',target_id=identifier,
+                    revision=state.revision,details={'source_principal_id':account['principal'],
+                        'original_decision':'approved' if account['approved'] else profile.get('status','pending'),
+                        'organization':profile.get('organization') or '', 'department':profile.get('department') or '',
+                        'decision_note':profile.get('decision_note') or '',
+                        'boundary':'原专业授权与申请资料；机构归属以新平台明确分配为准'},created_at=now))
             for phone in account['phones']:
                 prior=await db.get(CarePhoneIdentity,phone['hash'])
                 other=await db.scalar(select(CarePhoneIdentity).where(CarePhoneIdentity.user_id==identifier))
@@ -112,12 +129,13 @@ async def run(args):
                 existing=await db.get(CarePhoneApplication,phone['hash'])
                 if not existing:
                     profile=account['profile'];pending=user.role=='pending'
+                    decision,decision_note=application_decision(account,pending)
                     counts['pending_hospital_confirmation']+=int(pending and account['approved'])
                     department=profile.get('department') or ''
                     if not department:
                         match=re.search(r'科室/岗位[：:]\s*([^；;\n]+)',str(profile.get('note') or ''));department=match.group(1).strip() if match else ''
-                    db.add(CarePhoneApplication(mobile_hash=phone['hash'],user_id=identifier,name=user.name,organization=profile.get('organization') or '',department=department,status='pending' if pending else 'approved',
-                        decision_note='原专业审核通过；待管理员核对所属机构' if pending and account['approved'] else '',revision=1,created_at=now,updated_at=now))
+                    db.add(CarePhoneApplication(mobile_hash=phone['hash'],user_id=identifier,name=user.name,organization=profile.get('organization') or '',department=department,status=decision,
+                        decision_note=decision_note,revision=1,created_at=now,updated_at=now))
         await db.flush()
         if args.apply:
             state.revision+=1

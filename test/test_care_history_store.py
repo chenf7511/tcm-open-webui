@@ -24,6 +24,7 @@ class RetainedStoreTest(unittest.TestCase):
         self.assertEqual(store.catalog(self.root,query='%')['total'],1)
         self.assertEqual(store.catalog(self.root,query='_')['total'],0)
         self.assertEqual(store.catalog(self.root,query="' OR 1=1 --")['total'],0)
+        self.assertEqual(store.catalog(self.root,exclude_ids=['source-1'])['total'],0)
 
     def test_reader_cannot_write(self):
         with store.connect(self.root) as db:

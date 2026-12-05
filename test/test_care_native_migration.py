@@ -40,6 +40,13 @@ class NativeMigrationTest(unittest.TestCase):
         with self.assertRaises(ValueError):native.plan(self.root)
     def test_patient_without_professional_approval_is_retained_without_professional_access(self):
         self.user('patient-only');self.assertEqual(native.plan(self.root),[])
+    def test_rejected_applicant_preserves_reason_and_resubmission_path(self):
+        mobile='13900000101';identifier='phone:'+hashlib.sha256(('tcm-phone-login:'+mobile).encode()).hexdigest()
+        self.user(identifier)
+        self.put('tcm_doctor_access_requests','rejected',{'user_id':identifier,'data':{'user_id':identifier,'status':'rejected','mobile':mobile,'decision_note':'合成待补资料'}})
+        account=native.plan(self.root)[0]
+        self.assertEqual(len(account['phones']),1)
+        self.assertEqual(native.application_decision(account,True),('rejected','合成待补资料'))
     def test_published_knowledge_requires_original_active_professional_policy(self):
         for identifier,audience,status in [('yes',['professional'],'active'),('private',[],'active'),('off',['professional'],'disabled')]:
             self.put('tcm_knowledge_access_policies',identifier,{'id':identifier,'code':identifier,'audiences':audience,'status':status})
@@ -50,6 +57,12 @@ class NativeMigrationTest(unittest.TestCase):
         knowledge.build(self.root)
         with closing(sqlite3.connect(self.root/'knowledge.sqlite')) as db:
             self.assertEqual(db.execute('SELECT id FROM knowledge').fetchall(),[('allowed',)])
+    def test_v1_visibility_is_doctor_or_all_without_broadening_patient_library(self):
+        for audience in ['all','doctor','patient']:
+            self.put('tcm_knowledge_items',audience,{'id':audience,'audience':audience,'updated_at':'2026','data':{'title':'合成参考','content':'Fictional only'}})
+        knowledge.build(self.root)
+        with closing(sqlite3.connect(self.root/'knowledge.sqlite')) as db:
+            self.assertEqual({r[0] for r in db.execute('SELECT id FROM knowledge')},{'v1:all','v1:doctor'})
 
 
 if __name__=='__main__':unittest.main()

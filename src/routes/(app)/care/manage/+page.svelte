@@ -56,7 +56,7 @@
 		} catch (e) { error = e instanceof Error ? e.message : '保存失败'; }
 		finally { busy = false; }
 	}
-	$: filteredAccounts = data?.users.filter((row: any) => (row.name + row.mobile_hint + (row.application?.organization ?? '')).toLowerCase().includes(accountQuery.toLowerCase())) ?? [];
+	$: filteredAccounts = data?.users.filter((row: any) => (row.name + row.mobile_hint + (row.application?.organization ?? '') + (row.source_approval?.organization ?? '')).toLowerCase().includes(accountQuery.toLowerCase())) ?? [];
 </script>
 
 <svelte:head><title>平台管理 · {APP_NAME}</title></svelte:head>
@@ -102,6 +102,7 @@
 		{#if account}<h2>{account.id ? '编辑账号与权限' : '新建账号'}</h2><form on:submit|preventDefault={saveAccount}>
 			<label>姓名<input bind:value={account.name} required maxlength="100" /></label>
 			{#if !account.id || !account.mobile_hint}<label>手机号<input type="tel" bind:value={account.mobile} required={!account.id} pattern={'1[3-9][0-9]{9}'} /></label>{#if account.id}<p>仅在已核对本人身份后补充手机号，不会按姓名合并账号。</p>{/if}{:else}<p>{account.mobile_hint}</p>{/if}{#if account.application}<p>申请机构：{account.application.organization}；科室或岗位：{account.application.department}</p>{/if}
+			{#if account.source_approval}<p>原平台授权：{account.source_approval.original_decision === 'approved' ? '已通过专业审核' : labels[account.source_approval.original_decision] ?? account.source_approval.original_decision}；原机构：{account.source_approval.organization || '未记录'}。机构访问范围仍以本次明确分配为准。</p>{/if}
 			<label>审核状态<select bind:value={account.status}><option value="pending">待审核</option><option value="approved">审核通过 / 启用</option><option value="rejected">退回申请</option><option value="disabled">停用</option></select></label>
 			<label>审核说明<textarea bind:value={account.decision_note} maxlength="1000" /></label>
 			<label class="check"><input type="checkbox" bind:checked={account.is_platform_admin} />平台超级管理员（可访问全部机构及管理账号）</label>
