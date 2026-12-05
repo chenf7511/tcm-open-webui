@@ -71,7 +71,11 @@ async def case(identifier:str,response:Response):
     return {'id':identifier,'name':row['name'],'source_sha256':row['sha256'],
         'source_updated_at':row['updated_at'],'owner_id':row['owner_id'],
         'boundary':'受限历史存档，仅超级管理员可见。原始内容及确认状态保留；尚未认定机构归属，不自动作为当前诊断或已采用方案。',
-        'documents':conversation_documents(projection),'intake':projection.get('current',{}).get('intake',{}),
+        'documents':conversation_documents(projection),'intake':{
+            '原主诉与记录':projection.get('patient_text') or '',
+            '原身份资料':projection.get('identity') or {},
+            '原始采集资料':projection.get('current',{}).get('intake') or {},
+            '原补充资料':projection.get('additional_profile') or {}},
         'files':files}
 
 
