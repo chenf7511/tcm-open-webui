@@ -58,9 +58,11 @@ def observation_date(row):
         try:
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 return datetime.fromtimestamp(value, timezone(timedelta(hours=8))).date()
-            return datetime.fromisoformat(str(value).replace('Z', '+00:00')).astimezone(
-                timezone(timedelta(hours=8))
-            ).date() if 'T' in str(value) else date.fromisoformat(str(value))
+            if 'T' not in str(value):
+                return date.fromisoformat(str(value))
+            parsed = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+            china = timezone(timedelta(hours=8))
+            return (parsed if parsed.tzinfo else parsed.replace(tzinfo=china)).astimezone(china).date()
         except (ValueError, TypeError, OverflowError, OSError):
             # An invalid explicit observation time isn't repaired using a later
             # migration/verification time, nor a less authoritative fallback.

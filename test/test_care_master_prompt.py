@@ -85,6 +85,8 @@ class MasterPromptTest(unittest.TestCase):
                          {'historical_report', 'date_unknown', 'future_record'})
         self.assertEqual(care.consultation_policy([], {'reported_intake': rows})['mode'], 'safety_review')
         self.assertEqual(care.observation_date({'recorded_at': 'broken', 'legacy_recorded_at': '2026-11-16'}), None)
+        self.assertEqual(care.observation_date({'recorded_at': '2026-12-05T23:50:00'}), date(2026, 12, 5))
+        self.assertEqual(care.observation_date({'recorded_at': '2026-12-05T18:00:00Z'}), date(2026, 12, 6))
 
     def test_treatment_request_enters_clinical_plan_without_another_question_round(self):
         for text in ('有推荐的治疗方案吗', '请给我中西医诊断', '这个方案再详细一些', '给一个参考方案就好',
