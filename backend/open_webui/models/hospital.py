@@ -112,7 +112,7 @@ async def get_resident_context(chat_id: str, user_id: str, diagnostics: dict | N
         context['incomplete_generations'] = [{'request_id': item.id, 'reply_message_id': item.payload.get('id'),
             'status': item.status, 'note': '该轮可能只有部分回复，不代表完整或已采用方案'} for item in interrupted]
     from open_webui.utils.care_legacy import legacy_context
-    context['legacy_sources'] = await legacy_context(resident.id)
+    context['legacy_sources'] = await legacy_context(resident.id, diagnostics=diagnostics)
     chat = await Chats.get_chat_by_id(chat_id)
     branch = conversation_branch(chat) if chat else []
     query = next((item.get('content','') for item in reversed(branch) if item.get('role') == 'user'), '')

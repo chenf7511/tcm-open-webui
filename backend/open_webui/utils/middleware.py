@@ -3151,6 +3151,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
 
     if resident_context:
         metadata['care_context_inventory'] = {
+            'legacy_source_context': metadata.get('care_source_context'),
             'history_before_compaction': metadata.get('care_history_message_count'),
             'messages_after_preparation': len(form_data.get('messages', [])),
             'context_summary_applied': bool(context_summary),

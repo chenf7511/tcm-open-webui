@@ -333,10 +333,17 @@ async def begin_provider(metadata, user, payload, endpoint):
               for item in BASELINE['methodology_sections']]
     kind = (metadata.get('task') or '').removeprefix('customer_care_')
     kind = kind if kind in ('guidance', 'intake', 'wellness') else 'conversation'
+    from open_webui.utils.care_context import verify_provider_sources
+    try:
+        source_coverage = verify_provider_sources(messages, (metadata.get('care_context_inventory') or {}).get('legacy_source_context'),
+                                                 allow_user_json=kind != 'conversation')
+    except Exception as error:
+        source_coverage = [{'coverage_error': type(error).__name__, 'all_selected_sources_present': False}]
     await span.save(request=payload, model=parsed.get('model'), provider=urlsplit(endpoint).hostname,
                     message_count=len(messages), roles=[m.get('role') for m in messages if isinstance(m, dict)],
                     tool_names=[(t.get('function') or t).get('name') for t in tools],
                     context_inventory=metadata.get('care_context_inventory', {}),
+                    selected_source_transport_coverage=source_coverage,
                     methodology_sections=method, methodology_version=BASELINE.get('methodology_version', BASELINE.get('version')),
                     reasoning_framework_present=all(item['guidance'] in system for item in BASELINE['reasoning_framework']),
                     master_prompt={**master_evidence(kind), 'present': master_prompt(kind) in system},

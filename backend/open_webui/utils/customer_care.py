@@ -460,6 +460,7 @@ async def generate_document(request, document_id, user):
             prompt += '本轮已到补问预算或客户希望先看建议。不要继续提问，用一段短文引导先基于当前资料生成初步康养方案，缺失资料后补；本任务不直接代替方案正文。'
         if kind == 'guidance' and not source['recent_conversation'] and not source['active_plan']:
             prompt += '当前是初次了解情况，尚无历史会话或采用的方案。直接围绕已报告的目标补问。'
+        from open_webui.utils.care_context import manifest_from_envelope
         result = await generate_chat_completion(request, {
             'model': workspace_model(), 'stream': False, 'max_tokens': 24000 if kind == 'wellness' else 12000,
             'messages': [
@@ -469,6 +470,8 @@ async def generate_document(request, document_id, user):
             'metadata': {'task': 'customer_care_' + kind, 'chat_id': resident.chat_id,
                          'care_document_id': document_id,
                          'care_context_inventory': {'methodology_injected': True,
+                             'legacy_source_context': [manifest_from_envelope(item) for item in source.get('legacy_sources', [])
+                                                      if isinstance(item, dict) and item.get('coverage_summary')],
                              'master_prompt': master_evidence(kind), 'conversation_policy': policy,
                              'methodology_version': BASELINE.get('methodology_version', BASELINE.get('version')),
                              'source_snapshot_sha256': digest(source),

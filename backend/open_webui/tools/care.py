@@ -27,7 +27,8 @@ async def search_hospital_context(query: str, count: int = 3, __user__: dict = N
 
 
 async def read_care_archive_history(section: str = 'manifest', archive_id: str = '', offset: int = 0,
-    limit: int = 12000, __chat_id__: str = None, __user__: dict = None) -> str:
+    limit: int = 12000, __chat_id__: str = None, __user__: dict = None, expected_sha256: str = '',
+    expected_source_digest: str = '') -> str:
     """Read original historical clinical sections of the CURRENT archive.
 
     Start with section=manifest. Choose its archive_id and exact section ref.
@@ -39,12 +40,13 @@ async def read_care_archive_history(section: str = 'manifest', archive_id: str =
     :param archive_id: Archive id from the current archive's manifest
     :param offset: Character offset for exact canonical JSON chunks
     :param limit: Maximum characters, between 1000 and 20000
+    :param expected_sha256: Optional content checksum from catalog, to reject changed source versions
+    :param expected_source_digest: Optional archive digest, also detects changed confirmation/adoption metadata
     :return: Manifest or an exact source chunk with hash and explicit completeness
     """
     from open_webui.models.hospital import Resident
     from open_webui.models.care_legacy import CareLegacyArchive
     from open_webui.utils.care_workspace import authorized_workspace, explicit_workspace
-    from open_webui.utils.care_expert import canonical, sha
     if not __user__ or not __chat_id__ or not explicit_workspace():
         return JSONCodec.dumps({'error':'An active hospital archive is required'})
     async with get_async_db() as db:
@@ -52,7 +54,8 @@ async def read_care_archive_history(section: str = 'manifest', archive_id: str =
         if not resident or resident.deleted_at is not None or resident.group_id != explicit_workspace()['id']:
             return JSONCodec.dumps({'error':'Archive not found'})
         await authorized_workspace(__user__['id'],resident.group_id)
-        rows=(await db.scalars(select(CareLegacyArchive).where(CareLegacyArchive.resident_id==resident.id))).all()
+        rows=(await db.scalars(select(CareLegacyArchive).where(CareLegacyArchive.resident_id==resident.id,
+            CareLegacyArchive.hospital_id==resident.group_id))).all()
         if section=='manifest':
             result=[]
             for row in rows:
@@ -60,19 +63,20 @@ async def read_care_archive_history(section: str = 'manifest', archive_id: str =
                 refs.extend('current.'+key for key in row.sections.get('current',{}) if row.sections['current'][key])
                 result.append({'archive_id':row.id,'source_case_id':row.source_case_id,'source_revision':row.source_revision,
                     'source_digest':row.source_digest,'updated_at':row.source_updated_at,'section_refs':refs})
+                from open_webui.utils.care_context import source_objects, digest
+                result[-1]['source_catalog'] = [{'ref': item.ref, 'kind': item.kind,
+                    'content_sha256': digest(item.content), **{key: item.metadata[key] for key in
+                    ('created_at', 'source_status') if key in item.metadata}} for item in source_objects(row.sections)]
             return JSONCodec.dumps({'archives':result,'boundary':'Historical AI outputs are not verified facts; retain source dates and adoption states.'},ensure_ascii=False)
         row=next((item for item in rows if item.id==archive_id),None)
         if not row:
             return JSONCodec.dumps({'error':'Historical source not found in current archive'})
-        value=row.sections
-        for key in section.split('.'):
-            if not isinstance(value,dict) or key not in value:
-                return JSONCodec.dumps({'error':'Section not found'})
-            value=value[key]
-        content=canonical(value)
-        if not 0<=offset<=len(content):
-            return JSONCodec.dumps({'error':'Invalid source offset'})
-        end=min(len(content),offset+max(1000,min(20000,limit)))
-        return JSONCodec.dumps({'text':content[offset:end],'next_offset':end if end<len(content) else None,
-            'complete':end==len(content),'total_characters':len(content),'section_sha256':sha(content),
-            'source_digest':row.source_digest,'source_revision':row.source_revision},ensure_ascii=False)
+        if expected_source_digest and row.source_digest != expected_source_digest:
+            return JSONCodec.dumps({'error': 'Archive changed; refresh manifest before reading', 'source_changed': True})
+        from open_webui.utils.care_context import read_source_page
+        try:
+            page = read_source_page(row.sections, section, offset=offset, limit=limit, expected_sha256=expected_sha256)
+        except KeyError:
+            return JSONCodec.dumps({'error': 'Section not found'})
+        return JSONCodec.dumps({**page, 'source_digest': row.source_digest,
+                               'source_revision': row.source_revision}, ensure_ascii=False)

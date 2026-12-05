@@ -176,12 +176,25 @@ def verify_raw(path,expected_digest):
         return False
 
 
-async def legacy_context(resident_id, budget=35000):
+async def legacy_context(resident_id, budget=35000, diagnostics=None):
     from sqlalchemy import select
     from open_webui.internal.db import get_async_db
     from open_webui.models.care_legacy import CareLegacyArchive
     async with get_async_db() as db:
         rows = (await db.scalars(select(CareLegacyArchive).where(CareLegacyArchive.resident_id==resident_id))).all()
+        if os.getenv('CARE_SOURCE_CONTEXT_POLICY', '').strip() == 'v1':
+            from open_webui.models.hospital import Resident
+            from open_webui.utils.care_context import assemble_legacy_context
+            hospital_id = await db.scalar(select(Resident.group_id).where(Resident.id == resident_id))
+            result, manifest = assemble_legacy_context([
+                {'id': row.id, 'resident_id': row.resident_id, 'hospital_id': row.hospital_id, 'source_case_id': row.source_case_id,
+                 'source_revision': row.source_revision, 'source_digest': row.source_digest,
+                 'source_updated_at': row.source_updated_at, 'sections': row.sections} for row in rows
+            ], resident_id=resident_id, hospital_id=hospital_id)
+            result['coverage_summary'] = {key: value for key, value in manifest.items() if key not in ('coverage', 'expected_payloads')}
+            if diagnostics is not None:
+                diagnostics['care_source_context'] = manifest
+            return [result]
         result=[]
         for row in rows:
             # Recent intake/clinical text comes first; full historical originals
