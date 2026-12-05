@@ -1,3 +1,4 @@
+import results from './careStructuredResults.json' with { type: 'json' };
 export function historyFixture() {
 	const docs = [];
 	for (const encounter of [1, 2, 3]) {
@@ -7,32 +8,25 @@ export function historyFixture() {
 				version <= (encounter === 2 && kind === 'wellness' ? 3 : 1);
 				version++
 			) {
-				const content =
-					kind === 'wellness'
-						? {
-								title: `合成康养版本${version}`,
-								goal: '原目标',
-								overall_strategy: '原整体策略',
-								actions: [
-									{
-										title: '合成项目甲',
-										task: '原执行内容甲',
-										parameters: {
-											timing: '原时间',
-											quantity: { value: 2, unit: '合成单位', state: 'specified' }
-										}
-									},
-									{ title: '合成项目乙', task: '原执行内容乙' }
-								]
-							}
-						: {
-								format: 'narrative',
-								summary:
-									kind === 'reasoning'
-										? '合成中西医诊断原文\n\n**完整段落**\n原样模板 {{user}}\n' +
-											'完整正文。'.repeat(60)
-										: '合成治疗辅助原文'
-							};
+				let content;
+				if (kind === 'reasoning')
+					content =
+						encounter === 1
+							? structuredClone(results.reasoning)
+							: {
+									format: 'narrative',
+									summary:
+										'合成中西医诊断原文\n\n**完整段落**\n原样模板 {{user}}\n' +
+										'完整正文。'.repeat(60)
+								};
+				else {
+					content = structuredClone(
+						results[
+							encounter === 1 ? (kind === 'wellness' ? 'wellness_hold' : 'treatment_hold') : kind
+						]
+					);
+					if (kind === 'wellness' && encounter !== 1) content.title = `合成康养版本${version}`;
+				}
 				docs.push({
 					id: `fixture:${encounter}:${kind}:${version}`,
 					archive_id: 'fixture-archive',

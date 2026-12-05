@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 岐元历史内容阅读 2026.12.05.1 - 2026-12-05
+
+- 康养与治疗辅助卡片优先预览原安排及项目；原记录暂缓干预、需补资料或未建议新增干预的结论单独显示，不再以诊断依据代替方案摘要。
+- 阅读窗口默认打开具体项目，目标与依据独立成章；结构字段、状态及辨证维度用中文呈现，引用编号等技术信息保留在来源页。
+- 保留历史正文、原始结构、单位与数值，兼容旧版平铺文书及完整叙述正文；不重新生成、修改或采用历史方案。
+
 ## 岐元历史结果卡片 2026.12.04.7 - 2026-12-04
 
 - 历史结果按原就诊分组，默认显示当前就诊的诊断、康养与治疗辅助卡片，同次生成的多个版本收进版本选择，区分就诊次数与结果份数。

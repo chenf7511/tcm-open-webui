@@ -1,6 +1,6 @@
 {
   "product": "岐元中医智能体",
-  "version": "2026.12.04.7",
+  "version": "2026.12.05.1",
   "upstream_version": "0.13.5",
   "scope": "care.ican.vip hospital workspaces, reliability, shared queue, expert review and legacy migration"
 }
