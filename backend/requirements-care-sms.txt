@@ -1,0 +1,4 @@
+# Same SMS Authentication SDK versions as the deployed original implementation.
+# Installed into the new platform image, never imported from the original venv.
+alibabacloud-credentials==1.0.12
+alibabacloud-dypnsapi20170525==2.0.0

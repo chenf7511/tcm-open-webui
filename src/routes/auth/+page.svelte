@@ -11,7 +11,7 @@
 		const controller = new AbortController();
 		const timeout = setTimeout(() => controller.abort(), 10000);
 		try {
-			const response = await fetch('/api/v1/care-legacy-auth/config', {
+			const response = await fetch('/api/v1/care-phone-auth/config', {
 				cache: 'no-store',
 				signal: controller.signal
 			});

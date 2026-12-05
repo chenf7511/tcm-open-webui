@@ -10,10 +10,12 @@
 		notice = '',
 		remaining = 0;
 	let timer: ReturnType<typeof setInterval>;
+	let stage = 'login', verificationToken = '';
+	let application = { name: '', organization: '', department: '' };
 	$: validMobile = /^1[3-9]\d{9}$/.test(mobile);
 	onDestroy(() => clearInterval(timer));
 	async function request(path: string, value: Record<string, string>) {
-		const response = await fetch('/api/v1/care-legacy-auth/' + path, {
+		const response = await fetch('/api/v1/care-phone-auth/' + path, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify(value)
@@ -52,7 +54,13 @@
 		busy = true;
 		error = '';
 		try {
-			await onSession(await request('verify', { mobile, code }));
+			const result = await request('continue', { mobile, code });
+			if (result.status === 'application_required' || result.status === 'application_pending') {
+				application = { name: result.application_name ?? '', organization: result.application_organization ?? '', department: result.application_department ?? '' };
+				verificationToken = result.verification_token ?? '';
+				stage = result.status === 'application_required' ? 'application' : 'pending';
+				notice = result.application_reason ?? '';
+			} else await onSession(result);
 			code = '';
 		} catch (value) {
 			error = value instanceof Error ? value.message : '登录未完成';
@@ -60,14 +68,33 @@
 			busy = false;
 		}
 	}
+	async function apply() {
+		busy = true; error = '';
+		try { await request('application', { mobile, verification_token: verificationToken, ...application }); stage = 'pending'; verificationToken = ''; notice = ''; }
+		catch (value) { error = value instanceof Error ? value.message : '申请未完成'; }
+		finally { busy = false; }
+	}
+	function restart() { stage = 'login'; verificationToken = ''; code = ''; error = ''; notice = ''; }
 </script>
 
 <div class="phone-login">
 	<header>
 		<img src="/brand/qiyuan.svg" alt="" />
 		<h1>登录{APP_NAME}</h1>
-		<p>使用岐元笔记账号，无需重新注册</p>
+		<p>原账号继续使用原手机号，新用户验证后可申请专业账号</p>
 	</header>
+	{#if stage === 'application'}
+		<form on:submit|preventDefault={apply}>
+			<p>手机号已验证，请填写专业资料，由管理员审核并分配机构。</p>
+			<label for="phone-application-name">姓名</label><input id="phone-application-name" bind:value={application.name} required maxlength="80" disabled={busy} />
+			<label for="phone-application-organization">所属机构</label><input id="phone-application-organization" bind:value={application.organization} required maxlength="160" disabled={busy} />
+			<label for="phone-application-department">科室或岗位</label><input id="phone-application-department" bind:value={application.department} required maxlength="80" disabled={busy} />
+			{#if notice}<p role="status">{notice}</p>{/if}{#if error}<p role="alert" class="error">{error}</p>{/if}
+			<button type="submit" disabled={busy}>{busy ? '正在提交…' : '提交专业账号申请'}</button><button type="button" disabled={busy} on:click={restart}>返回手机号登录</button>
+		</form>
+	{:else if stage === 'pending'}
+		<section><h2>申请待审核</h2><p>{application.name}，您的专业账号申请已提交。审核通过并分配机构后，使用原手机号和验证码登录。</p><button on:click={restart}>返回手机号登录</button></section>
+	{:else}
 	<form on:submit|preventDefault={login}>
 		<label for="legacy-mobile">手机号</label>
 		<input
@@ -109,6 +136,7 @@
 			>{busy ? '正在登录…' : '登录'}</button
 		>
 	</form>
+	{/if}
 </div>
 
 <style>

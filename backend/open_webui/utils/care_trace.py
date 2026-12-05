@@ -109,7 +109,7 @@ def _blob(directory, body, owner):
 
 def _prune(directory):
     global _last_prune
-    if time.monotonic() - _last_prune < 3600:
+    if _last_prune and time.monotonic() - _last_prune < 3600:
         return
     cutoff = time.time() - int(os.getenv('CARE_TRACE_RETENTION_DAYS', '30')) * 86400
     retained, active_partials = set(), set()

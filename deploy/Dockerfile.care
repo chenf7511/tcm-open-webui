@@ -1,0 +1,5 @@
+ARG CARE_BASE_IMAGE
+FROM ${CARE_BASE_IMAGE}
+USER root
+COPY backend/requirements-care-sms.txt /tmp/requirements-care-sms.txt
+RUN pip install --no-cache-dir -r /tmp/requirements-care-sms.txt && pip check

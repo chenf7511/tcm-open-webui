@@ -13,6 +13,7 @@ from open_webui.models.auths import Auth
 from open_webui.models.groups import Group,GroupMember
 from open_webui.models.hospital import Resident
 from open_webui.models.access_grants import AccessGrant
+from open_webui.models.care_phone import CarePhoneIdentity,CarePhoneApplication
 from open_webui.utils.auth import get_verified_user,get_password_hash,validate_password,revoke_user_tokens
 from open_webui.utils.care_platform import is_platform_admin,platform_admin
 
@@ -42,10 +43,14 @@ async def event(db,state,actor,action,target,details):
 async def account_card(db,row):
     from open_webui.models.care_expert import CareExpertTarget
     access=await db.get(PlatformAccess,row.id)
+    phone=await db.scalar(select(CarePhoneIdentity).where(CarePhoneIdentity.user_id==row.id))
+    application=await db.scalar(select(CarePhoneApplication).where(CarePhoneApplication.user_id==row.id))
     groups=(await db.scalars(select(GroupMember.group_id).join(HospitalWorkspace,HospitalWorkspace.id==GroupMember.group_id)
         .where(GroupMember.user_id==row.id))).all()
     return {'id':row.id,'name':row.name,'email':row.email,'native_role':row.role,
-        'status':'disabled' if access and access.disabled else 'pending' if row.role=='pending' else 'approved',
+        'status':'disabled' if access and access.disabled else ('rejected' if application and application.status=='rejected' else 'pending') if row.role=='pending' else 'approved',
+        'mobile_hint':('尾号 '+phone.mobile_last4) if phone else '',
+        'application':{'organization':application.organization,'department':application.department,'decision_note':application.decision_note} if application else None,
         'is_platform_admin':bool(access and access.is_admin and not access.disabled and row.role=='admin'),
         'hospital_ids':list(groups),
         'expert_hospital_ids':list((await db.scalars(select(CareExpertTarget.hospital_id).where(CareExpertTarget.user_id==row.id,CareExpertTarget.active.is_(True)))).all()),
@@ -118,7 +123,8 @@ async def rename_organization(identifier:str,payload:OrganizationInput,user=Depe
 
 class AccountInput(Versioned):
     name:str=Field(min_length=1,max_length=100)
-    status:Literal['approved','pending','disabled']
+    status:Literal['approved','pending','rejected','disabled']
+    decision_note:str=Field(default='',max_length=1000)
     is_platform_admin:bool=False
     hospital_ids:list[str]=Field(default_factory=list,max_length=100)
     expert_hospital_ids:list[str]=Field(default_factory=list,max_length=100)
@@ -147,6 +153,10 @@ async def save_account(db,state,actor,target,payload):
     technical_admin=target.role=='admin' and (not old['is_platform_admin'] or owns_workspace)
     target.role=('admin' if payload.is_platform_admin or technical_admin else 'user') if payload.status=='approved' else 'pending'
     target.name=payload.name;target.updated_at=int(time.time())
+    application=await db.scalar(select(CarePhoneApplication).where(CarePhoneApplication.user_id==target.id).with_for_update())
+    if application:
+        application.status=payload.status;application.decision_note=payload.decision_note
+        application.revision+=1;application.updated_at=int(time.time())
     hospital_ids=(await db.scalars(select(HospitalWorkspace.id))).all()
     await db.execute(delete(GroupMember).where(GroupMember.user_id==target.id,GroupMember.group_id.in_(hospital_ids)))
     for identifier in ids:db.add(GroupMember(id=str(uuid4()),group_id=identifier,user_id=target.id,created_at=int(time.time()),updated_at=int(time.time())))
@@ -182,24 +192,39 @@ async def update_account(identifier:str,payload:AccountInput,request:Request,use
 
 
 class AccountCreate(AccountInput):
-    email:str=Field(min_length=3,max_length=254)
-    password:str=Field(min_length=12,max_length=128,repr=False)
+    email:str|None=Field(default=None,min_length=3,max_length=254)
+    password:str|None=Field(default=None,min_length=12,max_length=128,repr=False)
+    mobile:str|None=Field(default=None,min_length=11,max_length=20,repr=False)
 
 
 @router.post('/accounts')
 async def create_account(payload:AccountCreate,user=Depends(platform_admin)):
     from open_webui.utils.misc import validate_email_format
-    if not validate_email_format(payload.email.lower()):raise HTTPException(422,'请填写有效的登录邮箱')
-    try:validate_password(payload.password)
-    except Exception as error:raise HTTPException(422,str(error)) from None
-    hashed=await get_password_hash(payload.password)
+    from open_webui.utils.care_phone_auth import normalize_mainland_mobile,mobile_hash
+    import secrets
+    identifier=str(uuid4());mobile=None
+    if payload.mobile is not None:
+        if payload.email or payload.password:raise HTTPException(422,'请选择一种账号创建方式')
+        try:mobile=normalize_mainland_mobile(payload.mobile)
+        except ValueError:raise HTTPException(422,'请填写有效的手机号') from None
+        email='phone+'+identifier+'@accounts.ican.vip';password=secrets.token_urlsafe(48)
+    else:
+        if not payload.email or not payload.password or not validate_email_format(payload.email.lower()):raise HTTPException(422,'请填写手机号')
+        email=payload.email.lower();password=payload.password
+        try:validate_password(password)
+        except Exception as error:raise HTTPException(422,str(error)) from None
+    hashed=await get_password_hash(password)
     async with get_async_db() as db:
         state=await lock(db,payload.revision,user)
-        if await db.scalar(select(User.id).where(User.email==payload.email.lower())):raise HTTPException(409,'该登录邮箱已存在')
-        identifier=str(uuid4());now=int(time.time())
-        target=User(id=identifier,email=payload.email.lower(),name=payload.name,role='pending',profile_image_url='/brand/qiyuan.svg',
+        if await db.scalar(select(User.id).where(User.email==email)):raise HTTPException(409,'该账号已存在')
+        if mobile and await db.get(CarePhoneIdentity,mobile_hash(mobile)):raise HTTPException(409,'该手机号已关联账号，请编辑原账号')
+        now=int(time.time())
+        target=User(id=identifier,email=email,name=payload.name,role='pending',profile_image_url='/brand/qiyuan.svg',
             created_at=now,updated_at=now,last_active_at=now)
         db.add(target);db.add(Auth(id=identifier,email=target.email,password=hashed,active=True,session_stamp=str(uuid4())))
+        await db.flush()
+        if mobile:db.add(CarePhoneIdentity(mobile_hash=mobile_hash(mobile),user_id=identifier,mobile_last4=mobile[-4:],
+            status='active',provenance='explicit_platform_admin_assignment',created_at=now,updated_at=now))
         await db.flush();await save_account(db,state,user,target,payload);await db.commit()
     return {'id':identifier}
 

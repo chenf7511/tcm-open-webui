@@ -200,6 +200,14 @@ class TraceTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(stale.exists())
         self.assertTrue(fresh.exists())
 
+    def test_initial_maintenance_runs_during_first_hour_after_machine_boot(self):
+        stale=trace.root()/'blobs'/'cold-start.partial'
+        stale.write_bytes(b'orphan')
+        os.utime(stale,(trace.time.time()-7200,)*2)
+        with patch.object(trace.time,'monotonic',return_value=30):
+            trace.read_events(self.case)
+        self.assertFalse(stale.exists())
+
     async def test_actual_provider_snapshot_verifies_prompt_and_counts_images(self):
         from open_webui.utils.care_prompts import master_prompt
         scope = trace.Scope(resident_id=self.case)
