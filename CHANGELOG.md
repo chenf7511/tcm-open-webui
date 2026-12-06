@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 岐元授权兼容 2026.12.06.2 - 2026-12-06
+
+- 原“岐元专家核验·正式”连接可继续使用原地址重新授权，兼容原确认回传及续连权限；授权页显示对应中文含义。
+- 保留原权限边界及重新同意要求，补充旧scope完整HTTP、只读拒绝和轮换测试；个人连接仍须刷新工具清单。
+
 ## 岐元工程迭代 2026.12.06.1 - 2026-12-06
 
 - 超级管理员可按机构、日期和用途查看Token与参考成本、导出明细、设置月预算提醒；缺失回执和价格保持待核对。
