@@ -57,6 +57,8 @@ def main():
     parser.add_argument('--synthetic-forced-restart', action='store_true', required=True)
     parser.add_argument('--run-id', required=True)
     parser.add_argument('--production-compatible',action='store_true')
+    parser.add_argument('--sidecar-write-lock',action='store_true',
+        help='Hold only the synthetic usage DB writer during explicit recovery; always release it')
     args = parser.parse_args()
     require(args.run_id.isalnum(), 'safe_run_id_required')
     output = ROOT / ('queue-restart-' + args.run_id)
@@ -167,8 +169,36 @@ def main():
             # The only upstream is our deterministic 15-second fixture. The
             # original process is killed and enough time has elapsed to stop it.
             require(time.time() - result['usage_before_crash'][0]['started_at'] > 16, 'mock_upstream_still_in_progress')
-            client.post(care + '/requests/' + first['request_id'], headers=headers['doctor'],
-                json={'action': 'recover', 'confirmed_stopped': True}).raise_for_status()
+            lock=None
+            try:
+                if args.sidecar_write_lock:
+                    lock=sqlite3.connect(usage_path,timeout=1,isolation_level=None)
+                    lock.execute('BEGIN IMMEDIATE')
+                client.post(care + '/requests/' + first['request_id'], headers=headers['doctor'],
+                    json={'action': 'recover', 'confirmed_stopped': True},timeout=35).raise_for_status()
+                if lock is not None:
+                    with sqlite3.connect('file:'+str(ROOT/'data/webui.db')+'?mode=ro',uri=True) as db:
+                        pending=json.loads(db.execute('select payload from care_chat_request where id=?',
+                            (first['request_id'],)).fetchone()[0])
+                        lane=db.execute('select heartbeat from care_chat_lane where resident_id=?',
+                            (resident['id'],)).fetchone()
+                    require(pending.get('_usage_recovery_pending') is True,'sidecar_failure_marker_not_durable')
+                    rows=queue()['items'];waiting=next(r for r in rows if r['id']==second['request_id'])
+                    require(waiting['status']=='running','sidecar_lock_blocked_next_dispatch')
+                    require(lane and time.time()-lane[0]<5,'sidecar_lock_starved_lane_heartbeat')
+                    result['checks']['sidecar_failure_preserves_success_and_queue_progress']=True
+            finally:
+                if lock is not None:
+                    lock.rollback();lock.close()
+            if args.sidecar_write_lock:
+                for _ in range(120):
+                    with sqlite3.connect('file:'+str(ROOT/'data/webui.db')+'?mode=ro',uri=True) as db:
+                        pending=json.loads(db.execute('select payload from care_chat_request where id=?',
+                            (first['request_id'],)).fetchone()[0])
+                    if not pending.get('_usage_recovery_pending'):break
+                    time.sleep(.25)
+                else:raise TimeoutError('actual_worker_did_not_retry_durable_usage_marker')
+                result['checks']['actual_worker_retries_sidecar_after_lock_release']=True
             phase('explicit_recovery_confirmed_after_old_executor_stopped')
             for _ in range(120):
                 rows = queue()['items']
