@@ -2,6 +2,8 @@
 
 This fork powers the 岐元中医智能体 hospital workspace. See the [standalone platform and migration guide](docs/ops/care-standalone-platform-20261205.md) and [standalone verification record](docs/testing/care-standalone-platform-20261205.md), plus the [care workspace usage guide](docs/ops/care-hospital-platform-20261204.md). Upstream attribution and license are retained below.
 
+The next engineering iteration adds [institution usage and stable expert connection support](docs/ops/care-usage-and-expert-20261206.md), with an [iteration plan](docs/architecture/care-iteration-20261206.md), [cross-device contract](docs/architecture/care-cross-device-20261206.md), and [verification evidence and clinical candidate limitations](docs/testing/care-iteration-20261206.md). The unpassed clinical prompt candidate is not part of the production change.
+
 The clinical-context policy is documented in the [operations guide](docs/ops/care-context-policy.md) and [five-workstream acceptance record](docs/testing/care-context-acceptance-20261205.md). Flags remain off by default; the standalone deployment explicitly enables the reviewed policy for all active institutions. Earlier records describing the single-institution pilot are historical, not the standalone rollout configuration.
 
 For the separate platform super-admin account, institution and account management, see the [platform administration guide](docs/ops/care-platform-administration-20261204.md) and [administration verification record](docs/testing/care-platform-admin-20261204.md). See [branding and protected diagnostics](docs/ops/care-branding-and-diagnostics.md) for prompt provenance and diagnostic access.

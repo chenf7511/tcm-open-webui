@@ -174,19 +174,12 @@ class MasterPromptTest(unittest.TestCase):
         selected = care.safety_reference_context({'history': {'value': '过去肾功能不足；度洛西汀、利伐沙班、右佐匹克隆用药史'}}, [])
         self.assertEqual(selected['selection'], 'lexical_recall_not_diagnosis')
         self.assertEqual({item['id'] for item in selected['references']},
-                         {'duloxetine-us-label','rivaroxaban-us-label','liquorice-medsafe',
-                          'ukka-dialysate','eszopiclone-us-label'})
+                         {item['id'] for item in care.SAFETY['references']})
         # A negated mention may trigger review, never a new confirmed diagnosis.
         self.assertEqual(care.safety_reference_context({'history': {'value': '否认肾病'}}, [])['selection'],
                          'lexical_recall_not_diagnosis')
         ignored = care.safety_reference_context({'history': {'value': '透析', 'state': 'unknown'}}, [])
         self.assertIsNone(ignored)
-
-    def test_sleep_references_recall_only_user_evidence_independent_of_renal_mention(self):
-        selected=care.safety_reference_context({},[{'role':'user','content':'家属观察到一次憋醒'}])
-        self.assertEqual({item['id'] for item in selected['references']},
-                         {'vadoD-insomnia-osa-2025','nhlbi-apnea-assessment'})
-        self.assertIsNone(care.safety_reference_context({},[{'role':'assistant','content':'可能呼吸暂停'}]))
 
     def test_changed_reference_content_changes_source_provenance_even_at_same_version(self):
         before = care.master_evidence()['safety_references_sha256']

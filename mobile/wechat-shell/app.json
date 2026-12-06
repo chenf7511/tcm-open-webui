@@ -1,0 +1,9 @@
+{
+  "pages": ["pages/care/index"],
+  "window": {
+    "navigationBarTitleText": "岐元中医智能体",
+    "navigationBarBackgroundColor": "#f4f8f5",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f4f8f5"
+  }
+}

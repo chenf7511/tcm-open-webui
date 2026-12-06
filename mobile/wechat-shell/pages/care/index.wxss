@@ -1,0 +1,2 @@
+.failure { padding: 96rpx 48rpx; color: #17332b; line-height: 1.7; }
+button { margin-top: 40rpx; background: #245f4e; color: white; }

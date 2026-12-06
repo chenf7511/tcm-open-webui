@@ -119,14 +119,14 @@ def safety_reference_context(intake, branch):
     texts.extend(item['content'] for item in branch if item.get('role') == 'user' and isinstance(item.get('content'), str))
     text = '\n'.join(texts).lower()
     renal_mention = any(term in text for term in ('透析', '肾衰', '肾功能', '肾病', 'ckd', 'egfr'))
-    refs = [item for item in SAFETY['references'] if any(term in text for term in item['terms'])
-            or (renal_mention and item['id'] in ('liquorice-medsafe', 'ukka-dialysate'))]
-    if not refs:
+    if not renal_mention:
         return None
+    refs = [item for item in SAFETY['references'] if any(term in text for term in item['terms'])
+            or item['id'] in ('liquorice-medsafe', 'ukka-dialysate')]
     return {'version': SAFETY['version'], 'selection': 'lexical_recall_not_diagnosis',
             'boundary': SAFETY['scope'] + '；仅术语命中不证明相关疾病或药物当前成立。',
             'references': refs,
-            'treatment_boundary': '参考仍须满足来源规定的适用条件，不因命中术语即视为诊断或处方。若证实存在透析/严重肾病且合并多药、抗凝或近期电解质问题，'
+            'treatment_boundary': '若证实存在透析/严重肾病且合并多药、抗凝或近期电解质问题，'
                 '先在本轮方案中完成现有药物风险核对；关键资料不全时给有条件的治法和候选，'
                 '不套普通成人方药剂量，不列新增个体中药组成剂量与固定疗程。'
                 '不能用一个血钾门槛、简单减量或错开服药替代核对。仍提供有依据的诊断鉴别、可执行康养和下一步治疗路径。'}

@@ -32,8 +32,8 @@ if __name__=='__main__':
     assert request('/health/db')[0]==200
     assert request('/_app/version.json')[1]['version']==release['commit']
     assert request('/api/v1/care-legacy-auth/config')[1]['enabled']
-    assert request('/.well-known/oauth-protected-resource/expert-review/mcp')[1]['resource']==BASE+'/expert-review/mcp'
-    assert request('/.well-known/oauth-authorization-server')[1]['issuer']==BASE
+    assert request('/.well-known/oauth-protected-resource/expert-review/mcp')[1]['resource']=='https://api.ican.vip/expert-review/mcp'
+    assert request('/.well-known/oauth-authorization-server')[1]['issuer']=='https://api.ican.vip'
     assert request('/health',base='http://127.0.0.1:8000')[0]==200
     assert request('/health',base='https://api.ican.vip')[0]==200
     assert subprocess.check_output(['systemctl','show','tcm-agent.service','-p','MainPID'],text=True).strip()=='MainPID=767311'

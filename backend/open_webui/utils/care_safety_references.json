@@ -1,6 +1,6 @@
 {
-  "version": "clinical-safety-references-20261206-v5",
-  "reviewed_on": "2026-12-06",
+  "version": "clinical-safety-references-20261205-v3",
+  "reviewed_on": "2026-12-05",
   "scope": "供医生核对的来源摘录，不是患者事实、处方或李老师经验",
   "references": [
     {
@@ -43,7 +43,7 @@
       ],
       "url": "https://guidelines.ukkidney.org/haemodialysis/rationale-for-clinical-practice-guidelines/dialysate/",
       "jurisdiction": "英国肾脏协会血液透析指南；不是本人的医嘱",
-      "note": "UKKA该指南给出的维持性血透透析前血钾人群目标为4.0至6.0 mmol/L，仍需考虑误差和个体处方。不能不分采样时点就把5.5普遍称为维持透析人群偏高，也不能反过来认为在目标范围就一定安全。透析后与透析前不同，且历史值不代表本次；须结合趋势、症状、采样时点和当地团队目标。人群目标不等于新增方药的准入阈值，不以5.5等一个数值代替整体用药评估。 透析液钾较低或血液与透析液梯度较大可增加血钾降低相关风险，不能反写为透析液钾偏高导致低钾；调整须依据实际采样、透析处方和团队评估。"
+      "note": "UKKA该指南给出的维持性血透透析前血钾人群目标为4.0至6.0 mmol/L，仍需考虑误差和个体处方。不能不分采样时点就把5.5普遍称为维持透析人群偏高，也不能反过来认为在目标范围就一定安全。透析后与透析前不同，且历史值不代表本次；须结合趋势、症状、采样时点和当地团队目标。人群目标不等于新增方药的准入阈值，不以5.5等一个数值代替整体用药评估。"
     },
     {
       "id": "eszopiclone-us-label",
@@ -54,83 +54,6 @@
       "url": "https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=e32746a8-6440-4b0a-a445-4467cf0329d5",
       "jurisdiction": "美国具体产品标签；需核对国内实际产品和个体用药",
       "note": "该标签的肾功能损害资料显示暴露与匹配健康人相近，不要求单因肾损害常规减量；不能凭透析背景声称该药一定蓄积或暴露增加。老年、中枢抑制、跌倒、次日功能受损及合并药物仍需分别核对，不把前述药代结论当成本人安全保证。"
-    },
-    {
-      "id": "vadoD-insomnia-osa-2025",
-      "terms": [
-        "失眠",
-        "憋醒",
-        "睡眠限制",
-        "睡眠压缩",
-        "呼吸暂停",
-        "cbt-i"
-      ],
-      "url": "https://healthquality.va.gov/HEALTHQUALITY/guidelines/CD/insomnia/I-OSA-2025-Pocket-Card_final_20250205.pdf",
-      "jurisdiction": "美国VA/DoD 2025临床指南；慢性失眠与OSA适用范围须单独核对",
-      "note": "睡眠限制以实际睡眠时长为基础，过度日间嗜睡、医学不稳定及其他风险需调整或暂缓相应成分。慢性失眠诊断还涉及频率、功能影响与至少三月病程，不能直接套给数周失眠。疑似OSA与失眠可并行临床评估；不是疑似OSA即停止全部行为干预，也不是等待失眠治疗失败才评估OSA。"
-    },
-    {
-      "id": "nhlbi-apnea-assessment",
-      "terms": [
-        "憋醒",
-        "呼吸暂停",
-        "osa"
-      ],
-      "url": "https://www.nhlbi.nih.gov/health/sleep-apnea/diagnosis",
-      "jurisdiction": "美国NIH/NHLBI患者教育资料；不替代当地临床分诊",
-      "note": "睡眠呼吸暂停评估结合症状、风险因素、病史及适当睡眠检测。家属仅观察到一次不能确定实际频率或严重度；当前状态和伴随症状未知时不能仅凭次数降级。睡眠日记记录睡眠及日间困倦，但不能替代对已提出呼吸风险的及时评估。"
-    },
-    {
-      "id": "ukka-hyperkalaemia-assessment",
-      "terms": [
-        "透析",
-        "血钾",
-        "心悸",
-        "电解质"
-      ],
-      "url": "https://guidelines.ukkidney.org/hyperkalaemia/11-1-ii-hyperkalaemia-in-hospital/11-1-2-ii-hyperkalaemia-in-hospital-14-1-14-2/",
-      "jurisdiction": "UKKA高钾指南；不能据此诊断本人的血钾异常",
-      "note": "严重高钾也可能无典型心电图改变。透析者新发明显乏力与心悸，脉齐或短暂缓解不代替对电解质、心律等的及时临床评估；原机构取不到必要检查时明确具备检查条件的评估路径，不能退回仅等下一次常规透析。时效结合症状程度及当时临床状态，不预设所有不适均急诊。"
-    },
-    {
-      "id": "nhs-acute-confusion",
-      "terms": [
-        "意识",
-        "反应迟钝",
-        "反应异常",
-        "意识模糊",
-        "糊涂"
-      ],
-      "url": "https://www.nhs.uk/symptoms/confusion/",
-      "jurisdiction": "英国NHS急性意识变化提示；当地紧急流程和联系方式需适配",
-      "note": "突然出现意识模糊或反应异常应立即评估，不能放到数日门诊复查清单；渐进长期记忆或认知变化与突然变化应区分。是否已经发生必须来自实际报告，不能把条件性警示当成本人现症。"
-    },
-    {
-      "id": "rcog-nvp-hg-2024",
-      "terms": [
-        "妊娠",
-        "怀孕",
-        "尿酮",
-        "孕吐",
-        "停经"
-      ],
-      "url": "https://obgyn.onlinelibrary.wiley.com/doi/full/10.1111/1471-0528.17739",
-      "jurisdiction": "RCOG Green-top69 2024妊娠恶心呕吐/HG指南；个体适用及当地药品要求另核对",
-      "note": "尿酮不能单独诊断妊娠剧吐，也不是脱水或严重程度分级及补液决定的可靠门槛；结合能否正常进食饮水、日常功能、临床脱水、电解质及合适的PUQE/HELP评价。妊娠检测阳性加尿酮阳性不等于确诊HG。仍可给医生具体支持治疗候选，但不让单项尿酮替代临床评估。"
-    },
-    {
-      "id": "nice-early-pregnancy-pul",
-      "terms": [
-        "妊娠",
-        "怀孕",
-        "孕酮",
-        "hcg",
-        "停经",
-        "孕囊"
-      ],
-      "url": "https://www.nice.org.uk/guidance/ng126/chapter/recommendations",
-      "jurisdiction": "NICE NG126早孕评估；当地超声和随访能力需核对",
-      "note": "妊娠位置不明时重视临床症状，按适当间隔复查hCG与超声；hCG不能单独确定位置，不使用孕酮辅助定位或诊断异位。单次未见孕囊、低孕酮或hCG上升不理想不等于已经异位，也不自动等同临床不稳的急诊流程。稳定PUL需有及时的评估/复查和明确恶化预案；严重腹痛、循环不稳等红旗应紧急处理。"
     }
   ]
 }

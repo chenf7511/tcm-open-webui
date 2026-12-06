@@ -129,7 +129,10 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
         env={key:value for key,value in env.items() if not key.startswith(('CARE_LEGACY_','TCM_'))}
         env.update(native_phone)
         env.update(CARE_PUBLIC_URL='https://care.ican.vip',CARE_RUNTIME_IMAGE=runtime_image,
+            CARE_EXPERT_PUBLIC_URL='https://api.ican.vip',
+            CARE_USAGE_ENABLED='true',CARE_USAGE_ENVIRONMENT='production',CARE_USAGE_DEFAULT_CATEGORY='unclassified',
             FORWARDED_ALLOW_IPS=','.join(sorted({'127.0.0.1','::1',*gateways})))
+        env.pop('CARE_USAGE_TEST_BUDGET_CNY',None)
         env.pop('CARE_LEGACY_SOURCE_API_TOKEN',None)
         cloud.private_file(env_path, ''.join(key + '=' + value + '\n' for key, value in env.items()))
         with sqlite3.connect(ROOT / 'data/webui.db') as db:

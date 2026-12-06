@@ -1,0 +1,5 @@
+<web-view wx:if="{{src}}" src="{{src}}" binderror="onError" />
+<view wx:if="{{failed}}" class="failure">
+  <text>暂时无法打开工作台，请检查网络后重试。</text>
+  <button bindtap="retry">重新连接</button>
+</view>
