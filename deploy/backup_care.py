@@ -61,6 +61,12 @@ def backup(root,*,dump_vector=True,retention=14):
     daily=root/'backups/daily';daily.mkdir(mode=0o700,parents=True,exist_ok=True)
     stamp=time.strftime('%Y%m%dT%H%M%SZ',time.gmtime());stage=daily/(stamp+'.partial');stage.mkdir(mode=0o700)
     sqlite_snapshot(data/'webui.db',stage/'webui.db')
+    # The accounting DB is mutable: hardlinks would not produce a snapshot.
+    usage=data/'care_usage/usage.sqlite'
+    if usage.is_symlink():raise ValueError('Unexpected usage storage symlink')
+    if usage.is_file():
+        (stage/'care_usage').mkdir(mode=0o700)
+        sqlite_snapshot(usage,stage/'care_usage/usage.sqlite')
     counts={}
     for name in ('uploads','care_legacy_sources','retained_history'):
         source=data/name
@@ -88,7 +94,8 @@ def backup(root,*,dump_vector=True,retention=14):
         for file in (stage/'care-vector.dump',stage/'vector-backup.log'):file.chmod(0o600)
         assert result.returncode==0,'Own vector database backup failed; inspect private diagnostic'
     manifest={'created_at_utc':stamp,'sqlite_quick_check':'ok','original_links':counts,'verified_required_originals':verified,'vector_dump':dump_vector,
-        'cross_database_transaction':False,'diagnostics_store':'live_store_with_own_retention','retention_snapshots':retention}
+        'cross_database_transaction':False,'diagnostics_store':'live_store_with_own_retention',
+        'usage_sqlite_snapshot':usage.is_file(),'retention_snapshots':retention}
     (stage/'manifest.json').write_text(json.dumps(manifest,indent=2));(stage/'manifest.json').chmod(0o600)
     final=daily/stamp;stage.rename(final)
     completed=sorted([p for p in daily.iterdir() if re.fullmatch(r'\d{8}T\d{6}Z',p.name) and p.is_dir() and not p.is_symlink() and (p/'manifest.json').is_file()],key=lambda p:p.name,reverse=True)

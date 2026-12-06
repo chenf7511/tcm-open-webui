@@ -7,6 +7,20 @@ backup=importlib.util.module_from_spec(spec);spec.loader.exec_module(backup)
 
 
 class IndependentBackupTest(unittest.TestCase):
+    def test_usage_receipts_are_online_sqlite_snapshots_not_live_hardlinks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);data=root/'data';(data/'care_usage').mkdir(parents=True)
+            for path in (data/'webui.db',data/'care_usage/usage.sqlite'):
+                with backup.closing(sqlite3.connect(path)) as db:
+                    db.execute('CREATE TABLE proof(value)');db.execute("INSERT INTO proof VALUES('original')");db.commit()
+            with patch.object(backup.time,'strftime',return_value='20261206T120000Z'):
+                result=backup.backup(root,dump_vector=False)
+            live=data/'care_usage/usage.sqlite'
+            with backup.closing(sqlite3.connect(live)) as db:db.execute("UPDATE proof SET value='changed'");db.commit()
+            saved=root/'backups/daily/20261206T120000Z/care_usage/usage.sqlite'
+            with backup.closing(sqlite3.connect(saved)) as db:self.assertEqual(db.execute('SELECT value FROM proof').fetchone()[0],'original')
+            self.assertTrue(result['usage_sqlite_snapshot'])
+
     def test_database_and_originals_survive_live_removal(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);data=root/'data';data.mkdir();uploads=data/'uploads';uploads.mkdir()

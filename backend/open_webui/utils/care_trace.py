@@ -139,8 +139,8 @@ def _prune(directory):
     _last_prune = time.monotonic()
 
 
-async def scope_for(metadata, user):
-    if not enabled() or not metadata or not user:
+async def scope_for(metadata, user, *, require_capture=True):
+    if (require_capture and not enabled()) or not metadata or not user:
         return None
     from sqlalchemy import select
     from open_webui.internal.db import get_async_db

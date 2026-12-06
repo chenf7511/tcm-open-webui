@@ -295,6 +295,16 @@ async def process_file_cleanup(*, request_id=None, limit=5):
                         await asyncio.to_thread(shutil.rmtree, target)
                     except OSError:
                         log.warning('Source snapshot cleanup will retry resident=%s', resident_id)
+    from open_webui.utils.care_usage import database_path as usage_path, UsageStore
+    if usage_path().is_file():
+        async with get_async_db() as db:
+            usage_receipts = (await db.scalars(select(PurgeReceipt.record_ids))).all()
+        for record_ids in usage_receipts:
+            for resident_id in record_ids:
+                try:
+                    await asyncio.to_thread(UsageStore().redact_resident, resident_id)
+                except Exception as error:
+                    log.error('Usage identifier cleanup will retry (%s)', type(error).__name__)
     if diagnostics_present():
         async with get_async_db() as db:
             receipts = (await db.scalars(select(PurgeReceipt.record_ids))).all()

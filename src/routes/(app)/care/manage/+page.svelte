@@ -4,6 +4,7 @@
 	import { userSignOut } from '$lib/apis/auths';
 	import { APP_NAME, CARE_PRODUCT_VERSION } from '$lib/constants';
 	import CareRetainedHistory from '$lib/components/admin/CareRetainedHistory.svelte';
+	import CareUsageDashboard from '$lib/components/admin/CareUsageDashboard.svelte';
 	let data: any = null;
 	let error = '', notice = '', tab = 'overview', busy = false;
 	let account: any = null;
@@ -65,7 +66,7 @@
 	{#if data}
 		<p class="scope">平台超级管理员 · 查看全部机构与账号；进入档案后仍按其所属机构使用资料。</p>
 		<nav aria-label="平台管理导航">
-			{#each [['overview', '总览'], ['organizations', '机构管理'], ['accounts', '账号审核与权限'], ['directory', '全部档案'], ['retained', '受限历史存档'], ['audit', '操作记录']] as [id, label]}
+			{#each [['overview', '总览'], ['organizations', '机构管理'], ['accounts', '账号审核与权限'], ['directory', '全部档案'], ['usage', '用量与成本'], ['retained', '受限历史存档'], ['audit', '操作记录']] as [id, label]}
 				<button class:active={tab === id} on:click={() => selectTab(id)}>{label}</button>
 			{/each}
 		</nav>
@@ -73,6 +74,7 @@
 	{#if error}<p role="alert" class="error">{error}</p>{/if}
 	{#if notice}<p role="status" class="notice">{notice}</p>{/if}
 	{#if !data && !error}<p>正在读取平台信息…</p>{/if}
+	{#if data && tab === 'usage'}<section><CareUsageDashboard organizations={data.organizations} /></section>{/if}
 	{#if data && tab === 'overview'}
 		<div class="metrics">{#each [['机构', data.totals.organizations], ['账号', data.totals.users], ['待审核', data.totals.pending], ['档案（含回收站）', data.totals.archives]] as [label, value]}
 			<div><span>{label}</span><strong>{value}</strong></div>{/each}</div>

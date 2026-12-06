@@ -1632,6 +1632,11 @@ async def generate_chat_completion(
     is_streaming_request = bool(payload.get('stream', False))
     if not is_streaming_request:
         payload.pop('stream_options', None)
+    from open_webui.utils import care_usage
+    if care_usage.enabled() and is_streaming_request and not is_responses:
+        from urllib.parse import urlsplit
+        if urlsplit(request_url).hostname in ('dashscope.aliyuncs.com', 'api.openai.com'):
+            payload.setdefault('stream_options', {})['include_usage'] = True
 
     payload = JSONCodec.dumps(payload)
 
@@ -1652,6 +1657,12 @@ async def generate_chat_completion(
                                  unified_context_budget=budget, ended_at=time.time())
             raise HTTPException(413, '本轮资料超过已配置的模型容量，原始资料已保留。请缩小本次分析范围或由管理员调整容量设置。')
 
+    # Persist a body-free started receipt before any potentially paid attempt.
+    try:
+        usage_call = await care_usage.begin(metadata, user, payload, request_url)
+    except Exception as error:
+        log.error('Care usage ledger unavailable error=%s', type(error).__name__)
+        raise HTTPException(503, '调用计量暂不可用，本次尚未发起模型请求，请稍后重试。') from None
     try:
         session = session or await get_session()
 
@@ -1667,6 +1678,9 @@ async def generate_chat_completion(
         if trace:
             await trace.save(http_status=r.status, headers_received_at=time.time(),
                              provider_request_id=r.headers.get('x-request-id') or r.headers.get('x-dashscope-request-id'))
+        if usage_call:
+            usage_call.http_status = r.status
+            usage_call.provider_request_id = r.headers.get('x-request-id') or r.headers.get('x-dashscope-request-id')
 
         # Check if response is SSE
         if 'text/event-stream' in r.headers.get('Content-Type', ''):
@@ -1676,6 +1690,8 @@ async def generate_chat_completion(
             if r.status >= 400:
                 retry_headers = {k: v for k, v in r.headers.items() if k.lower() in ('retry-after', 'retry-after-ms')}
                 error_body = await r.text()
+                if usage_call:
+                    await usage_call.body(error_body, status='provider_error')
                 if trace:
                     await trace.finish(error_body, state='provider_error')
                 log.error('Provider returned HTTP %d with SSE content-type trace=%s',
@@ -1711,13 +1727,15 @@ async def generate_chat_completion(
                     )
 
             streaming = True
-            upstream_stream = stream_wrapper(r, relay, trace=trace)
+            upstream_stream = stream_wrapper(r, relay, trace=trace, usage=usage_call)
             return StreamingResponse(
                 upstream_stream,
                 status_code=r.status,
                 headers=_clean_proxy_headers(r.headers),
             )
         else:
+            if usage_call:
+                await usage_call.body(await r.read(), status='provider_error' if r.status >= 400 else 'completed')
             if trace:
                 await trace.finish(await r.read(), state='provider_error' if r.status >= 400 else 'completed')
             try:
@@ -1748,7 +1766,13 @@ async def generate_chat_completion(
                 response = convert_responses_result(response)
 
             return response
+    except asyncio.CancelledError:
+        if usage_call:
+            await asyncio.shield(usage_call.finish(status='cancelled'))
+        raise
     except Exception as e:
+        if usage_call:
+            await usage_call.finish(status='provider_error', error_type=type(e).__name__)
         if trace:
             await trace.save(state='provider_error', capture_complete=False,
                              exception_type=type(e).__name__, ended_at=time.time())
