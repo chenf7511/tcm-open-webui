@@ -19,7 +19,7 @@ registration_limit = RateLimiter(limit=20, window=3600)
 
 def origin(request, *, human=False):
     value = request.headers.get('origin')
-    if (value and value not in (oauth.base(), 'https://chatgpt.com')) or (human and value != oauth.base()):
+    if (value and value not in (oauth.base(), oauth.web_base(), 'https://chatgpt.com')) or (human and value not in (oauth.base(), oauth.web_base())):
         raise HTTPException(403, '请求来源不允许')
 
 
@@ -96,7 +96,7 @@ async def authorize_page(request: Request):
         raise HTTPException(400, '授权参数不能重复')
     async with get_async_db() as db:
         await oauth.validate_authorize(db, data)
-    return RedirectResponse('/care/expert-connect?'+urlencode(data), headers=HEADERS)
+    return RedirectResponse(oauth.web_base()+'/care/expert-connect?'+urlencode(data), headers=HEADERS)
 
 
 class Consent(BaseModel):
@@ -178,7 +178,11 @@ async def mcp(request: Request):
     name = params.get('name') if method == 'tools/call' else ''
     definition = next((item for item in TOOLS if item['name'] == name), None)
     scopes = definition['securitySchemes'][0]['scopes'] if definition else ['expert:read']
-    user = await oauth.principal(request.headers.get('authorization'), scopes)
+    # Discovery exposes schemas only. Every clinical tool still needs its own
+    # OAuth grant; public discovery lets an existing ChatGPT connection refresh.
+    user = None
+    if method not in ('initialize', 'tools/list', 'ping', 'notifications/initialized'):
+        user = await oauth.principal(request.headers.get('authorization'), scopes)
     if method.startswith('notifications/'):
         return Response(status_code=202, headers=HEADERS)
     if method == 'initialize':

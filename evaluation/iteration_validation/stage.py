@@ -75,14 +75,15 @@ def main():
         '-v',str(ROOT/'source/evaluation/iteration_validation')+':/iteration-tests:ro',
         '--log-opt','max-size=5m','--log-opt','max-file=3',image)
     for _ in range(180):
-        try:
-            with urlopen('http://127.0.0.1:'+str(PORT)+'/health',timeout=1) as response:
-                if response.status==200:break
-        except OSError:pass
+        probe=subprocess.run(['docker','exec',NAME,'python','-c',
+            "from urllib.request import urlopen; assert urlopen('http://127.0.0.1:8080/health',timeout=1).status==200"],
+            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        if probe.returncode==0:break
         time.sleep(1)
     else:raise TimeoutError('QA application readiness; inspect restricted logs')
     assert inspect('customer-care-preview')['Id']==old_id
-    result={'synthetic_only':True,'internal_network':True,'production_data_mounts':False,'production_unchanged':True,'image':image}
+    result={'synthetic_only':True,'internal_network':True,'production_data_mounts':False,'production_unchanged':True,'image':image,
+        'readiness_probe':'container_loopback_internal_network_does_not_publish_host_port'}
     private(ROOT/'stage-result.json',json.dumps(result));print(json.dumps(result))
 
 
