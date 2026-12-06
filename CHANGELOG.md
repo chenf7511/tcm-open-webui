@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 岐元恢复约束候选 2026.12.07.3 - 2026-12-07
+
+- 从旧目录结构恢复档案时，可通过保留原始数据的前向迁移完成外键校验；遇到重复目录ID时停止并保留原数据供核对。
+- 补充同档案多端同时发送、重复请求和重复停止的实际验收记录。当前候选未替换已上线的2026.12.07.2。
+
 ## 岐元停止提示 2026.12.07.2 - 2026-12-07
 
 - 本人主动停止共享档案生成后，保留实际收到的内容并在聊天中明确提示未完成；刷新和交接后仍可识别片段。
