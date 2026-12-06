@@ -12,12 +12,21 @@ const output = process.env.CARE_UI_OUTPUT;
 assert(output);
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
-const clients = {}, errors = [], report = { synthetic_only: true, queue: [], checks: {} };
+const clients = {}, errors = [], report = { synthetic_only: true, queue: [], checks: {}, read_transport_retries: [] };
 const run = randomUUID().slice(0, 8);
 async function api(role, path, method = 'GET', data) {
-	const response = await clients[role].context.request.fetch(origin + path, {
+	const fetch = () => clients[role].context.request.fetch(origin + path, {
 		method, data, headers: clients[role].headers
 	});
+	let response;
+	try { response = await fetch(); } catch (error) {
+		// A stale HTTP connection through the SSH tunnel can reset. Retry only
+		// this read, once, and retain the event. Never replay an accepted write.
+		const cause = String(error.message).split('\n')[0];
+		if (method !== 'GET' || !/socket hang up|ECONNRESET/.test(cause)) throw error;
+		report.read_transport_retries.push({ role, path, cause });
+		response = await fetch();
+	}
 	assert(response.ok(), `${method} ${path}: ${response.status()}`);
 	return response.json();
 }
@@ -106,30 +115,69 @@ try {
 	await api('doctor', care + '/documents/' + plan.id + '/adopt', 'POST', {
 		body: selected, reviewed: true, followup_at: new Date(Date.now() + 86400000).toISOString(), question: '纯虚构软件反馈，不作医疗判断'
 	});
-	await clients.nurse.page.reload();
-	await clients.nurse.page.getByRole('button', { name: '分析与方案', exact: true }).click();
-	const sheet = clients.nurse.page.getByRole('dialog', { name: '中医辅助', exact: true });
-	await sheet.locator('.document').getByText(selected, { exact: true }).waitFor();
-	await sheet.getByRole('button', { name: '原始完整稿', exact: true }).click();
-	assert.equal((await sheet.locator('.document').innerText()).trim(), plan.body.trim());
-	await clients.nurse.page.screenshot({ path: output + '/mobile-original-plan.png', fullPage: true });
-	await sheet.getByRole('button', { name: '本次采用正文', exact: true }).click();
-	assert.equal((await sheet.locator('.document').innerText()).trim(), selected);
-	await clients.nurse.page.screenshot({ path: output + '/mobile-selected-plan.png', fullPage: true });
-	await noOverflow(clients.nurse.page);
-	await sheet.getByRole('button', { name: '关闭管家面板', exact: true }).click();
+	for (const [role, viewport] of [['doctor', 'desktop'], ['nurse', 'mobile']]) {
+		const page = clients[role].page;
+		await page.reload();
+		await page.getByRole('button', { name: '分析与方案', exact: true }).click();
+		const sheet = page.getByRole('dialog', { name: '中医辅助', exact: true });
+		await sheet.locator('.document').getByText(selected, { exact: true }).waitFor();
+		await sheet.getByRole('button', { name: '原始完整稿', exact: true }).click();
+		assert.equal((await sheet.locator('.document').innerText()).trim(), plan.body.trim());
+		await page.screenshot({ path: output + '/' + viewport + '-original-plan.png', fullPage: true });
+		await sheet.getByRole('button', { name: '本次采用正文', exact: true }).click();
+		assert.equal((await sheet.locator('.document').innerText()).trim(), selected);
+		await page.screenshot({ path: output + '/' + viewport + '-selected-plan.png', fullPage: true });
+		await noOverflow(page);
+		await sheet.getByRole('button', { name: '关闭管家面板', exact: true }).click();
+	}
 	state = await api('doctor', care);
 	assert.equal(state.documents.find(x => x.id === plan.id).body, plan.body);
 	assert.equal(state.documents.find(x => x.id === plan.id).adopted_body, selected);
 	report.checks.original_and_selected_plan_exact_and_unchanged = true;
+	// Historical compatibility boundary: the adoption API correctly rejects an
+	// empty body, so override a GET response only. Exercise the built Markdown
+	// renderer without writing invalid adoption state to the database.
+	const compatibilityOriginal = '历史原文 {{user}} {{USER}}，仅作软件测试。';
+	for (const [role, viewport] of [['doctor', 'desktop'], ['nurse', 'mobile']]) {
+		const page = clients[role].page;
+		const responsePath = origin + care;
+		await page.route(responsePath, async route => {
+			if (route.request().method() !== 'GET') return route.continue();
+			const snapshot = JSON.parse(JSON.stringify(state));
+			const document = snapshot.documents.find(x => x.id === plan.id);
+			document.body = compatibilityOriginal; document.adopted_body = '';
+			if (snapshot.active_plan?.id === plan.id) snapshot.active_plan = document;
+			await route.fulfill({ json: snapshot });
+		});
+		await page.reload();
+		await page.getByRole('button', { name: '分析与方案', exact: true }).click();
+		const sheet = page.getByRole('dialog', { name: '中医辅助', exact: true });
+		await sheet.getByRole('button', { name: '原始完整稿', exact: true }).click();
+		await sheet.locator('.document').getByText(compatibilityOriginal, { exact: true }).waitFor();
+		await sheet.getByRole('button', { name: '本次采用正文', exact: true }).click();
+		await until(async () => (await sheet.locator('.document').innerText()).trim() === '', 'empty adopted prose clears original tokens');
+		await page.screenshot({ path: output + '/' + viewport + '-empty-adopted.png' });
+		await sheet.getByRole('button', { name: '原始完整稿', exact: true }).click();
+		assert.equal((await sheet.locator('.document').innerText()).trim(), compatibilityOriginal);
+		await page.screenshot({ path: output + '/' + viewport + '-verbatim-original.png' });
+		await sheet.getByRole('button', { name: '关闭管家面板', exact: true }).click();
+		await page.unroute(responsePath);
+	}
+	state = await api('doctor', care);
+	assert.equal(state.documents.find(x => x.id === plan.id).body, plan.body);
+	assert.equal(state.documents.find(x => x.id === plan.id).adopted_body, selected);
+	report.checks.empty_adopted_and_verbatim_original_actual_renderer = true;
 	assert.deepEqual(errors, []);
 	report.checks.no_page_errors_or_mobile_overflow = true;
 	await clients.nurse.page.screenshot({ path: output + '/mobile-restored.png' });
 	console.log('PASS: two real browser accounts, serialized queue/waiting, live sync, offline/reload no duplicate messages, original and partial adopted plans independently readable; isolated synthetic data');
 } catch (error) {
-	report.error = error.message;
+	// Playwright transport errors include Authorization/cookie headers in their
+	// call log. Keep the failure and source location without printing credentials.
+	report.error = String(error.message).split('\n')[0];
+	report.error_location = String(error.stack).split('\n').find(line => line.includes('care_collaboration_build_ui.mjs:'))?.trim();
 	for (const [role, client] of Object.entries(clients)) await client.page.screenshot({ path: output + '/' + role + '-failure.png' }).catch(() => {});
-	throw error;
+	throw new Error(report.error + (report.error_location ? '\n' + report.error_location : ''));
 } finally {
 	report.page_errors = errors;
 	await writeFile(output + '/result.json', JSON.stringify(report, null, 2));

@@ -488,6 +488,7 @@
 						<div class="document prose dark:prose-invert max-w-none">
 							<Markdown
 								content={selectedDocument.body}
+								verbatim={true}
 								allowHtml={false}
 								allowRemoteContent={false}
 								editCodeBlock={false}
@@ -509,12 +510,15 @@
 					)}
 				</p>
 				<div class="document prose dark:prose-invert max-w-none">
-					<Markdown
-						content={showOriginalPlan ? selectedDocument.body : selectedDocument.adopted_body ?? selectedDocument.body}
-						allowHtml={false}
-						allowRemoteContent={false}
-						editCodeBlock={false}
-					/>
+					{#key showOriginalPlan ? selectedDocument.body : selectedDocument.adopted_body ?? selectedDocument.body}
+						<Markdown
+							content={showOriginalPlan ? selectedDocument.body : selectedDocument.adopted_body ?? selectedDocument.body}
+							verbatim={true}
+							allowHtml={false}
+							allowRemoteContent={false}
+							editCodeBlock={false}
+						/>
+					{/key}
 				</div>
 				{#if selectedDocument.adopted_at}
 					<p class="muted">
