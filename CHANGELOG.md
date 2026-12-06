@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 岐元停止提示 2026.12.07.2 - 2026-12-07
+
+- 本人主动停止共享档案生成后，保留实际收到的内容并在聊天中明确提示未完成；刷新和交接后仍可识别片段。
+- 提示绑定真实服务器档案执行，保留原作者、元数据及更长的最终片段，普通个人会话沿用原行为。
+- 补测匿名及跨机构访问、同院他人操作、错误档案路径和停止后串行继续；不改变临床提示词或候选状态。
+
 ## 岐元中断恢复 2026.12.07.1 - 2026-12-07
 
 - 共享档案回复中断后保留已保存的片段，并明确显示未完成，恢复后其他人员的排队消息继续串行处理。

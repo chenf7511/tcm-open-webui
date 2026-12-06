@@ -1,6 +1,6 @@
 {
   "product": "岐元中医智能体",
-  "version": "2026.12.07.1",
+  "version": "2026.12.07.2",
   "upstream_version": "0.13.5",
-  "scope": "durable interrupted replies and scoped usage recovery"
+  "scope": "visible incomplete status for explicitly stopped archive replies"
 }
