@@ -6,6 +6,7 @@ import secrets
 import subprocess
 import time
 from urllib.request import urlopen
+from urllib.parse import quote, urlunsplit
 
 ROOT=Path('/root/care-decouple-qa-20261205')
 NAME=ROOT.name
@@ -47,7 +48,8 @@ def main():
     accounts={key:secrets.token_urlsafe(24) for key in ['admin','technical','doctor','outsider']}
     private(ROOT/'accounts.json',json.dumps(accounts))
     env={'DATABASE_URL':'sqlite:////app/backend/data/webui.db','DATA_DIR':'/app/backend/data','STATIC_DIR':'/app/backend/data/static',
-        'VECTOR_DB':'pgvector','PGVECTOR_DB_URL':'postgresql://evaluation:'+password+'@vectordb:5432/care_decoupling_qa',
+        'VECTOR_DB':'pgvector','PGVECTOR_DB_URL':urlunsplit(('postgresql',
+            'evaluation:'+quote(password,safe='')+'@vectordb:5432','/care_decoupling_qa','','')),
         'OPENAI_API_BASE_URL':'http://'+gateway+':28189/v1','OPENAI_API_KEY':'synthetic-only',
         'RAG_EMBEDDING_ENGINE':'openai','RAG_EMBEDDING_MODEL':'synthetic-embedding',
         'RAG_OPENAI_API_BASE_URL':'http://'+gateway+':28189/v1','RAG_OPENAI_API_KEY':'synthetic-only',
