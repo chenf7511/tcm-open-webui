@@ -79,8 +79,10 @@ def verify():
         assert client.post('/expert-review/oauth/token', data=grant).status_code == 400
         mcp_headers = {'Authorization':'Bearer '+credential['access_token'],
             'Accept':'application/json, text/event-stream', 'MCP-Protocol-Version':'2025-11-25'}
-        assert client.post('/expert-review/mcp', json={'jsonrpc':'2.0','id':1,'method':'tools/list'}).status_code == 401
-        assert client.post('/expert-review/mcp', headers=headers['expert'], json={'jsonrpc':'2.0','id':1,'method':'tools/list'}).status_code == 401
+        assert client.post('/expert-review/mcp', json={'jsonrpc':'2.0','id':1,'method':'tools/list'}).status_code == 200
+        clinical_call={'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':'list_pending_care_reviews','arguments':{}}}
+        assert client.post('/expert-review/mcp',json=clinical_call).status_code==401
+        assert client.post('/expert-review/mcp', headers=headers['expert'],json=clinical_call).status_code==401
         def rpc(method, params=None):
             return client.post('/expert-review/mcp', headers=mcp_headers, json={
                 'jsonrpc':'2.0','id':str(uuid4()),'method':method,'params':params or {}}).raise_for_status().json()['result']
@@ -154,7 +156,7 @@ def verify():
         assert client.post('/expert-review/oauth/token', data=refresh).status_code == 400
         client.post('/expert-review/oauth/revoke', data={
             'token':renewed['access_token'],'client_id':parameters['client_id']}).raise_for_status()
-        assert client.post('/expert-review/mcp', headers=mcp_headers, json={'jsonrpc':'2.0','id':1,'method':'tools/list'}).status_code == 401
+        assert client.post('/expert-review/mcp', headers=mcp_headers,json=clinical_call).status_code==401
         record_path = '/api/v1/hospital/residents/'+resident['id']
         current = client.get(record_path, headers=headers['doctor']).raise_for_status().json()
         current = client.request('DELETE', record_path, headers=headers['doctor'], json={

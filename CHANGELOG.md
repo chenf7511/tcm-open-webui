@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 岐元工程迭代 2026.12.06.1 - 2026-12-06
+
+- 超级管理员可按机构、日期和用途查看Token与参考成本、导出明细、设置月预算提醒；缺失回执和价格保持待核对。
+- 原专家连接地址可使用独立新后台，保留原文复核与回传、核对及临床采用的分离流程。
+- 方案确认依据完整原始会话和真实来源，减少其他档案更新及摘要导航引起的误判，仍拒绝失效资料。
+- 早期资料无损压缩、逐项恢复校验与备份兼容，独立保全旧专家审计和历史费用；新增未登记原件不会被当作重复副本删除。
+- 补充长程仿真、独立GPT复核、移动网页验证及微信薄壳原型；未通过的临床提示词候选和未完成真机验证的小程序不随本工程版本上线。
+
 ## 岐元独立平台 2026.12.05.2 - 2026-12-05
 
 - 手机号登录、专业账号申请与审核由新平台独立提供，沿用确证的原账号身份及机构权限。

@@ -27,9 +27,10 @@ class PhonePolicyTest(unittest.TestCase):
                 with self.assertRaises(auth.PhoneVerificationError):auth.provider()
 
     def test_mock_needs_both_isolated_build_and_explicit_test_flag(self):
-        with patch.dict('os.environ',{'CARE_PHONE_AUTH_ENABLED':'1','CARE_PHONE_AUTH_PROVIDER':'mock',
-             'APP_BUILD_HASH':'care-decouple-qa-20261205','CARE_PHONE_AUTH_TEST_ONLY':'1'}):
-            self.assertEqual(type(auth.provider()).__name__,'MockPhoneVerificationProvider')
+        for build in ('care-decouple-qa-20261205','care-iteration-qa-20261206'):
+            with patch.dict('os.environ',{'CARE_PHONE_AUTH_ENABLED':'1','CARE_PHONE_AUTH_PROVIDER':'mock',
+                 'APP_BUILD_HASH':build,'CARE_PHONE_AUTH_TEST_ONLY':'1'}):
+                self.assertEqual(type(auth.provider()).__name__,'MockPhoneVerificationProvider')
         with patch.dict('os.environ',{'CARE_PHONE_AUTH_ENABLED':'1','CARE_PHONE_AUTH_PROVIDER':'mock',
              'APP_BUILD_HASH':'care-decouple-qa-20261205','CARE_PHONE_AUTH_TEST_ONLY':'0'}):
             with self.assertRaises(auth.PhoneVerificationError):auth.provider()

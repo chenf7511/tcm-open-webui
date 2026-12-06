@@ -7,6 +7,20 @@ backup=importlib.util.module_from_spec(spec);spec.loader.exec_module(backup)
 
 
 class IndependentBackupTest(unittest.TestCase):
+    def test_usage_receipts_are_online_sqlite_snapshots_not_live_hardlinks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);data=root/'data';(data/'care_usage').mkdir(parents=True)
+            for path in (data/'webui.db',data/'care_usage/usage.sqlite'):
+                with backup.closing(sqlite3.connect(path)) as db:
+                    db.execute('CREATE TABLE proof(value)');db.execute("INSERT INTO proof VALUES('original')");db.commit()
+            with patch.object(backup.time,'strftime',return_value='20261206T120000Z'):
+                result=backup.backup(root,dump_vector=False)
+            live=data/'care_usage/usage.sqlite'
+            with backup.closing(sqlite3.connect(live)) as db:db.execute("UPDATE proof SET value='changed'");db.commit()
+            saved=root/'backups/daily/20261206T120000Z/care_usage/usage.sqlite'
+            with backup.closing(sqlite3.connect(saved)) as db:self.assertEqual(db.execute('SELECT value FROM proof').fetchone()[0],'original')
+            self.assertTrue(result['usage_sqlite_snapshot'])
+
     def test_database_and_originals_survive_live_removal(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);data=root/'data';data.mkdir();uploads=data/'uploads';uploads.mkdir()
@@ -58,6 +72,26 @@ class IndependentBackupTest(unittest.TestCase):
             saved=root/'backups/daily/20261205T120000Z/source-archives'
             self.assertEqual((saved/archive.name/'blob').read_bytes(),b'original source')
             self.assertFalse((saved/partial.name).exists())
+
+    def test_packed_source_backup_keeps_verified_package_and_refuses_corruption(self):
+        for corrupt in (False,True):
+            with self.subTest(corrupt=corrupt),tempfile.TemporaryDirectory() as folder:
+                root=Path(folder);(root/'data').mkdir()
+                with backup.closing(sqlite3.connect(root/'data/webui.db')) as db:db.execute('CREATE TABLE proof(value)');db.commit()
+                source=root/'source-archives/20261205T143437Z';source.mkdir(parents=True)
+                (source/'inventory.sqlite').write_bytes(b'frozen inventory');(source/'blobs.zip').write_bytes(b'verified zip fixture')
+                manifest={'status':'verified','storage_format':'zip64-deflate-v1','unique_blobs':1,
+                    'inventory_sha256':backup.checksum(source/'inventory.sqlite'),'blobs_zip_sha256':backup.checksum(source/'blobs.zip')}
+                (source/'manifest.json').write_text(json.dumps(manifest))
+                if corrupt:(source/'blobs.zip').write_bytes(b'changed')
+                with patch.object(backup.time,'strftime',return_value='20261206T120000Z'):
+                    if corrupt:
+                        with self.assertRaisesRegex(AssertionError,'checksum mismatch'):backup.backup(root,dump_vector=False)
+                        self.assertFalse((root/'backups/daily/20261206T120000Z').exists())
+                    else:
+                        result=backup.backup(root,dump_vector=False)
+                        self.assertEqual(result['original_links']['source-archives/'+source.name],3)
+                        self.assertEqual((root/'backups/daily/20261206T120000Z/source-archives'/source.name/'blobs.zip').read_bytes(),b'verified zip fixture')
 
 
 if __name__=='__main__':unittest.main()

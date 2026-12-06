@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 import test_care_trace as storage
+import test_care_usage as accounting
 
 trace = storage.trace
 
@@ -25,6 +26,48 @@ class StreamIntegration(unittest.IsolatedAsyncioTestCase):
     setUp = storage.TraceTest.setUp
     tearDown = storage.TraceTest.tearDown
     span = storage.TraceTest.span
+    async def test_usage_is_captured_with_diagnostics_disabled_or_enabled(self):
+        namespace = {'hashlib': hashlib, 'log': logging.getLogger('usage-transport-fixture'),
+                     'CHAT_STREAM_RESPONSE_CHUNK_MAX_BUFFER_SIZE': None}
+        functions('misc.py', {'stream_chunks_handler'}, namespace)
+        functions('session_pool.py', {'stream_wrapper', 'cleanup_response'}, namespace)
+        store = accounting.usage.UsageStore(Path(self.directory.name)/'usage.sqlite')
+        payload = b'data: {"usage":{"prompt_tokens":101,"completion_tokens":9}}\n\ndata: [DONE]\n\n'
+        class Reader:
+            async def iter_chunks(self):
+                for piece in (payload[:27],payload[27:]):yield piece,False
+        for capture in (False,True):
+            identifier=store.start({'hospital_id':'synthetic-hospital'},provider='unknown',model='synthetic')
+            call=accounting.usage.UsageCall(store,identifier)
+            response=SimpleNamespace(content=Reader(),closed=False)
+            def close():response.closed=True
+            response.close=close
+            span=self.span() if capture else None
+            received=b''.join([part async for part in namespace['stream_wrapper'](response,trace=span,usage=call)])
+            self.assertEqual(received,payload);self.assertTrue(response.closed)
+        result=store.snapshot(0,9999999999)
+        self.assertEqual(result['totals']['calls'],2);self.assertEqual(result['totals']['total_tokens'],220)
+
+    async def test_consumer_close_finalizes_nested_accounting_before_response_cleanup(self):
+        namespace = {'hashlib': hashlib, 'log': logging.getLogger('usage-cancel-fixture'),
+                     'CHAT_STREAM_RESPONSE_CHUNK_MAX_BUFFER_SIZE': None}
+        functions('misc.py', {'stream_chunks_handler'}, namespace)
+        functions('session_pool.py', {'stream_wrapper', 'cleanup_response'}, namespace)
+        store=accounting.usage.UsageStore(Path(self.directory.name)/'usage.sqlite')
+        identifier=store.start({},provider='unknown',model='synthetic')
+        class Reader:
+            async def iter_chunks(self):
+                yield b'data: {"usage":{"prompt_tokens":11,"completion_tokens":3}}\n\n',False
+                yield b'data: [DONE]\n\n',False
+        response=SimpleNamespace(content=Reader(),closed=False)
+        def close():response.closed=True
+        response.close=close
+        stream=namespace['stream_wrapper'](response,trace=self.span(),usage=accounting.usage.UsageCall(store,identifier))
+        await anext(stream);await stream.aclose()
+        row=store.snapshot(0,9999999999)['calls'][0]
+        self.assertEqual(row['status'],'interrupted');self.assertIsNotNone(row['ended_at'])
+        self.assertTrue(response.closed)
+
     def test_clinical_summary_rejects_nonempty_truncation_and_incomplete_responses(self):
         class JSONResponse:
             def __init__(self, value):self.body = json.dumps(value).encode()

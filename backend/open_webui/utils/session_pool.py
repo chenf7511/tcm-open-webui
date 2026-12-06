@@ -119,7 +119,7 @@ async def cleanup_response(
                 await result
 
 
-async def stream_wrapper(response, session=None, passthrough=False, trace=None):
+async def stream_wrapper(response, session=None, passthrough=False, trace=None, usage=None):
     """Wrap a stream to ensure cleanup happens even if streaming is interrupted.
 
     This is more reliable than BackgroundTask which may not run if the client
@@ -130,18 +130,26 @@ async def stream_wrapper(response, session=None, passthrough=False, trace=None):
     line. Only for streams no internal consumer parses line-by-line.
     """
     raw = None
+    usage_stream = None
     delivered = hashlib.sha256()
     delivered_bytes = 0
     try:
         if passthrough:
             stream = response.content.iter_any()
+            if usage:
+                usage_stream = raw = usage.stream(stream)
+                stream = raw
             if trace:
                 raw = trace.stream(stream)
                 stream = raw
         else:
             reader = response.content
-            if trace:
-                raw = trace.stream(reader.iter_chunks(), paired=True)
+            if trace or usage:
+                raw = reader.iter_chunks()
+                if usage:
+                    usage_stream = raw = usage.stream(raw, paired=True)
+                if trace:
+                    raw = trace.stream(raw, paired=True)
                 class CapturedReader:
                     def iter_chunks(self):
                         return raw
@@ -156,6 +164,8 @@ async def stream_wrapper(response, session=None, passthrough=False, trace=None):
         try:
             if raw:
                 await raw.aclose()
+            if usage_stream:
+                await usage_stream.aclose()
             if trace:
                 upstream = trace.record.get('response') or {}
                 await trace.save(delivered_bytes=delivered_bytes, delivered_sha256=delivered.hexdigest(),

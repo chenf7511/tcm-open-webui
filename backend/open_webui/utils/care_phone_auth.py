@@ -19,6 +19,6 @@ def proof_hash(value):return hashlib.sha256(value.encode()).hexdigest()
 def provider():
     if os.getenv('CARE_PHONE_AUTH_PROVIDER','').strip().lower()=='mock' and not (
         os.getenv('CARE_PHONE_AUTH_TEST_ONLY')=='1' and
-        os.getenv('APP_BUILD_HASH','').startswith('care-decouple-qa-')):
+        os.getenv('APP_BUILD_HASH','').startswith(('care-decouple-qa-','care-iteration-qa-'))):
         raise PhoneVerificationError('Mock SMS is restricted to isolated synthetic QA')
     return create_phone_verification_provider()

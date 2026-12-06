@@ -16,13 +16,23 @@ from open_webui.utils.care_expert import sha
 SCOPES = ['expert:read', 'expert:write', 'expert:push', 'offline_access']
 
 
-def base():
-    url = os.getenv('CARE_PUBLIC_URL', 'https://care.ican.vip').rstrip('/')
+def public_base(value):
+    url = value.rstrip('/')
     parsed = urlsplit(url)
-    if parsed.path or parsed.query or parsed.fragment or parsed.username or (parsed.scheme != 'https' and
+    if not parsed.hostname or parsed.path or parsed.query or parsed.fragment or parsed.username or (parsed.scheme != 'https' and
         not (parsed.scheme == 'http' and parsed.hostname in ('localhost', '127.0.0.1'))):
         raise HTTPException(503, '专家复核公共地址配置无效')
     return url
+
+
+def web_base():
+    return public_base(os.getenv('CARE_PUBLIC_URL', 'https://care.ican.vip'))
+
+
+def base():
+    # A stable legacy MCP address may outlive the old clinical application.
+    # Its issuer/audience stay explicit; the new website remains independent.
+    return public_base(os.getenv('CARE_EXPERT_PUBLIC_URL') or web_base())
 
 
 def resource():

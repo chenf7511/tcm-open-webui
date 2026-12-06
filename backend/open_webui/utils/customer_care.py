@@ -121,10 +121,27 @@ def digest(value):
 def material_fingerprint(source):
     # Related-case search is a reference view, not a new event in this archive.
     material={key:value for key,value in source.items() if key not in (
-        'material_digest','queue_request_id','accepted_input_digest','reused_document_id','conversation_policy')}
+        'material_digest','queue_request_id','accepted_input_digest','reused_document_id','conversation_policy',
+        'context_scope')}
+    if source.get('conversation_material_digest'):
+        for key in ('recent_conversation','history_scope','conversation_summary','earlier_report_references'):
+            material.pop(key,None)
     if 'hospital' in material:
         material['hospital']={key:value for key,value in material['hospital'].items() if key!='related_case_reports'}
     return digest(material)
+
+
+def material_is_current(saved_source, current_source, legacy_digest):
+    if 'material_digest' in saved_source:
+        # Recompute from both frozen snapshots. Existing v1 digests included a
+        # derived scope hash of other clients' reference search results; accepting
+        # an unchanged clinical snapshot must not require regenerating its text.
+        if not saved_source.get('conversation_material_digest'):
+            # Older snapshots lack proof of the complete original branch.
+            # Retain their conservative view comparison, never infer equivalence.
+            current_source={key:value for key,value in current_source.items() if key!='conversation_material_digest'}
+        return material_fingerprint(saved_source)==material_fingerprint(current_source)
+    return legacy_digest==digest(current_source)
 
 
 def document_card(row):
@@ -325,6 +342,7 @@ async def source_snapshot(resident, user_id):
     if not chat:
         raise HTTPException(409, '共享会话暂不可用')
     raw_branch = conversation_branch(chat)
+    from open_webui.utils.care_context_budget import clinical_conversation_digest
     author_ids = {message.get('user_id') for message in raw_branch if message.get('user_id')}
     authors = {author.id: author.name for author in await Users.get_users_by_user_ids(list(author_ids))}
     branch = [
@@ -362,6 +380,7 @@ async def source_snapshot(resident, user_id):
     source['earlier_report_references'] = [item for score, _, item in sorted(ranked, key=lambda row: (row[0], row[1]), reverse=True)[:8] if score]
     source['history_scope']['earlier_reference_ids'] = [item['id'] for item in source['earlier_report_references']]
     source['conversation_digest'] = conversation_digest(branch)
+    source['conversation_material_digest'] = clinical_conversation_digest(raw_branch)
     from open_webui.utils.care_legacy import legacy_context
     source['legacy_sources'] = await legacy_context(resident.id)
     source['attachment_excerpts'] = (await archive_attachment_context(resident,user_id))['items']

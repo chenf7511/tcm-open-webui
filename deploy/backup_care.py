@@ -4,10 +4,17 @@ SQLite is copied online. Immutable originals/source versions use hardlinks.
 The separately dumped vector index is rebuildable, not a cross-DB transaction.
 Diagnostics keep their own live retention. No automatic restore is provided.
 """
-import argparse,json,os,re,shutil,sqlite3,subprocess,time
+import argparse,hashlib,json,os,re,shutil,sqlite3,subprocess,time
 from contextlib import closing
 from pathlib import Path,PurePosixPath
 ROOT=Path('/root/customer-care-preview')
+
+
+def checksum(path):
+    result=hashlib.sha256()
+    with path.open('rb') as file:
+        while chunk:=file.read(1024*1024):result.update(chunk)
+    return result.hexdigest()
 
 
 def immutable_tree(source,target):
@@ -61,6 +68,12 @@ def backup(root,*,dump_vector=True,retention=14):
     daily=root/'backups/daily';daily.mkdir(mode=0o700,parents=True,exist_ok=True)
     stamp=time.strftime('%Y%m%dT%H%M%SZ',time.gmtime());stage=daily/(stamp+'.partial');stage.mkdir(mode=0o700)
     sqlite_snapshot(data/'webui.db',stage/'webui.db')
+    # The accounting DB is mutable: hardlinks would not produce a snapshot.
+    usage=data/'care_usage/usage.sqlite'
+    if usage.is_symlink():raise ValueError('Unexpected usage storage symlink')
+    if usage.is_file():
+        (stage/'care_usage').mkdir(mode=0o700)
+        sqlite_snapshot(usage,stage/'care_usage/usage.sqlite')
     counts={}
     for name in ('uploads','care_legacy_sources','retained_history'):
         source=data/name
@@ -75,8 +88,17 @@ def backup(root,*,dump_vector=True,retention=14):
             if re.fullmatch(r'\d{8}T\d{6}Z',batch.name) and batch.is_dir() and not batch.is_symlink():
                 manifest=json.loads((batch/'manifest.json').read_text())
                 assert manifest['status']=='verified','Unverified source batch'
-                counts['source-archives/'+batch.name]=immutable_tree(batch,stage/'source-archives'/batch.name)
-                assert counts['source-archives/'+batch.name]==manifest['unique_blobs']+2,'Source package file inventory is incomplete'
+                if manifest.get('storage_format')=='zip64-deflate-v1':
+                    target=stage/'source-archives'/batch.name;target.mkdir(parents=True,mode=0o700)
+                    for name in ('manifest.json','inventory.sqlite','blobs.zip'):
+                        assert (batch/name).is_file() and not (batch/name).is_symlink(),'Missing packed original'
+                        os.link(batch/name,target/name)
+                    assert checksum(target/'blobs.zip')==manifest['blobs_zip_sha256'],'Packed source checksum mismatch'
+                    assert checksum(target/'inventory.sqlite')==manifest['inventory_sha256'],'Packed source inventory mismatch'
+                    counts['source-archives/'+batch.name]=3
+                else:
+                    counts['source-archives/'+batch.name]=immutable_tree(batch,stage/'source-archives'/batch.name)
+                    assert counts['source-archives/'+batch.name]==manifest['unique_blobs']+2,'Source package file inventory is incomplete'
     for name in ('env','native-phone.env','release.json','source-preservation-report.json'):
         if (root/name).is_file():shutil.copyfile(root/name,stage/name);(stage/name).chmod(0o600)
     if dump_vector:
@@ -88,7 +110,8 @@ def backup(root,*,dump_vector=True,retention=14):
         for file in (stage/'care-vector.dump',stage/'vector-backup.log'):file.chmod(0o600)
         assert result.returncode==0,'Own vector database backup failed; inspect private diagnostic'
     manifest={'created_at_utc':stamp,'sqlite_quick_check':'ok','original_links':counts,'verified_required_originals':verified,'vector_dump':dump_vector,
-        'cross_database_transaction':False,'diagnostics_store':'live_store_with_own_retention','retention_snapshots':retention}
+        'cross_database_transaction':False,'diagnostics_store':'live_store_with_own_retention',
+        'usage_sqlite_snapshot':usage.is_file(),'retention_snapshots':retention}
     (stage/'manifest.json').write_text(json.dumps(manifest,indent=2));(stage/'manifest.json').chmod(0o600)
     final=daily/stamp;stage.rename(final)
     completed=sorted([p for p in daily.iterdir() if re.fullmatch(r'\d{8}T\d{6}Z',p.name) and p.is_dir() and not p.is_symlink() and (p/'manifest.json').is_file()],key=lambda p:p.name,reverse=True)
