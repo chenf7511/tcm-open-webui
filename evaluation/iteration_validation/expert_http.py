@@ -1,5 +1,5 @@
 """Fictional expert OAuth/PKCE, frozen original and exact return acceptance."""
-import base64,hashlib,json,os,secrets,sqlite3,time
+import argparse,base64,hashlib,json,os,re,secrets,sqlite3,time
 from pathlib import Path
 from urllib.parse import urlsplit,parse_qs
 from uuid import uuid4
@@ -7,7 +7,9 @@ import httpx
 
 
 def main():
-    assert os.getenv('APP_BUILD_HASH')=='care-iteration-qa-20261206'
+    options=argparse.ArgumentParser();options.add_argument('--legacy-scopes',action='store_true');options=options.parse_args()
+    assert re.fullmatch(r'care-iteration-qa-20261206(?:-[0-9a-f]{7,40})?',os.getenv('APP_BUILD_HASH',''))
+    assert os.getenv('CARE_USAGE_ENVIRONMENT')=='staging'
     root=Path('/app/backend/data');fixture=json.loads((root/'iteration-fixture.json').read_text())
     headers=fixture['headers'];hospital=fixture['hospitals'][0];users=fixture['users'];result={}
     # Test-only role and phone fixtures. No production identity is read or used.
@@ -38,7 +40,8 @@ def main():
         verifier=secrets.token_urlsafe(48)
         parameters={'client_id':client['client_id'],'redirect_uri':client['redirect_uris'][0],'response_type':'code',
             'code_challenge':base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('='),
-            'code_challenge_method':'S256','scope':'expert:read expert:write expert:push offline_access','resource':resource,'state':'synthetic-original-connection'}
+            'code_challenge_method':'S256','scope':'expert:read expert:write expert:confirm' if options.legacy_scopes else
+                'expert:read expert:write expert:push offline_access','resource':resource,'state':'synthetic-original-connection'}
         assert c.get('/expert-review/oauth/authorize',params={**parameters,'resource':web+'/expert-review/mcp'}).status_code==400
         response=c.get('/expert-review/oauth/authorize',params=parameters)
         assert response.status_code==307
@@ -51,6 +54,7 @@ def main():
             'resource':resource,'code_verifier':verifier}
         assert c.post('/expert-review/oauth/token',data={**form,'code_verifier':'x'*64}).status_code==400
         tokens=c.post('/expert-review/oauth/token',data=form).raise_for_status().json()
+        assert tokens['scope']==parameters['scope'] and tokens.get('refresh_token')
         assert c.post('/expert-review/oauth/token',data=form).status_code==400
         access=tokens['access_token']
         def tool(name,args):
@@ -77,6 +81,16 @@ def main():
         private=c.get(care+'/expert-reviews',headers=headers['nurse']).raise_for_status().json()[0]
         assert private['versions']==[]
         args={'review_id':review['id'],'version':saved['version'],'expected_body_digest':saved['body_digest'],'human_requested_push':True}
+        read_parameters={**parameters,'scope':'expert:read','state':'synthetic-read-only'}
+        read_approved=c.post('/expert-review/oauth/consent',headers={**headers['expert'],'Origin':web},
+            json={'approved':True,'parameters':read_parameters}).raise_for_status().json()
+        read_code=parse_qs(urlsplit(read_approved['redirect']).query)['code'][0]
+        read_token=c.post('/expert-review/oauth/token',data={**form,'code':read_code}).raise_for_status().json()
+        assert 'refresh_token' not in read_token
+        assert rpc('tools/call',{'name':'save_care_expert_opinion','arguments':{'review_id':review['id'],
+            'opinion_text':'read-only must not write','expected_revision':saved.get('revision',1)}},read_token['access_token']).status_code==403
+        assert rpc('tools/call',{'name':'push_care_expert_opinion','arguments':args},read_token['access_token']).status_code==403
+        result['read_only_cannot_save_or_push']=True
         bad=rpc('tools/call',{'name':'push_care_expert_opinion','arguments':{**args,'human_requested_push':False}},access).raise_for_status().json()['result']
         assert bad['isError']
         pushed=tool('push_care_expert_opinion',args)
@@ -105,7 +119,7 @@ def main():
         c.post('/expert-review/oauth/revoke',data={'token':access,'client_id':client['client_id']}).raise_for_status()
         assert rpc('tools/call',{'name':'list_pending_care_reviews','arguments':{}},access).status_code==401
         result['separate_issuer_web_origin_pkce_replay_rotation_and_revocation']=True
-    report={'synthetic_only':True,'real_model_calls':0,'results':result}
+    report={'synthetic_only':True,'real_model_calls':0,'legacy_scope_mode':options.legacy_scopes,'results':result}
     (root/'expert-http-result.json').write_text(json.dumps(report,indent=2));print(json.dumps(report))
 
 
