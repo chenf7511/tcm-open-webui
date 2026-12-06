@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import sqlite3
+import threading
 import time
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
@@ -24,6 +25,38 @@ CATEGORIES = ('customer', 'development_test', 'unclassified')
 PRICE_VERSION = 'aliyun-cn-beijing-public-20261206'
 PRICE_SOURCE = 'https://help.aliyun.com/zh/model-studio/deepseek-v4-1-flash'
 NANO = 1_000_000_000
+_INIT_THREAD_LOCK = threading.Lock()
+_INITIALIZED = set()
+
+
+@contextmanager
+def initialization_lock(path):
+    """Serialize first-use DDL across processes as well as worker threads."""
+    descriptor=os.open(str(path)+'.init.lock',os.O_CREAT|os.O_RDWR,0o600)
+    try:
+        if not os.fstat(descriptor).st_size:os.write(descriptor,b'0')
+        os.lseek(descriptor,0,os.SEEK_SET)
+        if os.name=='nt':
+            import msvcrt
+            deadline=time.monotonic()+15
+            while True:
+                try:msvcrt.locking(descriptor,msvcrt.LK_NBLCK,1);break
+                except OSError:
+                    if time.monotonic()>=deadline:raise
+                    time.sleep(.02)
+        else:
+            import fcntl
+            deadline=time.monotonic()+15
+            while True:
+                try:fcntl.flock(descriptor,fcntl.LOCK_EX|fcntl.LOCK_NB);break
+                except BlockingIOError:
+                    if time.monotonic()>=deadline:raise
+                    time.sleep(.02)
+        yield
+    finally:
+        # Closing the descriptor releases an OS lock even after initialization
+        # failed; no stale sentinel can incorrectly claim the DB is initialized.
+        os.close(descriptor)
 
 
 class TestBudgetExceeded(ValueError):
@@ -109,9 +142,19 @@ class UsageStore:
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with closing(sqlite3.connect(self.path, timeout=15)) as db, db:
             db.row_factory = sqlite3.Row
-            db.execute('PRAGMA journal_mode=WAL')
             db.execute('PRAGMA busy_timeout=15000')
-            db.executescript('''
+            identity=(str(self.path.resolve()),self.path.stat().st_dev,self.path.stat().st_ino)
+            with _INIT_THREAD_LOCK:
+                if identity not in _INITIALIZED:
+                    with initialization_lock(self.path):
+                        self.initialize(db)
+                    _INITIALIZED.add(identity)
+            yield db
+
+    def initialize(self,db):
+        if db.execute('PRAGMA journal_mode').fetchone()[0]!='wal':
+            db.execute('PRAGMA journal_mode=WAL')
+        db.executescript('''
               CREATE TABLE IF NOT EXISTS calls(id TEXT PRIMARY KEY, started_at REAL NOT NULL,
                 ended_at REAL, hospital_id TEXT, resident_id TEXT, chat_id TEXT, actor_id TEXT,
                 turn_id TEXT, task TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
@@ -128,15 +171,14 @@ class UsageStore:
                 actor_id TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, details TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS redacted_residents(resident_id TEXT PRIMARY KEY);
-            ''')
-            db.execute('INSERT OR IGNORE INTO metadata VALUES (?,?)', ('coverage_started_at', str(time.time())))
-            if 'reserved_nano_cny' not in {r[1] for r in db.execute('PRAGMA table_info(calls)')}:
-                db.execute('ALTER TABLE calls ADD COLUMN reserved_nano_cny INTEGER NOT NULL DEFAULT 0')
-            db.commit()
-            if os.name != 'nt':
-                self.path.chmod(0o600)
-                self.path.parent.chmod(0o700)
-            yield db
+        ''')
+        db.execute('INSERT OR IGNORE INTO metadata VALUES (?,?)', ('coverage_started_at', str(time.time())))
+        if 'reserved_nano_cny' not in {r[1] for r in db.execute('PRAGMA table_info(calls)')}:
+            db.execute('ALTER TABLE calls ADD COLUMN reserved_nano_cny INTEGER NOT NULL DEFAULT 0')
+        db.commit()
+        if os.name != 'nt':
+            self.path.chmod(0o600)
+            self.path.parent.chmod(0o700)
 
     def start(self, scope, *, provider, model, task='conversation', identifier=None, started_at=None, reserve_nano=0):
         identifier, started_at = identifier or str(uuid4()), time.time() if started_at is None else started_at
@@ -255,7 +297,7 @@ class UsageStore:
                 *[row['usage'].get(k,'') for k in ('input_tokens','output_tokens','cached_tokens','reasoning_tokens')],
                 money(row['estimated_nano_cny']) if row['estimated_nano_cny'] is not None else '',
                 (row['price'] or {}).get('version','')]
-            writer.writerow(["'"+v if isinstance(v,str) and v.startswith(('=','+','-','@')) else v for v in values])
+            writer.writerow(["'"+v if isinstance(v,str) and v.lstrip(' \t\r\n').startswith(('=','+','-','@')) else v for v in values])
         return '\ufeff'+output.getvalue()
 
 

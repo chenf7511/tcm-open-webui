@@ -3,6 +3,10 @@ import asyncio
 import importlib.util
 import json
 import os
+import csv
+import io
+import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -118,7 +122,6 @@ class UsageTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['basis'],'reference_estimate_not_invoice_or_hospital_tariff')
 
     def test_concurrent_calls_survive_new_store_and_csv_is_safe(self):
-        self.store.settings()  # Initialize before simultaneous work.
         with ThreadPoolExecutor(max_workers=4) as pool:
             identifiers=list(pool.map(lambda n:self.begin(task='=formula'),range(12)))
         self.assertEqual(len(set(identifiers)),12)
@@ -126,6 +129,30 @@ class UsageTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(recovered.snapshot(self.start-1,self.start+1)['total'],12)
         self.assertIn("'=formula",recovered.export_csv(self.start-1,self.start+1))
         self.assertNotIn('messages',self.path.read_bytes().decode(errors='ignore'))
+
+    def test_first_calls_initialize_unwarmed_database_across_threads_and_processes(self):
+        for batch in range(10):
+            path=Path(self.folder.name)/('fresh-'+str(batch)+'.sqlite')
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                ids=list(pool.map(lambda n:usage.UsageStore(path).start({'hospital_id':'synthetic'},provider='test.invalid',model='test'),range(8)))
+            self.assertEqual(len(set(ids)),8)
+            self.assertEqual(usage.UsageStore(path).snapshot(0,1e12)['total'],8)
+        path=Path(self.folder.name)/'multiprocess.sqlite'
+        script="import importlib.util,sys; s=importlib.util.spec_from_file_location('subject',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.UsageStore(sys.argv[2]).start({},provider='test.invalid',model='test')"
+        workers=[subprocess.Popen([sys.executable,'-c',script,str(Path(usage.__file__)),str(path)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for _ in range(6)]
+        try:
+            for worker in workers:
+                _,error=worker.communicate(timeout=20);self.assertEqual(worker.returncode,0,error)
+        finally:
+            for worker in workers:
+                if worker.poll() is None:worker.kill();worker.wait()
+        self.assertEqual(usage.UsageStore(path).snapshot(0,1e12)['total'],6)
+
+    def test_csv_cannot_smuggle_formulas_after_spreadsheet_ignored_prefixes(self):
+        dangerous=['\t=1+1','\r=1+1','\n@SUM(A1)','  +1',' \t-1']
+        for value in dangerous:self.begin(task=value)
+        rows=list(csv.reader(io.StringIO(self.store.export_csv(self.start-1,self.start+1))))
+        self.assertEqual({row[4] for row in rows[1:]},{"'"+v for v in dangerous})
 
     async def test_fragmented_and_repeated_sse_usage_is_not_summed(self):
         identifier=self.begin();call=usage.UsageCall(self.store,identifier)
