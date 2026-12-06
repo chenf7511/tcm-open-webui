@@ -52,6 +52,10 @@ def active(metadata):
 def clinical_scope(hospital_id, resident_id, *, summary, revision, intake, notes, plan, feedback,
                    hospital, legacy, attachments, prompt):
     """Task-independent version key shared by chat and document generation."""
+    # Other clients are retrieval references, not a change to this client's
+    # facts or the hospital's approved methods. Never invalidate an own-history
+    # checkpoint merely because an unrelated client's report was generated.
+    hospital={key:value for key,value in hospital.items() if key!='related_case_reports'}
     values = {'summary': summary, 'revision': revision, 'intake': intake, 'notes': notes,
               'plan': plan, 'feedback': feedback, 'hospital': hospital, 'legacy': legacy,
               'attachments': attachments, 'master_prompt': prompt}
@@ -212,6 +216,11 @@ def original_chat_payload(message):
     if isinstance(result.get('output'), list):
         result['output'] = [p for p in result['output'] if p.get('type') != 'open_webui:context_compaction']
     return result
+
+
+def clinical_conversation_digest(messages):
+    """All original clinical turns, excluding only derived summary metadata."""
+    return digest([_original_message(message) for message in messages])
 
 
 def guard_checkpoints(messages, metadata):

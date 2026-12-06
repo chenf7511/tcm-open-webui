@@ -103,5 +103,16 @@ class PackTest(unittest.TestCase):
             self.assertTrue(repacker.repack(root,batch.name,retire=True)['loose_originals_retired'])
             self.assertEqual(archive.verify(saved)['verified_objects'],2)
 
+    def test_new_valid_digest_object_after_pack_is_never_retired(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);batch,saved,retained,rows=self.prepare_repack(root)
+            archive.pack(batch)
+            body=b'unique later object';extra=batch/'blobs'/hashlib.sha256(body).hexdigest();extra.write_bytes(body)
+            with self.assertRaisesRegex(ValueError,'differ from frozen inventory'):
+                repacker.repack(root,batch.name,retire=True)
+            self.assertEqual(extra.read_bytes(),body)
+            self.assertTrue((batch/'blobs'/rows[0][0]).is_file())
+
 
 if __name__=='__main__':unittest.main()

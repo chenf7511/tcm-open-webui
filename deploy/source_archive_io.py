@@ -81,6 +81,18 @@ def verify(root):
         return {'verified_objects':len(rows),'unique_payload_bytes':total,'storage_format':source.manifest.get('storage_format','loose-v1')}
 
 
+def verify_loose(root,manifest):
+    """Prove this exact loose representation before retiring any of its names."""
+    root=Path(root);rows=inventory(root,manifest);folder=root/'blobs'
+    if folder.is_symlink() or {p.name for p in folder.iterdir()}!=set(rows):
+        raise ValueError('Loose originals differ from frozen inventory; preserve them')
+    for sha,size in rows.items():
+        path=folder/sha
+        if path.is_symlink() or not path.is_file() or path.stat().st_size!=size or digest(path)!=sha:
+            raise ValueError('Loose original changed; preserve it')
+    return len(rows)
+
+
 def pack(root):
     root=Path(root)
     manifest=json.loads((root/'manifest.json').read_text())

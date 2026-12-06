@@ -11,7 +11,7 @@ import re
 import shutil
 import time
 from pathlib import Path
-from source_archive_io import digest, pack, verify
+from source_archive_io import digest, pack, verify, verify_loose
 
 ROOT=Path('/root/customer-care-preview')
 
@@ -39,6 +39,7 @@ def repack(root,batch_name,*,retire=False):
     report=migration/('source-repack-'+batch_name+'.json')
     atomic_json(report,receipt)
     if not retire:return receipt
+    if (batch/'blobs').exists():verify_loose(batch,manifest)
     # Preflight all matching backups before changing or deleting any duplicate.
     copies=[];daily=root/'backups/daily'
     if daily.is_symlink():raise ValueError('Unexpected backup root symlink')
@@ -72,6 +73,7 @@ def repack(root,batch_name,*,retire=False):
             assert {p.name for p in target.iterdir()}=={'manifest.json','inventory.sqlite','blobs'},'Preserve unexpected backup files'
             assert not (target/'blobs').is_symlink()
             assert all(p.is_file() and not p.is_symlink() and re.fullmatch('[0-9a-f]{64}',p.name) for p in (target/'blobs').iterdir())
+            verify_loose(target,prior)
             assert not old.exists()
             if staged.exists():
                 assert not staged.is_symlink() and {p.name for p in staged.iterdir()}=={'manifest.json','inventory.sqlite','blobs.zip'}
@@ -105,6 +107,7 @@ def repack(root,batch_name,*,retire=False):
     if loose.exists():
         assert loose.resolve().parent==batch and not loose.is_symlink()
         assert all(p.is_file() and not p.is_symlink() and re.fullmatch('[0-9a-f]{64}',p.name) for p in loose.iterdir())
+        verify_loose(batch,manifest)
         # The new package is self-contained, including objects formerly shared
         # by hardlink with retained_history. Removing these names keeps its links.
         shutil.rmtree(loose)
