@@ -43,6 +43,16 @@ def main():
                     'choices':[{'index':0,'finish_reason':'stop','message':{'role':'assistant','content':text}}],'usage':counters})
             self.send_response(200);self.send_header('Content-Type','text/event-stream');self.send_header('x-request-id',identifier);self.end_headers()
             latest_user = next((m.get('content') for m in reversed(value.get('messages', [])) if m.get('role') == 'user'), '')
+            if latest_user == 'SYNTH_WEB_CANCEL_TAIL_HOLD_12':
+                # The final two chunks arrive within the checkpoint throttle.
+                # A user stop must preserve them, not overwrite with its first snapshot.
+                for part in ('SYNTH_PARTIAL_ONLY_', 'BUFFERED_TAIL_', 'RECEIVED_NOT_CHECKPOINTED'):
+                    self.wfile.write(('data: ' + json.dumps({'id': identifier, 'model': value['model'],
+                        'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': part},
+                                     'finish_reason': None}]}) + '\n\n').encode()); self.wfile.flush()
+                    time.sleep(.05)
+                time.sleep(12)
+                text = ''
             if latest_user == 'SYNTH_WEB_PARTIAL_HOLD_12':
                 # Persist an unfinished reply before the synthetic process crash.
                 for part in ('SYNTH_PARTIAL_ONLY_', 'UNFINISHED_', 'DO_NOT_TREAT_AS_COMPLETE'):
