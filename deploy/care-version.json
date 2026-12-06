@@ -1,6 +1,6 @@
 {
   "product": "岐元中医智能体",
-  "version": "2026.12.06.3",
+  "version": "2026.12.07.1",
   "upstream_version": "0.13.5",
-  "scope": "original and adopted plan views; isolated SMS worker runtime"
+  "scope": "durable interrupted replies and scoped usage recovery"
 }

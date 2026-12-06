@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 岐元中断恢复 2026.12.07.1 - 2026-12-07
+
+- 共享档案回复中断后保留已保存的片段，并明确显示未完成，恢复后其他人员的排队消息继续串行处理。
+- 明确恢复后的用量按原请求核对，尚未收到的供应商回执保留未知；晚到的真实回执可补齐一次，避免重复计费或误记免费。
+- 费用记录暂不可写时保留恢复任务并后台重试，避免拖住对话队列与心跳；客户端不能创建系统恢复标记。
+- 补充进程强制重启、费用库写锁、跨账号排队、普通会话及桌面与移动网页回归。
+
 ## 岐元方案追溯 2026.12.06.3 - 2026-12-06
 
 - 部分采用方案后，可分别阅读原始完整稿和本次采用正文；保留原文，明确区分生成、采用与实际执行。
