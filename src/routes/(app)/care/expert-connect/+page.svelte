@@ -2,7 +2,7 @@
 	import { page } from '$app/stores';
 	import { user } from '$lib/stores';
 	let busy = false, error = '';
-	const labels: Record<string,string> = {'expert:read':'读取明确分配给您的复核资料与原件', 'expert:write':'保存您的意见草稿', 'expert:push':'在您明确要求时回传所选版本', offline_access:'保持连接，以便稍后继续处理'};
+	const labels: Record<string,string> = {'expert:read':'读取明确分配给您的复核资料与原件', 'expert:write':'保存您的意见草稿', 'expert:push':'在您明确要求时回传所选版本', 'expert:confirm':'在您明确要求时回传所选版本，并保持连接（兼容原正式连接）', offline_access:'保持连接，以便稍后继续处理'};
 	$: parameters = Object.fromEntries($page.url.searchParams.entries());
 	$: scopes = (parameters.scope ?? '').split(' ').filter(Boolean);
 	async function confirm(approved: boolean) {

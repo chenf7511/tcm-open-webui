@@ -13,7 +13,25 @@ from open_webui.internal.db import get_async_db
 from open_webui.models.care_expert import CareOAuthRecord, CareExpertTarget
 from open_webui.utils.care_expert import sha
 
-SCOPES = ['expert:read', 'expert:write', 'expert:push', 'offline_access']
+SCOPES = ['expert:read', 'expert:write', 'expert:push', 'offline_access', 'expert:confirm']
+
+
+def effective_scopes(scopes):
+    """The original expert:confirm grant already authorized explicit delivery.
+
+    Keep its wire spelling for cached clients. No old tokens are imported;
+    the expert must consent again, and exact-version push still needs the
+    existing human-request, assignment, archive and institution checks.
+    """
+    granted=set(scopes)
+    if 'expert:confirm' in granted:granted.add('expert:push')
+    return granted
+
+
+def allows_refresh(scopes):
+    # The original connection always issued rotating refresh tokens and did
+    # not request offline_access. Its renewed consent explicitly discloses it.
+    return bool(set(scopes) & {'offline_access','expert:confirm'})
 
 
 def public_base(value):
@@ -152,7 +170,7 @@ async def issue_token(data):
         common = {key: value[key] for key in ('actor', 'client_id', 'resource', 'scope', 'session_stamp')}
         put(db, 'access', sha(access), {**common, 'family': family, 'expires': time.time()+3600})
         result = {'access_token': access, 'token_type': 'Bearer', 'expires_in': 3600, 'scope': value['scope']}
-        if 'offline_access' in value['scope'].split():
+        if allows_refresh(value['scope'].split()):
             put(db, 'refresh', sha(refresh), {**common, 'family': family, 'expires': time.time()+7*86400, 'used': False})
             result['refresh_token'] = refresh
         await db.commit()
@@ -167,7 +185,7 @@ async def principal(header, scopes):
         if not value or value['expires'] < time.time() or value['resource'] != resource() or await get(db, 'revoked', value['family']):
             raise HTTPException(401, '请连接专家复核账号', headers={'WWW-Authenticate':
                 f'Bearer resource_metadata="{base()}/.well-known/oauth-protected-resource/expert-review/mcp", scope="expert:read"'})
-        if not set(scopes) <= set(value['scope'].split()):
+        if not set(scopes) <= effective_scopes(value['scope'].split()):
             raise HTTPException(403, '此连接未授权当前操作')
     from open_webui.models.users import Users
     from open_webui.models.auths import Auths
