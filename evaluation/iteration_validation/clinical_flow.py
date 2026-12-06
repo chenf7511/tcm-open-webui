@@ -60,7 +60,7 @@ def run_case(case,fixture):
         result={'synthetic_only':True,'case':case,'turns':[],'documents':[],'workflow':{},'status':'running'}
         output=ROOT/(case['id']+'.json')
         resident=client.post('/api/v1/hospital/residents',headers=headers[roles[0]],json={
-            'name':case['name'],'number':'SIM-'+case['id'].upper()+'-'+uuid4().hex[:7]}).raise_for_status().json()['resident']
+            'name':case['name']+'（'+ROOT.name+'）','number':'SIM-'+case['id'].upper()+'-'+uuid4().hex[:7]}).raise_for_status().json()['resident']
         result['resident']=resident;private(output,result)
         care='/api/v1/hospital/care/'+resident['id'];chat_path='/api/v1/chats/'+resident['chat_id']
         def state():return client.get(care,headers=headers[roles[0]]).raise_for_status().json()
@@ -78,7 +78,7 @@ def run_case(case,fixture):
             raise TimeoutError('Live fictional request did not settle')
         current=state();available={f['key'] for group in current['catalogue']['groups'] for f in group['fields']}
         answers={key:{'value':value,'state':'reported'} for key,value in {
-            'profile.gender':case['gender'],'chief_complaint.1':case['chief']}.items() if key in available}
+            'profile.sex':case['gender'],'chief_complaint.1':case['chief']}.items() if key in available}
         assert len(answers)==2,'Intake catalogue changed; do not silently skip the first card'
         client.put(care+'/intake',headers=headers[roles[1]],json={'revision':current['revision'],'answers':answers,'completed':False}).raise_for_status()
         client.post(care+'/start',headers=headers[roles[0]],json={}).raise_for_status()
@@ -159,12 +159,16 @@ def run_case(case,fixture):
 
 
 def main():
+    global ROOT
     parser=argparse.ArgumentParser();parser.add_argument('--live-synthetic-only',action='store_true',required=True)
-    parser.add_argument('--cases',default='sleep,digestive,renal,prevention');parser.add_argument('--workers',type=int,default=2);args=parser.parse_args()
+    parser.add_argument('--cases',default='sleep,digestive,renal,prevention');parser.add_argument('--workers',type=int,default=2)
+    parser.add_argument('--run-id',default='initial');args=parser.parse_args()
     assert os.getenv('APP_BUILD_HASH')=='care-iteration-qa-20261206'
     assert os.getenv('CARE_USAGE_ENVIRONMENT')=='staging' and os.getenv('CARE_USAGE_DEFAULT_CATEGORY')=='development_test'
     assert os.getenv('CARE_USAGE_TEST_BUDGET_CNY'),'A real test spending guard is required'
     assert 1<=args.workers<=3
+    assert re.fullmatch(r'[a-z0-9-]{1,40}',args.run_id)
+    ROOT=ROOT/args.run_id
     ROOT.mkdir(mode=0o700,exist_ok=True)
     fixture=json.loads(Path('/app/backend/data/iteration-fixture.json').read_text())
     selected=[case for case in CASES if case['id'] in args.cases.split(',')]
@@ -178,7 +182,9 @@ def main():
     with ThreadPoolExecutor(args.workers) as pool:
         futures=[pool.submit(run_case,case,fixture) for case in selected]
         for future in as_completed(futures):
-            value=future.result();results.append(value);print(json.dumps(value),flush=True)
+            try:value=future.result()
+            except Exception as error:value={'status':'failed_before_exchange','error_type':type(error).__name__,'error':str(error)[:600]}
+            results.append(value);print(json.dumps(value),flush=True)
             private(ROOT/('summary-'+','.join(args.cases.split(','))+'.json'),{'synthetic_only':True,'results':results})
     if any(r['status']!='completed' for r in results):raise SystemExit(1)
 

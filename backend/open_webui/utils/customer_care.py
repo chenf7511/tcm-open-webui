@@ -121,10 +121,20 @@ def digest(value):
 def material_fingerprint(source):
     # Related-case search is a reference view, not a new event in this archive.
     material={key:value for key,value in source.items() if key not in (
-        'material_digest','queue_request_id','accepted_input_digest','reused_document_id','conversation_policy')}
+        'material_digest','queue_request_id','accepted_input_digest','reused_document_id','conversation_policy',
+        'context_scope')}
     if 'hospital' in material:
         material['hospital']={key:value for key,value in material['hospital'].items() if key!='related_case_reports'}
     return digest(material)
+
+
+def material_is_current(saved_source, current_source, legacy_digest):
+    if 'material_digest' in saved_source:
+        # Recompute from both frozen snapshots. Existing v1 digests included a
+        # derived scope hash of other clients' reference search results; accepting
+        # an unchanged clinical snapshot must not require regenerating its text.
+        return material_fingerprint(saved_source)==material_fingerprint(current_source)
+    return legacy_digest==digest(current_source)
 
 
 def document_card(row):

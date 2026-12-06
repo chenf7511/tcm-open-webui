@@ -1,6 +1,6 @@
 {
-  "version": "clinical-safety-references-20261205-v3",
-  "reviewed_on": "2026-12-05",
+  "version": "clinical-safety-references-20261206-v4",
+  "reviewed_on": "2026-12-06",
   "scope": "供医生核对的来源摘录，不是患者事实、处方或李老师经验",
   "references": [
     {
@@ -54,6 +54,31 @@
       "url": "https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=e32746a8-6440-4b0a-a445-4467cf0329d5",
       "jurisdiction": "美国具体产品标签；需核对国内实际产品和个体用药",
       "note": "该标签的肾功能损害资料显示暴露与匹配健康人相近，不要求单因肾损害常规减量；不能凭透析背景声称该药一定蓄积或暴露增加。老年、中枢抑制、跌倒、次日功能受损及合并药物仍需分别核对，不把前述药代结论当成本人安全保证。"
+    },
+    {
+      "id": "vadoD-insomnia-osa-2025",
+      "terms": [
+        "失眠",
+        "憋醒",
+        "睡眠限制",
+        "睡眠压缩",
+        "呼吸暂停",
+        "cbt-i"
+      ],
+      "url": "https://healthquality.va.gov/HEALTHQUALITY/guidelines/CD/insomnia/I-OSA-2025-Pocket-Card_final_20250205.pdf",
+      "jurisdiction": "美国VA/DoD 2025临床指南；慢性失眠与OSA适用范围须单独核对",
+      "note": "睡眠限制以实际睡眠时长为基础，过度日间嗜睡、医学不稳定及其他风险需调整或暂缓相应成分。慢性失眠诊断还涉及频率、功能影响与至少三月病程，不能直接套给数周失眠。疑似OSA与失眠可并行临床评估；不是疑似OSA即停止全部行为干预，也不是等待失眠治疗失败才评估OSA。"
+    },
+    {
+      "id": "nhlbi-apnea-assessment",
+      "terms": [
+        "憋醒",
+        "呼吸暂停",
+        "osa"
+      ],
+      "url": "https://www.nhlbi.nih.gov/health/sleep-apnea/diagnosis",
+      "jurisdiction": "美国NIH/NHLBI患者教育资料；不替代当地临床分诊",
+      "note": "睡眠呼吸暂停评估结合症状、风险因素、病史及适当睡眠检测。家属仅观察到一次不能确定实际频率或严重度；当前状态和伴随症状未知时不能仅凭次数降级。睡眠日记记录睡眠及日间困倦，但不能替代对已提出呼吸风险的及时评估。"
     }
   ]
 }

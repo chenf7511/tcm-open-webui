@@ -33,7 +33,7 @@ class ExpertAddressTest(unittest.TestCase):
 
     def test_unsafe_public_bases_are_not_accepted(self):
         api=subject()
-        for url in ('http://example.com','https://example.com/path','https://user@example.com','https://example.com?query=1','https://example.com#fragment'):
+        for url in ('https://','http://example.com','https://example.com/path','https://user@example.com','https://example.com?query=1','https://example.com#fragment'):
             with self.assertRaises(HTTPException):api['public_base'](url)
 
 

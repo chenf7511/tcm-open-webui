@@ -18,7 +18,7 @@ from open_webui.models.hospital import Resident, is_workspace_member
 from open_webui.utils.auth import get_admin_user
 from open_webui.routers.hospital import get_resident, member
 from open_webui.utils.customer_care import (
-    FIELD_KEYS, catalogue, digest, material_fingerprint, document_card, followup_candidates, generate_document, source_snapshot,
+    FIELD_KEYS, catalogue, digest, material_fingerprint, material_is_current, document_card, followup_candidates, generate_document, source_snapshot,
     start_conversation, task_card, collection_card, intake_progress_id,
     LEGACY_GROUP_IDS, SCREENING_IDS,
 )
@@ -309,7 +309,7 @@ async def adopt_plan(resident_id: str, document_id: str, payload: Adopt, user=De
         if document.adopted_at:
             return {'id': document.id, 'already_adopted': True}
         current=await source_snapshot(resident,user.id)
-        if document.source.get('material_digest',document.input_digest) != (material_fingerprint(current) if 'material_digest' in document.source else digest(current)):
+        if not material_is_current(document.source,current,document.input_digest):
             raise HTTPException(409, '档案或对话已有更新，请根据最新信息重新生成方案。')
         changed = await db.execute(update(CareState).where(
             CareState.resident_id == resident_id, CareState.revision == state.revision
@@ -348,7 +348,7 @@ async def record_note(resident_id: str, document_id: str, payload: RecordNote, u
         if document.adopted_at:
             return {'id': document.id, 'already_recorded': True}
         current=await source_snapshot(resident,user.id)
-        if document.source.get('material_digest',document.input_digest) != (material_fingerprint(current) if 'material_digest' in document.source else digest(current)):
+        if not material_is_current(document.source,current,document.input_digest):
             raise HTTPException(409, '档案或对话已有更新，请根据最新资料重新整理。当前输入仍保留。')
         changed = await db.execute(update(CareState).where(
             CareState.resident_id == resident_id, CareState.revision == state.revision
