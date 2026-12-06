@@ -9,6 +9,11 @@ log = logging.getLogger(__name__)
 INCOMPLETE_KIND = 'prior_incomplete_ai_text_not_full_plan_or_patient_fact'
 
 
+def queued_request_id(chat_id):
+    scope = execution.get()
+    return scope.request_id if isinstance(scope, CareQueueExecution) and scope.chat_id == chat_id else None
+
+
 def incomplete(message):
     meta = message.get('meta') or {}
     generation = meta.get('care_generation') or {}
@@ -25,6 +30,20 @@ def interrupted_reply_patch(message, request_id, output):
     meta['care_generation'] = {'status': 'interrupted', 'queue_request_id': request_id}
     return {'done': True, 'content': message.get('content', ''), 'output': output, 'meta': meta,
         'error': message.get('error') or {'content': '本次生成已中断，以下为未完成内容，不是完整方案。'}}
+
+
+def cancelled_reply_patch(chat_id, message, output, usage=None):
+    """A queued user stop must remain visibly incomplete after the protocol ends."""
+    patch = {'done': True, 'output': output}
+    if usage:
+        patch['usage'] = {**usage, 'incomplete': True}
+    request_id = queued_request_id(chat_id)
+    if request_id:
+        patch.update(interrupted_reply_patch(message or {}, request_id, output))
+        # The final cancelled output can be longer than the last checkpoint.
+        # Let native persistence derive its text from that output, not stale prose.
+        patch.pop('content', None)
+    return patch
 
 
 class StreamCheckpoint:
@@ -54,6 +73,5 @@ class StreamCheckpoint:
 
 
 def queued_checkpoint(chat_id, write, *, clock=time.monotonic):
-    scope = execution.get()
-    bound = isinstance(scope, CareQueueExecution) and scope.chat_id == chat_id
+    bound = queued_request_id(chat_id) is not None
     return StreamCheckpoint(write if bound else None, clock)

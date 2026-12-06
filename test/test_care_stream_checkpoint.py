@@ -4,10 +4,41 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from open_webui.utils.care_queue_scope import CareQueueExecution, execution_scope,bound_request_id
-from open_webui.utils.care_stream_checkpoint import queued_checkpoint,incomplete,interrupted_reply_patch,StreamCheckpoint
+from open_webui.utils.care_stream_checkpoint import queued_checkpoint,incomplete,interrupted_reply_patch,StreamCheckpoint,cancelled_reply_patch
 
 
 class StreamCheckpointTest(unittest.IsolatedAsyncioTestCase):
+    def test_native_user_stop_is_unchanged_outside_the_typed_current_chat(self):
+        output=self.output('last received text');usage={'output_tokens':12}
+        baseline={'done':True,'output':output,'usage':{**usage,'incomplete':True}}
+        source={'meta':{'private':'existing'}}
+        self.assertEqual(cancelled_reply_patch('chat',source,output,usage),baseline)
+        with execution_scope({'chat_id':'chat','request_id':'forged'}):
+            self.assertEqual(cancelled_reply_patch('chat',source,output,usage),baseline)
+        with execution_scope(CareQueueExecution('real','resident','foreign',1)):
+            self.assertEqual(cancelled_reply_patch('chat',source,output,usage),baseline)
+
+    def test_queued_user_stop_marks_incomplete_without_replaying_stale_checkpoint_text(self):
+        source={'content':'older checkpoint','meta':{'params':{'temperature':0}},'user_id':'author'}
+        output=self.output('newer complete received prefix😀');original=copy.deepcopy(source)
+        with execution_scope(CareQueueExecution('real','resident','chat',2)):
+            patch=cancelled_reply_patch('chat',source,output)
+        self.assertNotIn('content',patch)
+        self.assertNotIn('usage',patch)
+        self.assertEqual(patch['output'],output)
+        self.assertEqual(patch['meta']['care_generation'],{'status':'interrupted','queue_request_id':'real'})
+        self.assertEqual(patch['meta']['params'],{'temperature':0})
+        self.assertIn('未完成内容',patch['error']['content'])
+        self.assertTrue(incomplete(patch));self.assertEqual(source,original)
+        patch['meta']['params']['temperature']=1
+        self.assertEqual(source['meta']['params']['temperature'],0)
+
+    def test_queued_user_stop_keeps_original_error_and_does_not_invent_usage(self):
+        source={'error':{'content':'original error'}}
+        with execution_scope(CareQueueExecution('real','resident','chat',2)):
+            patch=cancelled_reply_patch('chat',source,[],{})
+        self.assertEqual(patch['error'],source['error']);self.assertNotIn('usage',patch)
+
     def test_usage_binding_cannot_be_supplied_by_client_or_cross_archive(self):
         self.assertIsNone(bound_request_id('chat','person'))
         with execution_scope({'request_id':'forged','chat_id':'chat','resident_id':'person'}):
