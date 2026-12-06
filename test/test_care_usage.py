@@ -158,5 +158,17 @@ class UsageTest(unittest.IsolatedAsyncioTestCase):
         meter.feed(b'\n\ndata: {"choices":[{"delta":{"content":"usage [DONE]"}}]}\n\n')
         self.assertIsNone(meter.usage);self.assertFalse(meter.done)
 
+    def test_test_budget_reserves_unknown_attempts_and_settles_reported_usage(self):
+        with patch.dict(os.environ,{'CARE_USAGE_ENVIRONMENT':'staging','CARE_USAGE_TEST_BUDGET_CNY':'0.00001'}):
+            identifier=self.store.start({},provider='unknown',model='fixture',reserve_nano=6000)
+            with self.assertRaises(usage.TestBudgetExceeded):
+                self.store.start({},provider='unknown',model='fixture',reserve_nano=6000)
+            self.store.finish(identifier)  # A missing receipt does not release the reserve.
+            with self.assertRaises(usage.TestBudgetExceeded):
+                self.store.start({},provider='unknown',model='fixture',reserve_nano=6000)
+        with patch.dict(os.environ,{'CARE_USAGE_ENVIRONMENT':'production','CARE_USAGE_TEST_BUDGET_CNY':'1'}):
+            with self.assertRaisesRegex(ValueError,'clinical production'):
+                self.store.start({},provider='unknown',model='fixture')
+
 
 if __name__=='__main__':unittest.main()

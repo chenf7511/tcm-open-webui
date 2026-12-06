@@ -1660,6 +1660,8 @@ async def generate_chat_completion(
     # Persist a body-free started receipt before any potentially paid attempt.
     try:
         usage_call = await care_usage.begin(metadata, user, payload, request_url)
+    except care_usage.TestBudgetExceeded:
+        raise HTTPException(429, '开发测试预算已达到上限，本次尚未请求模型。') from None
     except Exception as error:
         log.error('Care usage ledger unavailable error=%s', type(error).__name__)
         raise HTTPException(503, '调用计量暂不可用，本次尚未发起模型请求，请稍后重试。') from None

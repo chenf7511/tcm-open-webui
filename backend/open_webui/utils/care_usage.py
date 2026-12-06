@@ -26,6 +26,10 @@ PRICE_SOURCE = 'https://help.aliyun.com/zh/model-studio/deepseek-v4-1-flash'
 NANO = 1_000_000_000
 
 
+class TestBudgetExceeded(ValueError):
+    pass
+
+
 def enabled():
     return os.getenv('CARE_USAGE_ENABLED', '').lower() in ('true', '1')
 
@@ -126,19 +130,28 @@ class UsageStore:
               CREATE TABLE IF NOT EXISTS redacted_residents(resident_id TEXT PRIMARY KEY);
             ''')
             db.execute('INSERT OR IGNORE INTO metadata VALUES (?,?)', ('coverage_started_at', str(time.time())))
+            if 'reserved_nano_cny' not in {r[1] for r in db.execute('PRAGMA table_info(calls)')}:
+                db.execute('ALTER TABLE calls ADD COLUMN reserved_nano_cny INTEGER NOT NULL DEFAULT 0')
             db.commit()
             if os.name != 'nt':
                 self.path.chmod(0o600)
                 self.path.parent.chmod(0o700)
             yield db
 
-    def start(self, scope, *, provider, model, task='conversation', identifier=None, started_at=None):
+    def start(self, scope, *, provider, model, task='conversation', identifier=None, started_at=None, reserve_nano=0):
         identifier, started_at = identifier or str(uuid4()), time.time() if started_at is None else started_at
         environment = os.getenv('CARE_USAGE_ENVIRONMENT', 'unknown')
         default = os.getenv('CARE_USAGE_DEFAULT_CATEGORY', 'unclassified')
         if default not in CATEGORIES:
             raise ValueError('Invalid server usage category')
         with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if limit := os.getenv('CARE_USAGE_TEST_BUDGET_CNY'):
+                if environment!='staging' or default!='development_test':
+                    raise ValueError('Test spending guard cannot be enabled for clinical production')
+                used=db.execute('SELECT COALESCE(SUM(COALESCE(estimated_nano_cny,reserved_nano_cny)),0) FROM calls').fetchone()[0]
+                if used+reserve_nano > int(Decimal(limit)*NANO):
+                    raise TestBudgetExceeded('开发测试预算已达到上限，本次尚未请求模型')
             setting = db.execute('SELECT category FROM hospital_settings WHERE hospital_id=?', (scope.get('hospital_id'),)).fetchone()
             category = setting['category'] if setting else default
             price = price_snapshot(provider, model, started_at)
@@ -147,7 +160,7 @@ class UsageStore:
                 'task': str(task or 'conversation')[:120], 'provider': provider, 'model': model,
                 'environment': environment, 'category': category, 'status': 'started', 'usage': '{}',
                 'coverage': 'not_reported', 'price': json.dumps(price) if price else None,
-                'build_hash': os.getenv('APP_BUILD_HASH', 'unknown')}
+                'build_hash': os.getenv('APP_BUILD_HASH', 'unknown'), 'reserved_nano_cny': reserve_nano}
             if scope.get('resident_id') and db.execute('SELECT 1 FROM redacted_residents WHERE resident_id=?',(scope['resident_id'],)).fetchone():
                 fields.update(resident_id=None,chat_id=None)
             db.execute('INSERT INTO calls(' + ','.join(fields) + ') VALUES (' + ','.join(':'+k for k in fields) + ')', fields)
@@ -328,6 +341,19 @@ async def begin(metadata, user, payload, endpoint):
     scope = scope or {'actor_id': user.id if user else None}
     parsed = json.loads(payload)
     store = UsageStore()
-    identifier = await asyncio.to_thread(store.start, scope, provider=urlsplit(endpoint).hostname or 'unknown',
-        model=str(parsed.get('model','unknown')), task=(metadata or {}).get('task') or 'conversation')
+    provider,model=urlsplit(endpoint).hostname or 'unknown',str(parsed.get('model','unknown'))
+    reserve=0
+    if os.getenv('CARE_USAGE_TEST_BUDGET_CNY'):
+        price=price_snapshot(provider,model,time.time())
+        if price:
+            # UTF-8 request bytes conservatively bound text tokens. Including
+            # image base64 over-reserves rather than assuming images are free.
+            output=parsed.get('max_completion_tokens') or parsed.get('max_tokens') or 65536
+            if type(output) is not int or output<=0:raise ValueError('Invalid test output reserve')
+            reserve=int((len(payload.encode() if isinstance(payload,str) else payload)*Decimal(price['input_per_million'])
+                +output*Decimal(price['output_per_million']))*1000)
+        elif provider.endswith('.aliyuncs.com') or provider=='api.openai.com':
+            raise ValueError('A test price is required before paid model access')
+    identifier = await asyncio.to_thread(store.start, scope, provider=provider,
+        model=model, task=(metadata or {}).get('task') or 'conversation',reserve_nano=reserve)
     return UsageCall(store, identifier)

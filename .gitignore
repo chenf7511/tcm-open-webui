@@ -316,3 +316,5 @@ cypress/screenshots
 # Local temporary fixtures and screenshots
 /tmp/
 /artifacts/
+# Private QA artifacts, tokens and clinical evidence must never be committed.
+.private/
