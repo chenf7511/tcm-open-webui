@@ -1638,6 +1638,19 @@ async def generate_chat_completion(
     r = None
     streaming = False
     response = None
+    from open_webui.utils.care_trace import begin_provider
+    metadata = metadata or {}
+    metadata['care_http_request_id'] = getattr(request.state, 'audit_request_id', None)
+    trace = await begin_provider(metadata, user, payload, request_url)
+
+    from open_webui.utils.care_context_budget import active, measure
+    if active(metadata):
+        budget = (trace.record.get('unified_context_budget') if trace else None) or measure(JSONCodec.loads(payload))
+        if budget['hard_budget_exceeded']:
+            if trace:
+                await trace.save(state='context_budget_exceeded', capture_complete=False,
+                                 unified_context_budget=budget, ended_at=time.time())
+            raise HTTPException(413, '本轮资料超过已配置的模型容量，原始资料已保留。请缩小本次分析范围或由管理员调整容量设置。')
 
     try:
         session = session or await get_session()
@@ -1651,6 +1664,9 @@ async def generate_chat_completion(
             ssl=AIOHTTP_CLIENT_SESSION_SSL,
             timeout=get_client_timeout(stream=is_streaming_request),
         )
+        if trace:
+            await trace.save(http_status=r.status, headers_received_at=time.time(),
+                             provider_request_id=r.headers.get('x-request-id') or r.headers.get('x-dashscope-request-id'))
 
         # Check if response is SSE
         if 'text/event-stream' in r.headers.get('Content-Type', ''):
@@ -1660,11 +1676,10 @@ async def generate_chat_completion(
             if r.status >= 400:
                 retry_headers = {k: v for k, v in r.headers.items() if k.lower() in ('retry-after', 'retry-after-ms')}
                 error_body = await r.text()
-                log.error(
-                    'Provider returned HTTP %d with SSE content-type: %s',
-                    r.status,
-                    error_body[:1000],
-                )
+                if trace:
+                    await trace.finish(error_body, state='provider_error')
+                log.error('Provider returned HTTP %d with SSE content-type trace=%s',
+                          r.status, trace.record['id'] if trace else 'unavailable')
                 try:
                     error_json = JSONCodec.loads(error_body)
                     await publish_model_provider_request_failed(
@@ -1696,12 +1711,15 @@ async def generate_chat_completion(
                     )
 
             streaming = True
+            upstream_stream = stream_wrapper(r, relay, trace=trace)
             return StreamingResponse(
-                stream_wrapper(r, relay),
+                upstream_stream,
                 status_code=r.status,
                 headers=_clean_proxy_headers(r.headers),
             )
         else:
+            if trace:
+                await trace.finish(await r.read(), state='provider_error' if r.status >= 400 else 'completed')
             try:
                 response = await r.json(loads=JSONCodec.loads)
             except Exception as e:
@@ -1731,6 +1749,9 @@ async def generate_chat_completion(
 
             return response
     except Exception as e:
+        if trace:
+            await trace.save(state='provider_error', capture_complete=False,
+                             exception_type=type(e).__name__, ended_at=time.time())
         log.exception(e)
 
         raise HTTPException(

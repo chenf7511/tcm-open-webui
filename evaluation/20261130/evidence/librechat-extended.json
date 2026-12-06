@@ -1,0 +1,72 @@
+{
+  "results": [
+    {
+      "name": "Real model answer from extracted PDF",
+      "status": "pass",
+      "details": {
+        "real_model_answer": "2026-11-26 — CEDAR-742",
+        "file_path": "explicit context extraction"
+      },
+      "seconds": 1.71
+    },
+    {
+      "name": "Real model image reading",
+      "status": "pass",
+      "details": {
+        "real_model": "qwen3-vl-plus",
+        "answer": "Report date: 2026-11-26  \nVerification code: CEDAR-742"
+      },
+      "seconds": 1.716
+    },
+    {
+      "name": "Detached slow generation",
+      "status": "pass",
+      "details": {
+        "ack_seconds": 0.011,
+        "background_generation_completed_after_client_request_ended": true,
+        "reply": "E2E controlled fixture completed. Synthetic data only.",
+        "controlled_delay_seconds": 12
+      },
+      "seconds": 13.745
+    },
+    {
+      "name": "Controlled provider failure",
+      "status": "pass",
+      "details": {
+        "error_saved_in_history": true,
+        "model": "controlled 429 fixture"
+      },
+      "seconds": 0.632
+    },
+    {
+      "name": "Full narrative retention",
+      "status": "pass",
+      "details": {
+        "characters": 79899,
+        "exact_match": true,
+        "sha256": "504d87f67c72c215d9a49e0656d97c360040a82e9e32295054ca48b8ce925f40",
+        "source": "controlled fixture"
+      },
+      "seconds": 2.523
+    },
+    {
+      "name": "Native authenticated MCP call (controlled model)",
+      "status": "pass",
+      "details": {
+        "native_mcp_invoked": true,
+        "model": "controlled fixture, not real-model benchmark"
+      },
+      "seconds": 3.248
+    },
+    {
+      "name": "File search through RAG service",
+      "status": "pass",
+      "details": {
+        "indexed_in_isolated_rag": true,
+        "real_model_answer": "Here are the details from the synthetic report:\n\n- **Report date:** 2026-11-26\n- **Verification code:** CEDAR-742",
+        "corpus": "one synthetic PDF"
+      },
+      "seconds": 5.767
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "long_history": {
+    "messages_persisted": 200,
+    "source": "synthetic message storage, not model context-quality benchmark"
+  },
+  "restart": {
+    "full_text_exact_match": true,
+    "messages_preserved": 200,
+    "same_token_valid": true
+  },
+  "mongo_backup": {
+    "restored_isolated_database": true,
+    "messages": 242,
+    "archive_sha256": "80f73c32854760ccbcf08d80c71da7d32c4a7dac5b1a0cf3ef635de3e809ed67"
+  }
+}

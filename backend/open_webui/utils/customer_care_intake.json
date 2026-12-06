@@ -1,0 +1,1135 @@
+{
+  "source_repository": "chenf7511/tcm-agent",
+  "source_commit": "eaf65ee51d5a8ceeaf8c1769cb37c628b92ae33b",
+  "source_version": "2.4.3.0",
+  "source_files": {
+    "app/consultation/intake_fields.py": "2893b8e123f9d8f70de66c8595bab09baaea96703075168dda9c941a79b27c82",
+    "app/consultation/triage.py": "cb38849ca85b445a3ed41066e38d9806b5ce6e29dae9af06972e826a9c89b184",
+    "web-clinician/src/pages/EncounterWorkspacePage.tsx": "26c3a33189ebbb81dc506c41d85ab5f3f709861c5d3c5d083cea8bf40de65712",
+    "web-clinician/src/pages/CurrentStateWorkspace.tsx": "1aecb144302bb5c267c2a441b0738a8f9af3a11319396e270d2dcb708d1e7058",
+    "web-clinician/src/pages/ChiefComplaintSafetyStep.tsx": "cc5a35276185fc6a6de7a69b083ed644bbed6adfda5e06497e3408678d4f5b3c",
+    "app/consultation/schemas.py": "87beb5de1e079b41db93c3a4babce81399e78abc27adc670e98fbdd1b745fd9d",
+    "app/schemas.py": "502f7e3ba9d7892ed4978c1fee3fa2e31619dab1b26ab3226ae8a1e2c9bb488e"
+  },
+  "catalogue": {
+    "schema_version": "consultation-atomic-intake-20261019-v8",
+    "requirement_policy": {
+      "base": "每次首诊优先核对；无法取得时保留缺失状态",
+      "complaint_related": "与主诉、鉴别或治疗安全相关时展开",
+      "population_specific": "仅在年龄、性别、生理阶段或实际病情适用时展开",
+      "followup": "仅复诊用于核对实际执行、变化与不良反应",
+      "region_overrides_supported": true
+    },
+    "groups": [
+      {
+        "id": "problem",
+        "title": "现病史与本次目标",
+        "description": "按起病、病程、当前表现和影响分别记录，避免把不同事实揉成一段",
+        "fields": [
+          {
+            "key": "present_illness.onset",
+            "domain": "present_illness",
+            "group": "problem",
+            "label": "起病时间与方式",
+            "guidance": "发病情况：记录发病的时间、地点、起病缓急、前驱症状、可能的原因或诱因。",
+            "target_fact_keys": [
+              "present_illness.onset"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "present_illness"
+            ]
+          },
+          {
+            "key": "present_illness.course",
+            "domain": "present_illness",
+            "group": "problem",
+            "label": "病程与变化",
+            "guidance": "按发生的先后顺序描述主要症状的部位、性质、持续时间、程度、缓解或加剧因素，以及演变发展情况。",
+            "target_fact_keys": [
+              "present_illness.course"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "present_illness"
+            ]
+          },
+          {
+            "key": "present_illness.current_manifestations",
+            "domain": "present_illness",
+            "group": "problem",
+            "label": "当前主要表现",
+            "guidance": "现病史是指患者本次疾病的发生、演变、诊疗等方面的详细情况，应当按时间顺序书写，并结合中医问诊，记录目前情况。内容包括发病情况、主要症状特点及其发展变化情况、伴随症状、发病后诊疗经过及结果、睡眠和饮食等一般情况的变化，以及与鉴别诊断有关的阳性或阴性资料等。\n1．发病情况：记录发病的时间、地点、起病缓急、前驱症状、可能的原因或诱因。\n2．主要症状特点及其发展变化情况：按发生的先后顺序描述主要症状的部位、性质、持续时间、程度、缓解或加剧因素，以及演变发展情况。\n3．伴随症状：记录伴随症状，描述伴随症状与主要症状之间的相互关系。\n4．发病以来诊治经过及结果：记录患者发病后到入院前，在院内、外接受检查与治疗的详细经过及效果。对患者提供的药名、诊断和手术名称需加引号（“”）以示区别。\n5．发病以来一般情况：结合十问简要记录患者发病后的寒热、饮食、睡眠、情志、二便、体重等情况。",
+            "target_fact_keys": [
+              "present_illness.current_manifestations"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "present_illness"
+            ]
+          },
+          {
+            "key": "present_illness.symptom_characteristics",
+            "domain": "present_illness",
+            "group": "problem",
+            "label": "症状特征",
+            "guidance": "主要症状特点及其发展变化情况：按发生的先后顺序描述主要症状的部位、性质、持续时间、程度、缓解或加剧因素，以及演变发展情况。",
+            "target_fact_keys": [
+              "present_illness.symptom_characteristics"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "present_illness"
+            ]
+          },
+          {
+            "key": "present_illness.associated_symptoms",
+            "domain": "present_illness",
+            "group": "problem",
+            "label": "伴随表现",
+            "guidance": "伴随症状：记录伴随症状，描述伴随症状与主要症状之间的相互关系。",
+            "target_fact_keys": [
+              "present_illness.associated_symptoms"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "present_illness"
+            ]
+          },
+          {
+            "key": "symptom.head_face_sensory.current",
+            "domain": "present_illness",
+            "group": "problem",
+            "label": "头面与感官相关表现",
+            "guidance": "主要症状特点及其发展变化情况：按发生的先后顺序描述主要症状的部位、性质、持续时间、程度、缓解或加剧因素，以及演变发展情况。",
+            "target_fact_keys": [
+              "symptom.head_face_sensory.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "present_illness"
+            ]
+          },
+          {
+            "key": "symptom.chest_abdomen_general.current",
+            "domain": "present_illness",
+            "group": "problem",
+            "label": "胸腹与全身相关表现",
+            "guidance": "主要症状特点及其发展变化情况：按发生的先后顺序描述主要症状的部位、性质、持续时间、程度、缓解或加剧因素，以及演变发展情况。",
+            "target_fact_keys": [
+              "symptom.chest_abdomen_general.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "present_illness"
+            ]
+          },
+          {
+            "key": "present_illness.triggers_relief",
+            "domain": "present_illness",
+            "group": "problem",
+            "label": "诱因、加重与缓解",
+            "guidance": "主要症状特点及其发展变化情况：按发生的先后顺序描述主要症状的部位、性质、持续时间、程度、缓解或加剧因素，以及演变发展情况。",
+            "target_fact_keys": [
+              "present_illness.triggers_relief"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "present_illness"
+            ]
+          },
+          {
+            "key": "present_illness.prior_evaluation_treatment",
+            "domain": "present_illness",
+            "group": "problem",
+            "label": "既往检查与处理",
+            "guidance": "发病以来诊治经过及结果：记录患者发病后到入院前，在院内、外接受检查与治疗的详细经过及效果。对患者提供的药名、诊断和手术名称需加引号（“”）以示区别。",
+            "target_fact_keys": [
+              "present_illness.prior_evaluation_treatment"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "present_illness"
+            ]
+          },
+          {
+            "key": "present_illness.functional_impact",
+            "domain": "present_illness",
+            "group": "problem",
+            "label": "日常功能影响",
+            "guidance": "对工作、学习、活动、进食或照护能力有什么实际影响？",
+            "target_fact_keys": [
+              "present_illness.functional_impact"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "present_illness"
+            ]
+          },
+          {
+            "key": "patient.goal.primary",
+            "domain": "patient_goals",
+            "group": "problem",
+            "label": "患者诉求与本次目标",
+            "guidance": "用患者自己的话记录本次最希望改善、确认或解决的问题，尽量具体。例如：“希望减少夜间醒来，连续睡眠达到5小时以上”；“希望明确反复腹痛的原因，并制定下一步检查计划”。",
+            "target_fact_keys": [
+              "patient.goal.primary"
+            ],
+            "requirement_level": "base",
+            "activation_tags": [
+              "patient_goals"
+            ]
+          },
+          {
+            "key": "patient.treatment_preferences_constraints",
+            "domain": "patient_goals",
+            "group": "problem",
+            "label": "治疗偏好与现实约束",
+            "guidance": "记录患者对方式、时间、费用、工作照护或依从性的偏好与实际限制。",
+            "target_fact_keys": [
+              "patient.treatment_preferences_constraints"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "patient_goals"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "history",
+        "title": "既往史、个人史与家族史",
+        "description": "分别记录既往疾病、重要经历、个人暴露和家族情况",
+        "fields": [
+          {
+            "key": "history.past_conditions",
+            "domain": "past_history",
+            "group": "history",
+            "label": "既往疾病史",
+            "guidance": "既往史是指患者过去的健康和疾病情况。内容包括既往一般健康状况、疾病史、传染病史、预防接种史、手术外伤史、输血史、食物或药物过敏史等。",
+            "target_fact_keys": [
+              "history.past_conditions"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "past_history"
+            ]
+          },
+          {
+            "key": "history.infectious_conditions",
+            "domain": "past_history",
+            "group": "history",
+            "label": "传染病与预防接种相关史",
+            "guidance": "既往史是指患者过去的健康和疾病情况。内容包括既往一般健康状况、疾病史、传染病史、预防接种史、手术外伤史、输血史、食物或药物过敏史等。",
+            "target_fact_keys": [
+              "history.infectious_conditions"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "past_history"
+            ]
+          },
+          {
+            "key": "history.surgery_trauma_transfusion",
+            "domain": "past_history",
+            "group": "history",
+            "label": "手术、外伤与输血史",
+            "guidance": "既往史是指患者过去的健康和疾病情况。内容包括既往一般健康状况、疾病史、传染病史、预防接种史、手术外伤史、输血史、食物或药物过敏史等。",
+            "target_fact_keys": [
+              "history.surgery_trauma_transfusion"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "past_history"
+            ]
+          },
+          {
+            "key": "history.personal_habits",
+            "domain": "past_history",
+            "group": "history",
+            "label": "烟酒、作息与其他个人习惯",
+            "guidance": "1. 出生地及长期居留地：记录地点和居留时间；如曾居住于疫区或地方病流行区，请注明地区及时间。\n2. 生活习惯及嗜好：记录起居、饮食、个人卫生和运动习惯；吸烟、饮酒、药物（含滥用药物或毒品）等嗜好，请写明种类、用量或程度及年限，例如“每日20支，20年”。\n3. 职业与工作条件：记录职业、工种和劳动环境；如有工业毒物、粉尘、放射性物质接触史，请说明接触方式、时长及已知浓度或强度。\n4. 冶游史：记录有无不洁性生活史，以及既往是否患过梅毒、淋病等性传播疾病；无相关情况可写“无”。",
+            "target_fact_keys": [
+              "history.personal_habits"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "past_history"
+            ]
+          },
+          {
+            "key": "history.occupational_environment",
+            "domain": "past_history",
+            "group": "history",
+            "label": "职业与环境暴露",
+            "guidance": "1. 出生地及长期居留地：记录地点和居留时间；如曾居住于疫区或地方病流行区，请注明地区及时间。\n2. 生活习惯及嗜好：记录起居、饮食、个人卫生和运动习惯；吸烟、饮酒、药物（含滥用药物或毒品）等嗜好，请写明种类、用量或程度及年限，例如“每日20支，20年”。\n3. 职业与工作条件：记录职业、工种和劳动环境；如有工业毒物、粉尘、放射性物质接触史，请说明接触方式、时长及已知浓度或强度。\n4. 冶游史：记录有无不洁性生活史，以及既往是否患过梅毒、淋病等性传播疾病；无相关情况可写“无”。",
+            "target_fact_keys": [
+              "history.occupational_environment"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "past_history"
+            ]
+          },
+          {
+            "key": "history.family_conditions",
+            "domain": "family_history",
+            "group": "history",
+            "label": "家族史",
+            "guidance": "家族史：父母、兄弟、姐妹健康状况，有无与患者类似疾病，有无家族遗传倾向的疾病。",
+            "target_fact_keys": [
+              "history.family_conditions"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "family_history"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "safety",
+        "title": "用药、过敏与特殊情况",
+        "description": "记录当前用药、保健品、过敏反应、特殊生理阶段和危险信号",
+        "fields": [
+          {
+            "key": "medications.current.complete_list",
+            "domain": "medications",
+            "group": "safety",
+            "label": "当前药物",
+            "guidance": "逐项记录名称、每次用量、每日次数、用途和使用起止时间；没有使用也要明确。",
+            "target_fact_keys": [
+              "medications.current.complete_list"
+            ],
+            "requirement_level": "base",
+            "activation_tags": [
+              "medications"
+            ]
+          },
+          {
+            "key": "medications.supplements.current",
+            "domain": "medications",
+            "group": "safety",
+            "label": "保健品、滋补品与其他摄入",
+            "guidance": "记录保健品、中药饮片、药膳或其他可能影响判断的摄入及用法。",
+            "target_fact_keys": [
+              "medications.supplements.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "medications"
+            ]
+          },
+          {
+            "key": "allergies.presence",
+            "domain": "allergies",
+            "group": "safety",
+            "label": "已知过敏项目",
+            "guidance": "记录已知的药物、食物或其他过敏原，并说明曾出现的具体反应、发生时间和严重程度；如曾出现呼吸困难、喉头水肿、意识异常等严重反应，请特别注明。无已知过敏可写“无”。",
+            "target_fact_keys": [
+              "allergies.presence"
+            ],
+            "requirement_level": "base",
+            "activation_tags": [
+              "allergies"
+            ]
+          },
+          {
+            "key": "allergies.reaction_details",
+            "domain": "allergies",
+            "group": "safety",
+            "label": "过敏或不良反应表现",
+            "guidance": "记录已知的药物、食物或其他过敏原，并说明曾出现的具体反应、发生时间和严重程度；如曾出现呼吸困难、喉头水肿、意识异常等严重反应，请特别注明。无已知过敏可写“无”。",
+            "target_fact_keys": [
+              "allergies.reaction_details"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "allergies"
+            ]
+          },
+          {
+            "key": "history.menstrual_reproductive",
+            "domain": "special_population",
+            "group": "safety",
+            "label": "月经、婚育与生殖相关情况",
+            "guidance": "婚育史、月经史：婚姻状况、结婚年龄、配偶健康状况、有无子女等。女性患者记录经带胎产史，初潮年龄、行经期天数、间隔天数、末次月经时间（或闭经年龄），月经量、痛经及生育等情况。",
+            "target_fact_keys": [
+              "history.menstrual_reproductive"
+            ],
+            "requirement_level": "population_specific",
+            "activation_tags": [
+              "special_population"
+            ]
+          },
+          {
+            "key": "history.child_development",
+            "domain": "special_population",
+            "group": "safety",
+            "label": "儿童生长发育相关情况",
+            "guidance": "仅在儿童患者及本次相关时记录喂养、生长发育、预防接种和照护者观察。",
+            "target_fact_keys": [
+              "history.child_development"
+            ],
+            "requirement_level": "population_specific",
+            "activation_tags": [
+              "special_population"
+            ]
+          },
+          {
+            "key": "treatment_constraint.special_population",
+            "domain": "special_population",
+            "group": "safety",
+            "label": "其他特殊人群情况",
+            "guidance": "记录儿童生长、年老体弱、肝肾功能或其他会影响安全与处置的情况。",
+            "target_fact_keys": [
+              "treatment_constraint.special_population"
+            ],
+            "requirement_level": "population_specific",
+            "activation_tags": [
+              "special_population"
+            ]
+          },
+          {
+            "key": "risk_screening",
+            "domain": "risk_screening",
+            "group": "safety",
+            "label": "需要优先处理的异常情况",
+            "guidance": "记录突然加重、胸痛、呼吸困难、意识异常、大量出血等表现及时间；不清楚保留未知。",
+            "target_fact_keys": [
+              "risk_screening.acute_change"
+            ],
+            "requirement_level": "base",
+            "activation_tags": [
+              "risk_screening"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "diet-elimination",
+        "title": "饮食、饮水与二便",
+        "description": "食欲、食量偏好、饮水、大便和小便分别记录",
+        "fields": [
+          {
+            "key": "diet.appetite.current",
+            "domain": "diet_elimination",
+            "group": "diet-elimination",
+            "label": "食欲",
+            "guidance": "发病以来一般情况：结合十问简要记录患者发病后的寒热、饮食、睡眠、情志、二便、体重等情况。",
+            "target_fact_keys": [
+              "diet.appetite.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "diet_elimination"
+            ]
+          },
+          {
+            "key": "diet.intake_preferences.current",
+            "domain": "diet_elimination",
+            "group": "diet-elimination",
+            "label": "食量、饮食结构与偏好",
+            "guidance": "发病以来一般情况：结合十问简要记录患者发病后的寒热、饮食、睡眠、情志、二便、体重等情况。",
+            "target_fact_keys": [
+              "diet.intake_preferences.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "diet_elimination"
+            ]
+          },
+          {
+            "key": "hydration.thirst_drinking.current",
+            "domain": "diet_elimination",
+            "group": "diet-elimination",
+            "label": "口渴与饮水",
+            "guidance": "是否口渴，偏好冷热饮，饮水量和饮水后感受如何？",
+            "target_fact_keys": [
+              "hydration.thirst_drinking.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "diet_elimination"
+            ]
+          },
+          {
+            "key": "elimination.stool.current",
+            "domain": "diet_elimination",
+            "group": "diet-elimination",
+            "label": "大便",
+            "guidance": "发病以来一般情况：结合十问简要记录患者发病后的寒热、饮食、睡眠、情志、二便、体重等情况。",
+            "target_fact_keys": [
+              "elimination.stool.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "diet_elimination"
+            ]
+          },
+          {
+            "key": "elimination.urination.current",
+            "domain": "diet_elimination",
+            "group": "diet-elimination",
+            "label": "小便",
+            "guidance": "发病以来一般情况：结合十问简要记录患者发病后的寒热、饮食、睡眠、情志、二便、体重等情况。",
+            "target_fact_keys": [
+              "elimination.urination.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "diet_elimination"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "sleep-system",
+        "title": "睡眠、情绪与全身感受",
+        "description": "拆开寒热汗、睡眠各阶段、日间精力和情绪压力",
+        "fields": [
+          {
+            "key": "symptom.cold_heat.current",
+            "domain": "cold_heat",
+            "group": "sleep-system",
+            "label": "寒热感受",
+            "guidance": "发病以来一般情况：结合十问简要记录患者发病后的寒热、饮食、睡眠、情志、二便、体重等情况。",
+            "target_fact_keys": [
+              "symptom.cold_heat.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "cold_heat"
+            ]
+          },
+          {
+            "key": "symptom.sweating.current",
+            "domain": "cold_heat",
+            "group": "sleep-system",
+            "label": "出汗",
+            "guidance": "记录自汗、盗汗、局部或全身出汗的时间、程度和诱因。",
+            "target_fact_keys": [
+              "symptom.sweating.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "cold_heat"
+            ]
+          },
+          {
+            "key": "sleep.onset.current",
+            "domain": "sleep_mood",
+            "group": "sleep-system",
+            "label": "入睡",
+            "guidance": "发病以来一般情况：结合十问简要记录患者发病后的寒热、饮食、睡眠、情志、二便、体重等情况。",
+            "target_fact_keys": [
+              "sleep.onset.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "sleep_mood"
+            ]
+          },
+          {
+            "key": "sleep.maintenance.current",
+            "domain": "sleep_mood",
+            "group": "sleep-system",
+            "label": "夜醒与早醒",
+            "guidance": "发病以来一般情况：结合十问简要记录患者发病后的寒热、饮食、睡眠、情志、二便、体重等情况。",
+            "target_fact_keys": [
+              "sleep.maintenance.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "sleep_mood"
+            ]
+          },
+          {
+            "key": "sleep.duration_quality.current",
+            "domain": "sleep_mood",
+            "group": "sleep-system",
+            "label": "睡眠时长与质量",
+            "guidance": "发病以来一般情况：结合十问简要记录患者发病后的寒热、饮食、睡眠、情志、二便、体重等情况。",
+            "target_fact_keys": [
+              "sleep.duration_quality.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "sleep_mood"
+            ]
+          },
+          {
+            "key": "sleep.daytime.current",
+            "domain": "sleep_mood",
+            "group": "sleep-system",
+            "label": "日间精神与困倦",
+            "guidance": "白天精力、困倦、注意力和活动能力有什么变化？",
+            "target_fact_keys": [
+              "sleep.daytime.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "sleep_mood"
+            ]
+          },
+          {
+            "key": "emotion.stress.current",
+            "domain": "sleep_mood",
+            "group": "sleep-system",
+            "label": "情绪与压力",
+            "guidance": "发病以来一般情况：结合十问简要记录患者发病后的寒热、饮食、睡眠、情志、二便、体重等情况。",
+            "target_fact_keys": [
+              "emotion.stress.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "sleep_mood"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "four-diagnostics",
+        "title": "四诊、生命体征与检查",
+        "description": "记录本次实际测量和医生所见；未取得的资料不猜测",
+        "fields": [
+          {
+            "key": "examination.vital_signs.blood_pressure",
+            "domain": "vital_signs",
+            "group": "four-diagnostics",
+            "label": "血压",
+            "guidance": "按“收缩压/舒张压 mmHg”记录，例如“120/80 mmHg”；必要时注明测量时间、体位和测量侧。",
+            "target_fact_keys": [
+              "examination.vital_signs.blood_pressure"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "vital_signs"
+            ]
+          },
+          {
+            "key": "examination.vital_signs.heart_rate",
+            "domain": "vital_signs",
+            "group": "four-diagnostics",
+            "label": "心率或脉率",
+            "guidance": "记录每分钟次数，例如“72 次/分”；如节律不齐，或脉率与心率不一致，请同时说明。",
+            "target_fact_keys": [
+              "examination.vital_signs.heart_rate"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "vital_signs"
+            ]
+          },
+          {
+            "key": "examination.vital_signs.body_temperature",
+            "domain": "vital_signs",
+            "group": "four-diagnostics",
+            "label": "体温",
+            "guidance": "记录数值和单位，例如“36.6 ℃”；必要时注明测量部位，如腋温、口温或耳温。",
+            "target_fact_keys": [
+              "examination.vital_signs.body_temperature"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "vital_signs"
+            ]
+          },
+          {
+            "key": "examination.vital_signs.respiratory_rate",
+            "domain": "vital_signs",
+            "group": "four-diagnostics",
+            "label": "呼吸频率",
+            "guidance": "记录每分钟呼吸次数，例如“16 次/分”；如节律或呼吸深浅明显异常，请一并说明。",
+            "target_fact_keys": [
+              "examination.vital_signs.respiratory_rate"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "vital_signs"
+            ]
+          },
+          {
+            "key": "examination.vital_signs.oxygen_saturation",
+            "domain": "vital_signs",
+            "group": "four-diagnostics",
+            "label": "血氧饱和度",
+            "guidance": "记录实测 SpO2、测量时间、是否吸氧和设备来源；未测量不要估计。",
+            "target_fact_keys": [
+              "examination.vital_signs.oxygen_saturation"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "vital_signs"
+            ]
+          },
+          {
+            "key": "anthropometrics.height.current",
+            "domain": "vital_signs",
+            "group": "four-diagnostics",
+            "label": "身高",
+            "guidance": "记录实测或可靠来源的身高和单位。",
+            "target_fact_keys": [
+              "anthropometrics.height.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "vital_signs"
+            ]
+          },
+          {
+            "key": "anthropometrics.weight.current",
+            "domain": "vital_signs",
+            "group": "four-diagnostics",
+            "label": "当前体重",
+            "guidance": "记录当前体重、单位和测量时间。",
+            "target_fact_keys": [
+              "anthropometrics.weight.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "vital_signs"
+            ]
+          },
+          {
+            "key": "anthropometrics.height_weight.current",
+            "domain": "vital_signs",
+            "group": "four-diagnostics",
+            "label": "身高与体重",
+            "guidance": "按“身高 ___ cm，体重 ___ kg”记录，并注明测量时间；不是本次现场实测时，请注明数据来源。",
+            "target_fact_keys": [
+              "anthropometrics.height.current",
+              "anthropometrics.weight.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "vital_signs"
+            ]
+          },
+          {
+            "key": "anthropometrics.recent_weight_change",
+            "domain": "vital_signs",
+            "group": "four-diagnostics",
+            "label": "近期体重变化",
+            "guidance": "发病以来一般情况：结合十问简要记录患者发病后的寒热、饮食、睡眠、情志、二便、体重等情况。",
+            "target_fact_keys": [
+              "anthropometrics.recent_weight_change"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "vital_signs"
+            ]
+          },
+          {
+            "key": "tongue",
+            "domain": "tongue",
+            "group": "four-diagnostics",
+            "label": "舌诊",
+            "guidance": "记录本次实际观察到的舌象和面象：舌象包括舌质颜色与形态、舌苔颜色与厚薄、润燥等；面象包括面色、光泽、浮肿及其他明显异常。无法观察或图片不清时请说明，不作推测。",
+            "target_fact_keys": [
+              "examination.tongue.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "tongue"
+            ]
+          },
+          {
+            "key": "face",
+            "domain": "face",
+            "group": "four-diagnostics",
+            "label": "面诊",
+            "guidance": "记录面色、光泽、浮肿及其他明显异常；无法观察或图片不清时请说明，不作推测。",
+            "target_fact_keys": [
+              "examination.face.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "face"
+            ]
+          },
+          {
+            "key": "pulse",
+            "domain": "pulse",
+            "group": "four-diagnostics",
+            "label": "脉诊",
+            "guidance": "记录本次实际取得的脉象与腹部触诊结果：脉象可描述浮沉、迟数、强弱、节律等；腹诊可记录腹部软硬、压痛、胀满、包块或其他异常。未进行的项目请注明，不作推测。",
+            "target_fact_keys": [
+              "examination.pulse.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "pulse"
+            ]
+          },
+          {
+            "key": "abdominal_exam",
+            "domain": "abdominal_exam",
+            "group": "four-diagnostics",
+            "label": "腹诊",
+            "guidance": "记录本次腹部触诊的实际所见，包括腹部软硬、压痛、胀满、包块或其他异常；未检查时请注明，不作推测。",
+            "target_fact_keys": [
+              "examination.abdominal.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "abdominal_exam"
+            ]
+          },
+          {
+            "key": "examinations",
+            "domain": "examinations",
+            "group": "four-diagnostics",
+            "label": "其他检查",
+            "guidance": "补充前述项目未覆盖、但可能影响本次判断的资料，例如化验单、影像报告、既往病历、用药记录或其他观察。可填写主要内容，也可上传原始材料；请注明资料名称、日期和来源。没有可留空。",
+            "target_fact_keys": [
+              "examination.other.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "examinations"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "followup",
+        "title": "执行、疗效与不良反应",
+        "description": "复诊时核对实际执行和相对变化",
+        "encounter_types": [
+          "followup"
+        ],
+        "fields": [
+          {
+            "key": "actual_exposure",
+            "domain": "actual_exposure",
+            "group": "followup",
+            "label": "上次方案实际执行",
+            "guidance": "记录实际使用或执行的项目、用量、频次、起止时间及未执行部分。",
+            "target_fact_keys": [
+              "followup.actual_exposure"
+            ],
+            "requirement_level": "followup",
+            "activation_tags": [
+              "actual_exposure"
+            ]
+          },
+          {
+            "key": "response_to_care",
+            "domain": "response_to_care",
+            "group": "followup",
+            "label": "疗效与病情变化",
+            "guidance": "复诊病历记录书写内容应当包括就诊时间、科别、中医四诊情况，必要的体格检查和辅助检查结果、诊断、治疗处理意见和医师签名等。",
+            "target_fact_keys": [
+              "followup.primary_problem_change"
+            ],
+            "requirement_level": "followup",
+            "activation_tags": [
+              "response_to_care"
+            ]
+          },
+          {
+            "key": "adverse_events",
+            "domain": "adverse_events",
+            "group": "followup",
+            "label": "不良反应",
+            "guidance": "记录新出现的不适、发生时间、严重程度和已采取的处理。",
+            "target_fact_keys": [
+              "followup.adverse_events"
+            ],
+            "requirement_level": "followup",
+            "activation_tags": [
+              "adverse_events"
+            ]
+          },
+          {
+            "key": "other",
+            "domain": "other",
+            "group": "followup",
+            "label": "其他复诊补充",
+            "guidance": "补充前面没有覆盖、但与本次复诊判断有关的实际情况。",
+            "target_fact_keys": [
+              "other.current"
+            ],
+            "requirement_level": "followup",
+            "activation_tags": [
+              "other"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "continuity",
+        "title": "同意与后续安排",
+        "description": "记录知情、转诊或后续核对安排",
+        "fields": [
+          {
+            "key": "consent_and_rights",
+            "domain": "consent_and_rights",
+            "group": "continuity",
+            "label": "知情与患者选择",
+            "guidance": "记录患者希望了解、同意或暂不接受的内容。",
+            "target_fact_keys": [
+              "consent.current"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "consent_and_rights"
+            ]
+          },
+          {
+            "key": "referral_plan",
+            "domain": "referral_plan",
+            "group": "continuity",
+            "label": "转诊与后续安排",
+            "guidance": "记录是否转诊或检查、计划时间、地点和责任人。",
+            "target_fact_keys": [
+              "followup.referral_plan_progress"
+            ],
+            "requirement_level": "complaint_related",
+            "activation_tags": [
+              "referral_plan"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "presentation": {
+    "route": "/web/new",
+    "sections": [
+      {
+        "id": "problem",
+        "title": "现病史",
+        "description": "患者本次疾病的发生、演变、诊疗等方面的详细情况",
+        "keys": [
+          "present_illness.current_manifestations"
+        ]
+      },
+      {
+        "id": "past-history",
+        "title": "既往史",
+        "description": "患者过去的健康和疾病情况",
+        "keys": [
+          "history.past_conditions",
+          "history.surgery_trauma_transfusion"
+        ]
+      },
+      {
+        "id": "personal-history",
+        "title": "个人史",
+        "description": "出生地、长期居留地、生活习惯、嗜好、职业与工作条件及相关接触史",
+        "keys": [
+          "history.personal_habits",
+          "history.occupational_environment"
+        ]
+      },
+      {
+        "id": "family-history",
+        "title": "家族史",
+        "description": "父母、兄弟、姐妹健康状况，以及类似疾病和家族遗传倾向",
+        "keys": [
+          "history.family_conditions"
+        ]
+      },
+      {
+        "id": "medications",
+        "title": "近期用药",
+        "description": "药物和保健品分开记录，写明名称、用量、频次和使用时间",
+        "keys": [
+          "medications.current.complete_list",
+          "medications.supplements.current"
+        ]
+      },
+      {
+        "id": "allergies",
+        "title": "过敏情况",
+        "description": "记录药物、食物或其他过敏，以及曾出现的具体反应",
+        "keys": [
+          "allergies.presence",
+          "allergies.reaction_details"
+        ]
+      },
+      {
+        "id": "women",
+        "title": "女性相关情况",
+        "description": "仅在适用时记录婚育史、月经史及经带胎产史",
+        "keys": [
+          "history.menstrual_reproductive"
+        ]
+      },
+      {
+        "id": "vitals",
+        "title": "生命体征与身高体重",
+        "description": "按本次实际测量结果记录；未测量的项目可以留空",
+        "keys": [
+          "anthropometrics.height_weight.current",
+          "examination.vital_signs.blood_pressure",
+          "examination.vital_signs.heart_rate",
+          "examination.vital_signs.body_temperature"
+        ]
+      },
+      {
+        "id": "four-diagnostics",
+        "title": "四诊与必要检查",
+        "description": "记录本次实际取得的舌面、脉腹和其他检查资料",
+        "keys": [
+          "tongue",
+          "pulse",
+          "examinations"
+        ]
+      },
+      {
+        "id": "followup",
+        "title": "执行、疗效与不良反应",
+        "description": "复诊时核对实际执行和相对变化",
+        "keys": [
+          "actual_exposure",
+          "response_to_care",
+          "adverse_events",
+          "other"
+        ],
+        "encounterTypes": [
+          "followup"
+        ]
+      },
+      {
+        "id": "goal",
+        "title": "本次最希望解决的问题",
+        "description": "完成前面的资料后，最后确认患者这次最希望改善、确认或解决的事情",
+        "keys": [
+          "patient.goal.primary"
+        ]
+      }
+    ],
+    "field_copy": {
+      "present_illness.current_manifestations": {
+        "label": "现病史",
+        "required": true
+      },
+      "anthropometrics.height_weight.current": {
+        "label": "身高与体重",
+        "fallback_source_keys": [
+          "anthropometrics.height.current",
+          "anthropometrics.weight.current"
+        ]
+      },
+      "examination.vital_signs.blood_pressure": {},
+      "examination.vital_signs.heart_rate": {},
+      "examination.vital_signs.body_temperature": {},
+      "patient.goal.primary": {
+        "label": "本次最希望解决的问题",
+        "required": true
+      },
+      "history.personal_habits": {
+        "label": "生活习惯与相关个人情况"
+      },
+      "history.occupational_environment": {
+        "label": "职业与环境暴露"
+      },
+      "medications.current.complete_list": {
+        "label": "最近正在使用的药物"
+      },
+      "medications.supplements.current": {
+        "label": "保健品与其他长期摄入"
+      },
+      "allergies.presence": {
+        "label": "已知过敏"
+      },
+      "allergies.reaction_details": {
+        "label": "过敏或不良反应表现"
+      },
+      "tongue": {
+        "label": "舌面诊"
+      },
+      "pulse": {
+        "label": "脉腹诊"
+      },
+      "examinations": {
+        "label": "其他检查与观察"
+      }
+    },
+    "merged_groups": {
+      "past-history": {
+        "label": "既往史"
+      },
+      "personal-history": {
+        "label": "个人史"
+      },
+      "medications": {
+        "label": "近期用药"
+      },
+      "allergies": {
+        "label": "过敏情况"
+      }
+    },
+    "screening_categories": [
+      {
+        "id": "acute_chest_pain",
+        "label": "胸痛或急性心血管危险表现"
+      },
+      {
+        "id": "severe_breathing_difficulty",
+        "label": "严重呼吸困难或窒息表现"
+      },
+      {
+        "id": "altered_consciousness",
+        "label": "意识改变或晕厥"
+      },
+      {
+        "id": "acute_neurologic_deficit",
+        "label": "急性神经功能缺损"
+      },
+      {
+        "id": "thunderclap_headache",
+        "label": "突发剧烈头痛"
+      },
+      {
+        "id": "active_major_bleeding",
+        "label": "活动性大出血"
+      },
+      {
+        "id": "anaphylaxis",
+        "label": "严重过敏反应"
+      },
+      {
+        "id": "seizure",
+        "label": "持续或严重抽搐"
+      },
+      {
+        "id": "dangerous_fever",
+        "label": "高热伴意识改变或惊厥"
+      },
+      {
+        "id": "acute_abdomen",
+        "label": "急性腹部危险表现"
+      },
+      {
+        "id": "pregnancy_emergency",
+        "label": "妊娠相关急性危险表现"
+      },
+      {
+        "id": "self_harm",
+        "label": "自杀、自伤或伤人风险"
+      },
+      {
+        "id": "cauda_equina",
+        "label": "马尾综合征相关急性表现"
+      },
+      {
+        "id": "acute_vision_loss",
+        "label": "急性视力丧失"
+      },
+      {
+        "id": "poisoning_or_overdose",
+        "label": "过量用药或中毒"
+      },
+      {
+        "id": "severe_dehydration",
+        "label": "严重脱水或无法进食饮水"
+      }
+    ]
+  },
+  "profile_source": "app/schemas.py:ConsultationProfileInput",
+  "chief_complaint_source": "web-clinician/src/pages/ChiefComplaintSafetyStep.tsx"
+}

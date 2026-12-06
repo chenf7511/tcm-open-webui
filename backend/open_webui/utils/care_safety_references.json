@@ -1,0 +1,59 @@
+{
+  "version": "clinical-safety-references-20261205-v3",
+  "reviewed_on": "2026-12-05",
+  "scope": "供医生核对的来源摘录，不是患者事实、处方或李老师经验",
+  "references": [
+    {
+      "id": "duloxetine-us-label",
+      "terms": [
+        "度洛西汀",
+        "duloxetine"
+      ],
+      "url": "https://dailymed.nlm.nih.gov/dailymed/lookup.cfm?setid=05a744a5-64ef-42d7-a19c-568be5a272d4",
+      "jurisdiction": "美国具体产品标签；须再核对国内实际产品说明书",
+      "note": "该标签对GFR低于30 mL/min的严重肾损害建议避免使用，比较研究中ESRD血透人群较肾功能正常人群药物及代谢物暴露增加；不能写成透析操作本身使暴露增加；这不是普通减量即可适用的结论。与抗凝药合用增加出血风险。标签同时建议可行时逐渐减量停用，不能据此让客户自行骤停。需核对实际在用情况、适应证、品牌规格剂量和国内适用要求。"
+    },
+    {
+      "id": "rivaroxaban-us-label",
+      "terms": [
+        "利伐沙班",
+        "rivaroxaban"
+      ],
+      "url": "https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=d0e105f6-28f3-45ee-83bd-7d458835242b",
+      "jurisdiction": "美国具体产品标签；不能自动推广为国内全品牌规则",
+      "note": "肾功能与透析要求依适应证而异，不可统称透析全部禁用或全部可照旧。需核对房颤、血栓等实际适应证与剂量、当地说明书、出血史及肝肾资料；并核对合并药物的P-gp/CYP3A相互作用及叠加出血风险。常规PT/INR等正常不能直接证明安全或药物清除。没有这些资料不替医生决定继续或停药。"
+    },
+    {
+      "id": "liquorice-medsafe",
+      "terms": [
+        "甘草",
+        "liquorice",
+        "licorice"
+      ],
+      "url": "https://www.medsafe.govt.nz/profs/PUArticles/December2019/Liquorice-side-effects-interactions.htm",
+      "jurisdiction": "新西兰药品安全监管资料，说明药理风险；非个体禁忌判定",
+      "note": "含甘草酸的甘草可产生类盐皮质激素作用，导致低钾、水钠潴留、高血压及心律失常等风险。不能反写成减少排钾导致高钾，也不能因此当作降钾治疗；心肾病、血压、容量及电解质问题需核对，风险随制剂、暴露和个体而异。"
+    },
+    {
+      "id": "ukka-dialysate",
+      "terms": [
+        "透析",
+        "血钾",
+        "potassium"
+      ],
+      "url": "https://guidelines.ukkidney.org/haemodialysis/rationale-for-clinical-practice-guidelines/dialysate/",
+      "jurisdiction": "英国肾脏协会血液透析指南；不是本人的医嘱",
+      "note": "UKKA该指南给出的维持性血透透析前血钾人群目标为4.0至6.0 mmol/L，仍需考虑误差和个体处方。不能不分采样时点就把5.5普遍称为维持透析人群偏高，也不能反过来认为在目标范围就一定安全。透析后与透析前不同，且历史值不代表本次；须结合趋势、症状、采样时点和当地团队目标。人群目标不等于新增方药的准入阈值，不以5.5等一个数值代替整体用药评估。"
+    },
+    {
+      "id": "eszopiclone-us-label",
+      "terms": [
+        "右佐匹克隆",
+        "eszopiclone"
+      ],
+      "url": "https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=e32746a8-6440-4b0a-a445-4467cf0329d5",
+      "jurisdiction": "美国具体产品标签；需核对国内实际产品和个体用药",
+      "note": "该标签的肾功能损害资料显示暴露与匹配健康人相近，不要求单因肾损害常规减量；不能凭透析背景声称该药一定蓄积或暴露增加。老年、中枢抑制、跌倒、次日功能受损及合并药物仍需分别核对，不把前述药代结论当成本人安全保证。"
+    }
+  ]
+}

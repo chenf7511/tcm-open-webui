@@ -1,0 +1,173 @@
+{
+	"wellness": {
+		"mode": "wellness",
+		"title": "合成康养版本1",
+		"goal": "原目标：这里是判断依据，不应取代康养安排。",
+		"overall_strategy": "原整体策略",
+		"outcome": "suggestions",
+		"safety_goal": "原安全目标独立保存，不可因默认项目页而无法查看。",
+		"actions": [
+			{
+				"action_id": "synthetic-wellness-action",
+				"modality": "diet_nutrition",
+				"title": "合成项目甲",
+				"task": "原执行内容甲",
+				"parameters": {
+					"timing": "原时间",
+					"quantity": {
+						"amount": 2,
+						"unit": "合成单位",
+						"detail": "原补充说明",
+						"state": "specified"
+					},
+					"duration": {
+						"state": "unknown",
+						"reason": "原记录尚未明确周期"
+					},
+					"temperature": {
+						"state": "not_applicable",
+						"reason": "本项目不涉及温度"
+					}
+				},
+				"evidence": [
+					{
+						"fact_id": "synthetic-fact",
+						"digest": "synthetic-digest",
+						"version": 2
+					}
+				]
+			},
+			{
+				"modality": "sleep_exercise_emotion",
+				"title": "合成项目乙",
+				"task": "原执行内容乙"
+			}
+		]
+	},
+	"treatment_assist": {
+		"mode": "treatment_assist",
+		"title": "合成治疗辅助安排",
+		"goal": "原治疗依据，不应取代治疗安排。",
+		"outcome": "suggestions",
+		"actions": [
+			{
+				"action_id": "synthetic-treatment-action",
+				"modality": "herbal",
+				"title": "合成方药参考项目",
+				"task": "原治疗辅助执行说明，仅用于界面测试。",
+				"formula": {
+					"name_or_strategy": "合成组方说明",
+					"dose_basis": "per_preparation",
+					"ingredients": [
+						{
+							"name": "合成药物",
+							"dose": {
+								"amount": 0,
+								"unit": "g",
+								"state": "specified",
+								"detail": "原记录数值为零，应原样保留"
+							}
+						}
+					]
+				}
+			}
+		]
+	},
+	"wellness_hold": {
+		"mode": "wellness",
+		"title": "合成康养暂缓与核实安排",
+		"goal": "合成诊断依据：当前资料存在缺口，不能代替康养安排。",
+		"overall_strategy": "原记录的风险核实策略",
+		"outcome": "safety_hold",
+		"information_needed": ["原待补充信息"],
+		"actions": [
+			{
+				"action_id": "synthetic-check",
+				"modality": "test",
+				"title": "合成资料核实安排",
+				"task": "原检查执行内容",
+				"parameters": {
+					"quantity": {
+						"state": "not_applicable",
+						"amount": null,
+						"unit": "",
+						"detail": "",
+						"reason": "原记录不适用"
+					}
+				}
+			},
+			{
+				"modality": "observe",
+				"title": "合成观察安排",
+				"task": "原观察执行内容"
+			},
+			{
+				"modality": "refer",
+				"title": "合成转诊协作",
+				"task": "原转诊协作内容"
+			}
+		]
+	},
+	"treatment_hold": {
+		"mode": "treatment_assist",
+		"title": "合成治疗暂缓与协作安排",
+		"goal": "合成诊断依据：待核实关键资料，未形成具体治疗项目。",
+		"outcome": "safety_hold",
+		"actions": [
+			{
+				"action_id": "synthetic-referral",
+				"modality": "refer",
+				"title": "合成专科协作安排",
+				"task": "原协作执行内容",
+				"parameters": {
+					"frequency": {
+						"state": "unknown",
+						"amount": null,
+						"unit": "",
+						"detail": "",
+						"reason": "原记录待明确"
+					}
+				}
+			}
+		]
+	},
+	"reasoning": {
+		"summary": "合成诊断原判断，仅用于界面测试。G3/G4、K0/P1、mmol/L、mg保留原样。",
+		"problem_models": [
+			{
+				"problem_id": "synthetic-problem",
+				"name": "合成问题",
+				"status": "insufficient_data",
+				"diagnosis": {
+					"western_diagnosis": "合成西医判断",
+					"tcm_diagnosis": "合成中医判断",
+					"tcm_pattern": "合成证候"
+				},
+				"competitors": [
+					{
+						"code": "CM-D",
+						"explanation": "合成竞争解释"
+					}
+				]
+			}
+		],
+		"dimensions": [
+			{
+				"id": "eight_principles",
+				"interpretation": "合成八纲分析",
+				"supporting": [
+					{
+						"fact_id": "synthetic-evidence",
+						"digest": "synthetic-digest",
+						"version": 3
+					}
+				],
+				"applicability": "relevant"
+			}
+		],
+		"integrative_model": {
+			"overall_strategy_note": "合成综合判断",
+			"priority_problem_ids": ["synthetic-problem"]
+		}
+	}
+}

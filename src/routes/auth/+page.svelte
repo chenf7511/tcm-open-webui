@@ -3,6 +3,28 @@
 
 	import DOMPurify from 'dompurify';
 	import MfaChallengeForm from '$lib/components/auth/MfaChallenge.svelte';
+	import LegacyPhoneLogin from '$lib/components/auth/LegacyPhoneLogin.svelte';
+	let legacyPhoneEnabled: boolean | null = null;
+	let phoneConfigError = '';
+	async function loadPhoneConfiguration() {
+		phoneConfigError = '';
+		const controller = new AbortController();
+		const timeout = setTimeout(() => controller.abort(), 10000);
+		try {
+			const response = await fetch('/api/v1/care-phone-auth/config', {
+				cache: 'no-store',
+				signal: controller.signal
+			});
+			if (!response.ok) throw new Error('Login configuration unavailable');
+			const result = await response.json();
+			if (typeof result.enabled !== 'boolean') throw new Error('Invalid login configuration');
+			legacyPhoneEnabled = result.enabled;
+		} catch {
+			phoneConfigError = '暂时无法连接登录服务，请重试。';
+		} finally {
+			clearTimeout(timeout);
+		}
+	}
 	import { mfaRequest, type MfaChallenge } from '$lib/apis/auths/mfa';
 	let mfaChallenge: MfaChallenge | null = null;
 	let pendingApproval = false;
@@ -36,6 +58,9 @@
 	const i18n = getContext('i18n');
 
 	let loaded = false;
+	onMount(() => {
+		void loadPhoneConfiguration();
+	});
 
 	let mode = $config?.features.enable_ldap ? 'ldap' : 'signin';
 
@@ -306,6 +331,18 @@
 							</div>
 						</div>
 					</div>
+				{:else if legacyPhoneEnabled === null}
+					<div class="phone-auth login-status" role="status">
+						{#if phoneConfigError}
+							<p>{phoneConfigError}</p>
+							<button type="button" on:click={loadPhoneConfiguration}>重新连接</button>
+						{:else}
+							<Spinner className="size-5 mx-auto" />
+							<p>正在连接登录服务…</p>
+						{/if}
+					</div>
+				{:else if legacyPhoneEnabled}
+					<div class="phone-auth"><LegacyPhoneLogin onSession={setSessionUser} /></div>
 				{:else}
 					<div class="my-auto flex flex-col justify-center items-center">
 						<div
@@ -690,7 +727,7 @@
 			</div>
 		</div>
 
-		{#if !$config?.metadata?.auth_logo_position || $config?.metadata?.auth_logo_position === 'top-right'}
+		{#if legacyPhoneEnabled === false && (!$config?.metadata?.auth_logo_position || $config?.metadata?.auth_logo_position === 'top-right')}
 			<div
 				class="fixed top-0 m-10 z-50"
 				class:left-0={!$config?.metadata?.auth_logo_position}
@@ -714,3 +751,34 @@
 		{/if}
 	{/if}
 </div>
+
+<style>
+	.phone-auth {
+		margin: auto;
+		width: 100%;
+		max-width: 25rem;
+		text-align: left;
+	}
+	.login-status {
+		color: #5a6a61;
+		text-align: center;
+		font-size: 0.875rem;
+	}
+	.login-status p {
+		margin: 0.75rem 0;
+	}
+	.login-status button {
+		min-height: 2.75rem;
+		padding: 0.5rem 1rem;
+		border: 1px solid #dce7df;
+		border-radius: 0.625rem;
+		color: #235d49;
+	}
+	:global(.dark) .login-status {
+		color: #a7bbb0;
+	}
+	:global(.dark) .login-status button {
+		color: #8fd5b3;
+		border-color: #34433b;
+	}
+</style>

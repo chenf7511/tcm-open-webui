@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<style>
+			*,
+			*::before,
+			*::after {
+				box-sizing: border-box;
+			}
+			body {
+				margin: 0;
+				font-family: system-ui, sans-serif;
+			}
+		</style>
+	</head>
+	<body>
+		<div id="card"></div>
+		<script type="module">
+			import { mount } from 'svelte';
+			import Card from '/src/lib/components/chat/CareIntakeCard.svelte';
+			import { user } from '$lib/stores';
+			user.set({ id: 'intake-control-regression' });
+			const data = await fetch('/test/care-intake-controls-seed.json').then((r) => r.json());
+			mount(Card, {
+				target: document.getElementById('card'),
+				props: { residentId: 'control-test', data }
+			});
+		</script>
+	</body>
+</html>

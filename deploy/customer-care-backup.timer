@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily independent care backup
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=1d
+Unit=customer-care-backup.service
+
+[Install]
+WantedBy=timers.target

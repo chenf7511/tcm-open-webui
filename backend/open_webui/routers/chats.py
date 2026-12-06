@@ -54,7 +54,12 @@ from open_webui.tasks import (
     stop_item_tasks,
 )
 from open_webui.utils.access_control import has_permission, validate_access_grants
-from open_webui.utils.access_control.folders import has_folder_move_access, has_folder_write_access
+from open_webui.models.hospital import is_resident_folder
+from open_webui.utils.access_control.folders import (
+    can_file_chat_in_folder,
+    has_folder_move_access,
+    has_folder_write_access,
+)
 from open_webui.utils.auth import bearer_security, get_admin_user, get_current_user, get_verified_user
 from open_webui.utils.chat_fork import build_fork_history
 from open_webui.utils.context_compaction import compact_chat_branch, get_chat_context_usage
@@ -68,7 +73,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 log = logging.getLogger(__name__)
 
-router = APIRouter()
+from open_webui.utils.care_native import guard_native_chats
+router = APIRouter(dependencies=[Depends(guard_native_chats)])
 
 CHAT_CONFIG_KEYS = {
     'CONTEXT_COMPACTION_MODEL': 'chat.context_compaction.model',
@@ -899,7 +905,7 @@ async def create_new_chat(
     user=Depends(get_verified_user),
     db: AsyncSession = Depends(get_async_session),
 ):
-    if form_data.folder_id is not None and not await has_folder_write_access(user.id, form_data.folder_id, db=db):
+    if form_data.folder_id is not None and not await can_file_chat_in_folder(user.id, form_data.folder_id, db=db):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=ERROR_MESSAGES.NOT_FOUND,
@@ -942,6 +948,8 @@ async def import_chats(
 
     try:
         for chat_form in form_data.chats:
+            if await is_resident_folder(chat_form.folder_id):
+                raise HTTPException(status_code=409, detail='请在客户工作台继续该档案的主会话')
             set_message_authors(chat_form.chat, user)
         chats = await Chats.import_chats(user.id, form_data.chats, db=db)
         responses = await chat_responses(chats, db=db)
@@ -1882,6 +1890,8 @@ async def delete_chat_by_id(
 
     # Cancel any in-flight LLM tasks (streaming, title/tags generation) before
     # deleting the chat to prevent orphaned requests.
+    if await is_resident_folder(chat.folder_id):
+        raise HTTPException(409, '主会话由客户工作台管理，不能从聊天列表删除')
     await stop_item_tasks(request.app.state.redis, id)
 
     # Delete first so stopped sub-agents have no chat to report back to.
@@ -1966,6 +1976,9 @@ async def fork_chat_by_id(
     chat = await Chats.get_accessible_chat_by_id(id, user, db=db)
     if not chat:
         chat = ChatResponse.model_validate(await get_shared_chat_by_id(id, user=user, db=db))
+
+    if await is_resident_folder(chat.folder_id):
+        raise HTTPException(409, '请在客户工作台继续该档案的主会话')
 
     is_snapshot = chat.id == chat.share_id
     is_owner = chat.user_id == user.id
@@ -2095,6 +2108,8 @@ async def clone_chat_by_id(
 
     chat = await Chats.get_chat_by_id_and_user_id(id, user.id, db=db)
     if chat:
+        if await is_resident_folder(chat.folder_id):
+            raise HTTPException(409, '请在客户工作台继续该档案的主会话')
         updated_chat = {
             **chat.chat,
             'originalChatId': chat.id,
@@ -2231,6 +2246,8 @@ async def archive_chat_by_id(
 ):
     chat = await Chats.get_chat_by_id_and_user_id(id, user.id, db=db)
     if chat:
+        if await is_resident_folder(chat.folder_id):
+            raise HTTPException(409, '主会话由客户工作台管理，不能从聊天列表归档')
         chat = await Chats.toggle_chat_archive_by_id(id, db=db)
 
         response = await chat_response(chat, db=db)
@@ -2272,6 +2289,8 @@ async def share_chat_by_id(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
 
     # If a share already exists, re-snapshot it
+    if await is_resident_folder(chat.folder_id):
+        raise HTTPException(status_code=409, detail='主会话按工作台的团队成员名单共享')
     if chat.share_id:
         shared = await SharedChats.update(chat.share_id, form_data, db=db)
         if shared:
@@ -2450,8 +2469,9 @@ async def update_chat_folder_id_by_id(
         if not await has_folder_move_access(user.id, chat.folder_id, form_data.folder_id, db=db):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=ERROR_MESSAGES.DEFAULT())
     if chat:
-        # None is allowed: it moves the chat out of any folder.
-        if form_data.folder_id is not None and not await has_folder_write_access(user.id, form_data.folder_id, db=db):
+        if await is_resident_folder(chat.folder_id):
+            raise HTTPException(status_code=409, detail='主会话需保留在客户档案中')
+        if form_data.folder_id is not None and not await can_file_chat_in_folder(user.id, form_data.folder_id, db=db):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=ERROR_MESSAGES.NOT_FOUND,

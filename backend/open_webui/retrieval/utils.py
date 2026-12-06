@@ -1359,6 +1359,15 @@ async def filter_accessible_collections(
             getattr(user, 'id', '<unknown>'),
         )
 
+    from open_webui.utils.care_file_scope import hospital_file_access
+    denied=set()
+    for name in safe_names:
+        for resolved in resolve_collection_names(name):
+            file_id=resolved[5:] if resolved.startswith('file-') else resolved
+            clinical=await hospital_file_access(file_id,user)
+            if clinical is False or (clinical is True and access_type!='read'):
+                denied.add(name)
+    safe_names-=denied
     if user.role == 'admin':
         return safe_names
 
@@ -1495,10 +1504,8 @@ async def get_sources_from_items(
 
         elif item.get('type') == 'chat':
             # Chat Attached
-            chat = await Chats.get_chat_by_id(item.get('id'))
-            has_read_access = bool(
-                chat and ((user.role == 'admin' and ENABLE_ADMIN_CHAT_ACCESS) or chat.user_id == user.id)
-            )
+            chat = await Chats.get_accessible_chat_by_id(item.get('id'),user)
+            has_read_access = bool(chat)
 
             if chat and not has_read_access:
                 has_read_access = await AccessGrants.has_access(
@@ -1540,6 +1547,16 @@ async def get_sources_from_items(
                     'metadatas': [[{'url': item.get('url'), 'name': item.get('url')}]],
                 }
         elif item.get('type') == 'file':
+            from open_webui.utils.care_file_scope import hospital_file_access
+            clinical=await hospital_file_access(item.get('id'),user) if item.get('id') else None
+            if clinical is False:
+                continue
+            if clinical is True:
+                clinical_file=await Files.get_file_by_id(item['id'])
+                if not clinical_file or (clinical_file.meta or {}).get('legacy_active') is False:
+                    continue
+                # Use the server original, never caller-supplied cached text.
+                item={**item,'file':clinical_file.model_dump()}
             if item.get('context') == 'full' or bypass_embedding_and_retrieval:
                 if item.get('file', {}).get('data', {}).get('content', ''):
                     # Manual Full Mode Toggle

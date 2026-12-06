@@ -1,0 +1,18 @@
+{
+  "full_text": {
+    "characters": 79899,
+    "sha256": "504d87f67c72c215d9a49e0656d97c360040a82e9e32295054ca48b8ce925f40",
+    "exact_match": true,
+    "source": "controlled fixture"
+  },
+  "restart": {
+    "same_account_token_valid": true,
+    "history_exact_match": true
+  },
+  "sqlite_backup": {
+    "integrity_check": "ok",
+    "chat_count": 9,
+    "restored_copy_readable": true,
+    "vector_and_file_backup": "separate operations required"
+  }
+}

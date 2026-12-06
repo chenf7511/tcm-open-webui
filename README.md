@@ -1,5 +1,11 @@
 <h2>Open WebUI</h2>
 
+This fork powers the 岐元中医智能体 hospital workspace. See the [standalone platform and migration guide](docs/ops/care-standalone-platform-20261205.md) and [standalone verification record](docs/testing/care-standalone-platform-20261205.md), plus the [care workspace usage guide](docs/ops/care-hospital-platform-20261204.md). Upstream attribution and license are retained below.
+
+The clinical-context policy is documented in the [operations guide](docs/ops/care-context-policy.md) and [five-workstream acceptance record](docs/testing/care-context-acceptance-20261205.md). Flags remain off by default; the standalone deployment explicitly enables the reviewed policy for all active institutions. Earlier records describing the single-institution pilot are historical, not the standalone rollout configuration.
+
+For the separate platform super-admin account, institution and account management, see the [platform administration guide](docs/ops/care-platform-administration-20261204.md) and [administration verification record](docs/testing/care-platform-admin-20261204.md). See [branding and protected diagnostics](docs/ops/care-branding-and-diagnostics.md) for prompt provenance and diagnostic access.
+
 <p>Open WebUI is <a href="https://docs.openwebui.com/"><strong>a home for AI</strong></a>: an extensible, easy-to-use, self-hosted platform built to run entirely offline. Connect local models through Ollama, use OpenAI-compatible APIs for local and cloud models, or add agents through <a href="https://docs.openwebui.com/features/open-terminal/agents">Agent Client Protocol (ACP)</a>.</p>
 
 [English](README.md) |
@@ -100,6 +106,10 @@ See the [ecosystem documentation](https://docs.openwebui.com/ecosystem/) for det
 See the [troubleshooting guide](https://docs.openwebui.com/troubleshooting/) for connection issues and the [updating guide](https://docs.openwebui.com/getting-started/updating) to update your installation.
 
 ### Documentation
+
+For care archive creation, see the [name-only entry and same-name verification instructions](docs/ops/care-hospital-platform-20261204.md) and [verification record](docs/testing/care-auto-archive-number-20261204.md). Existing institution numbers are optional; an automatically assigned archive number does not establish a person's identity.
+
+Imported diagnosis, wellness, treatment-assistance and older report documents appear as read-only cards grouped by source encounter, with separate version selection and a chapter-based reader. See the [history viewing instructions](docs/ops/care-hospital-platform-20261204.md), [card and reader verification status](docs/testing/care-history-cards-20261204.md), and [initial history projection record](docs/testing/care-legacy-conversation-20261204.md); historical drafts are not automatically adopted.
 
 See the [docs](https://docs.openwebui.com/) for configuration and usage, and the [roadmap](https://docs.openwebui.com/roadmap/) for planned work.
 

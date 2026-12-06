@@ -1248,6 +1248,13 @@
 				</div>
 
 				<div class="-gap-0.5">
+					{#if $config?.features?.enable_hospital_workspace}
+						<Tooltip content="客户工作台" placement="right">
+							<a class="flex size-8 items-center justify-center rounded-lg text-emerald-700 hover:bg-base-100 dark:text-emerald-300 dark:hover:bg-base-900" href="/care" aria-label="客户工作台">
+								<span aria-hidden="true">⌂</span>
+							</a>
+						</Tooltip>
+					{/if}
 					<div class="">
 						<Tooltip content={$i18n.t('New Chat')} placement="right">
 							<a
@@ -1494,6 +1501,11 @@
 					}}
 				>
 					<div class="pb-1">
+						{#if $config?.features?.enable_hospital_workspace}
+							<a href="/care" class="mx-1 flex items-center gap-2 rounded-xl px-2 py-1.5 text-[0.8125rem] text-emerald-700 hover:bg-base-100 dark:text-emerald-300 dark:hover:bg-base-900">
+								<span class="size-4 text-center" aria-hidden="true">⌂</span> 客户工作台
+							</a>
+						{/if}
 						<div class="px-1 flex justify-center text-base-700 dark:text-base-300">
 							<a
 								id="sidebar-new-chat-button"

@@ -24,6 +24,7 @@ via ``close_session()``.
 """
 
 import logging
+import hashlib
 from typing import Optional
 
 import aiohttp
@@ -118,7 +119,7 @@ async def cleanup_response(
                 await result
 
 
-async def stream_wrapper(response, session=None, passthrough=False):
+async def stream_wrapper(response, session=None, passthrough=False, trace=None):
     """Wrap a stream to ensure cleanup happens even if streaming is interrupted.
 
     This is more reliable than BackgroundTask which may not run if the client
@@ -128,12 +129,36 @@ async def stream_wrapper(response, session=None, passthrough=False):
     lines: byte-identical output without a buffer scan, slice and copy per
     line. Only for streams no internal consumer parses line-by-line.
     """
+    raw = None
+    delivered = hashlib.sha256()
+    delivered_bytes = 0
     try:
         if passthrough:
             stream = response.content.iter_any()
+            if trace:
+                raw = trace.stream(stream)
+                stream = raw
         else:
-            stream = stream_chunks_handler(response.content)
+            reader = response.content
+            if trace:
+                raw = trace.stream(reader.iter_chunks(), paired=True)
+                class CapturedReader:
+                    def iter_chunks(self):
+                        return raw
+                reader = CapturedReader()
+            stream = stream_chunks_handler(reader)
         async for chunk in stream:
+            if trace:
+                delivered.update(chunk)
+                delivered_bytes += len(chunk)
             yield chunk
     finally:
-        await cleanup_response(response, session)
+        try:
+            if raw:
+                await raw.aclose()
+            if trace:
+                upstream = trace.record.get('response') or {}
+                await trace.save(delivered_bytes=delivered_bytes, delivered_sha256=delivered.hexdigest(),
+                    delivery_changed=(upstream['sha256'] != delivered.hexdigest()) if upstream else None)
+        finally:
+            await cleanup_response(response, session)

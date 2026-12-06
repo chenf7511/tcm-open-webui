@@ -1,0 +1,9 @@
+private/
+.private/
+__pycache__/
+*.pyc
+*.env
+*.archive
+*.sqlite
+*.tar.gz
+*.zip

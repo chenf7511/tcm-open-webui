@@ -1,0 +1,138 @@
+{
+  "baseline": "4700c44eb77c142b4f9f8b87476924f22890eb39",
+  "generated_at": "2026-11-30T07:20:17.985498+00:00",
+  "results": [
+    {
+      "name": "Unauthenticated history is protected",
+      "status": "pass",
+      "details": {
+        "http_status": 401
+      },
+      "seconds": 0.011
+    },
+    {
+      "name": "Public registration is closed",
+      "status": "pass",
+      "details": {
+        "http_status": 403
+      },
+      "seconds": 0.005
+    },
+    {
+      "name": "Text and vision models available",
+      "status": "pass",
+      "details": {
+        "real_text_and_vision_listed": true
+      },
+      "seconds": 0.013
+    },
+    {
+      "name": "Create resident project",
+      "status": "pass",
+      "details": {
+        "project_id": "6b0d23adde90b44ef184fc25",
+        "context_revision": 0
+      },
+      "seconds": 0.01
+    },
+    {
+      "name": "Personal project isolation and staff sharing boundary",
+      "status": "pass",
+      "details": {
+        "http_statuses": {
+          "nurse": 404,
+          "outsider": 404
+        },
+        "workflow_gap": "Project is owner scoped. No project sharing route exists in this baseline."
+      },
+      "seconds": 0.01
+    },
+    {
+      "name": "Project stale revision rejected",
+      "status": "pass",
+      "details": {
+        "stale_revision_http_status": 409
+      },
+      "seconds": 0.021
+    },
+    {
+      "name": "Real model conversation persisted",
+      "status": "pass",
+      "details": {
+        "chat_id": "e7559af9-4a5f-430a-91d5-ae1b4ab9987e",
+        "answer": "2026-11-26, CEDAR-742",
+        "resumable_start_ack": true
+      },
+      "seconds": 1.789
+    },
+    {
+      "name": "Follow-up reuses same conversation",
+      "status": "pass",
+      "details": {
+        "saved_messages": 4,
+        "answer": "CEDAR-742"
+      },
+      "seconds": 2.133
+    },
+    {
+      "name": "Unassigned staff cannot read personal conversation",
+      "status": "pass",
+      "details": {
+        "status_by_role": {
+          "nurse": 404,
+          "outsider": 404
+        },
+        "shared_editing": "not provided by personal conversation API"
+      },
+      "seconds": 0.014
+    },
+    {
+      "name": "TXT PDF DOCX CSV extraction",
+      "status": "pass",
+      "details": {
+        "resident.txt": {
+          "extracted": true,
+          "file_id": "0ae711ab-4bc5-4a3b-81d2-ef148aaa1ff0"
+        },
+        "resident.pdf": {
+          "extracted": true,
+          "file_id": "327cbfc5-3456-402c-b566-26efcbc92024"
+        },
+        "resident.docx": {
+          "extracted": true,
+          "file_id": "11ae62b5-cfa6-446b-9d49-bb76abd62633"
+        },
+        "monitoring.csv": {
+          "extracted": true,
+          "file_id": "62657936-e291-482b-9780-3886fc089424"
+        }
+      },
+      "seconds": 0.904
+    },
+    {
+      "name": "Unassigned staff cannot read source file",
+      "status": "pass",
+      "details": {
+        "http_status": 403
+      },
+      "seconds": 0.014
+    },
+    {
+      "name": "Memory isolated by account",
+      "status": "pass",
+      "details": {
+        "separate_user_scope": true
+      },
+      "seconds": 0.026
+    },
+    {
+      "name": "Authenticated MCP tool discovery",
+      "status": "pass",
+      "details": {
+        "native_discovery": true,
+        "authenticated_fixture": true
+      },
+      "seconds": 0.024
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "openwebui_vector_backup": {
+    "restored_to_isolated_database": true,
+    "public_tables": 1,
+    "row_counts_verified": {
+      "document_chunk": 10
+    }
+  },
+  "evaluation_vector_backup": {
+    "restored_to_isolated_database": true,
+    "public_tables": 2,
+    "row_counts_verified": {
+      "langchain_pg_collection": 1,
+      "langchain_pg_embedding": 1
+    }
+  },
+  "source_file_backup": {
+    "files_restored_and_hash_checked": 10
+  },
+  "librechat_source_files_backup": {
+    "files_restored_and_hash_checked": 11
+  },
+  "synthetic_mcp_receipt": {
+    "unconfirmed_rejected": true,
+    "exact_sha256_match": true,
+    "clinical_adoption": "pending",
+    "scope": "Protocol fixture only; not an implemented hospital expert approval workflow"
+  }
+}

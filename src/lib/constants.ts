@@ -4,7 +4,8 @@
 // visual, textual, symbolic identifiers, metadata, and surrounding UI.
 // Do not alter, remove, obscure, or replace it except as LICENSE permits:
 // https://docs.openwebui.com/license.
-export const APP_NAME = 'Open WebUI';
+// Small pilot branding; see docs/ops/care-branding-and-diagnostics.md for license scope.
+export const APP_NAME = '岐元中医智能体';
 
 export const WEBUI_HOSTNAME = '';
 export const WEBUI_BASE_URL = '';
@@ -136,3 +137,5 @@ export const PASTED_TEXT_CHARACTER_LIMIT = 1000;
 // This feature, akin to $env/static/private, exclusively incorporates environment variables
 // that are prefixed with config.kit.env.publicPrefix (usually set to PUBLIC_).
 // Consequently, these variables can be securely exposed to client-side code.
+import careRelease from '../../deploy/care-version.json';
+export const CARE_PRODUCT_VERSION = careRelease.version;

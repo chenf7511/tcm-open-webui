@@ -1,0 +1,188 @@
+"""Versioned product positioning, expert methodology and conversation policy."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from datetime import date, datetime, timedelta, timezone
+
+BASELINE = json.loads(
+    Path(__file__).with_name('customer_care_baseline.json').read_text(encoding='utf-8')
+)
+
+SYSTEM = json.loads(Path(__file__).with_name('customer_care_system.json').read_text(encoding='utf-8'))
+SAFETY = json.loads(Path(__file__).with_name('care_safety_references.json').read_text(encoding='utf-8'))
+BASE_SYSTEM = json.loads(Path(__file__).with_name('customer_care_system_baseline.json').read_text(encoding='utf-8'))
+
+
+def candidate_clinical_policy():
+    # Offline evaluation has no application workspace. Running hospital requests
+    # use their already authorized context; never import DB/ACL modules here.
+    workspace_module = sys.modules.get('open_webui.utils.care_workspace')
+    if workspace_module is None:
+        return True
+    workspace = workspace_module.explicit_workspace()
+    from open_webui.utils.care_context_budget import enabled, scope_allowed
+    return bool(workspace and enabled() and scope_allowed(workspace.get('id')))
+
+
+def selected_system():
+    return SYSTEM if candidate_clinical_policy() else BASE_SYSTEM
+
+def methodology_context():
+    return ('以下为岐元笔记的版本化诊疗观察方法，仅作为证据组织和辨证参考；资料未知保持未知，'
+            '不把示例、字段、模型猜测当成客户事实，不要求输出 JSON 或展示内部逐步推理。\n'
+            + '\n'.join(item['title'] + '（' + item['purpose'] + '）：' + item['guidance']
+                        for item in BASELINE['reasoning_framework']) + '\n\n'
+            + '\n\n'.join(item['content'] for item in BASELINE['methodology_sections']))
+
+def master_prompt(kind='conversation'):
+    spec = selected_system()
+    approved = [item for item in spec['approved_experiences']
+                if item.get('status') == 'approved' and item.get('scope') == 'general'
+                and item.get('approved_by') and item.get('source_id')]
+    parts = [f"岐元主系统提示词版本：{spec['version']}；当前任务：{kind}。", spec['positioning'],
+             *spec['rules'], *spec.get('clinical_tasks', []), spec.get('treatment_selection', ''), methodology_context()]
+    parts.extend('经确认的通用经验（' + item['source_id'] + '）：' + item['content'] for item in approved)
+    return '\n\n'.join(parts)
+
+def master_evidence(kind='conversation'):
+    spec = selected_system()
+    return {'version': spec['version'], 'sha256': hashlib.sha256(master_prompt(kind).encode()).hexdigest(),
+            **({'safety_references_version': SAFETY['version'],
+                'safety_references_sha256': hashlib.sha256(json.dumps(SAFETY, ensure_ascii=False, sort_keys=True).encode()).hexdigest()}
+               if candidate_clinical_policy() else {}),
+            'clinical_task_version': spec.get('clinical_task_version'),
+            'methodology_version': BASELINE['methodology_version'],
+            'approved_experience_ids': [item['source_id'] for item in spec['approved_experiences']
+                if item.get('status') == 'approved' and item.get('scope') == 'general'
+                and item.get('approved_by') and item.get('source_id')]}
+
+def screening_status(row):
+    row = row if isinstance(row, dict) else {}
+    if row.get('state', 'reported') != 'reported':
+        return 'unknown'
+    if row.get('selected_options'):
+        return 'reported_positive'
+    if isinstance(row.get('value'), str) and row['value'].strip() == '以上情况均无' and row.get('selected_options') == []:
+        return 'reported_none'
+    return 'unknown'
+
+
+def observation_date(row):
+    """Clinical/report time only. Migration, verification and update times aren't observations."""
+    if not isinstance(row, dict):
+        return None
+    for key in ('observed_at', 'event_at', 'reported_at', 'recorded_at', 'legacy_recorded_at'):
+        value = row.get(key)
+        if value is None or value == '':
+            continue
+        try:
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return datetime.fromtimestamp(value, timezone(timedelta(hours=8))).date()
+            if 'T' not in str(value):
+                return date.fromisoformat(str(value))
+            parsed = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+            china = timezone(timedelta(hours=8))
+            return (parsed if parsed.tzinfo else parsed.replace(tzinfo=china)).astimezone(china).date()
+        except (ValueError, TypeError, OverflowError, OSError):
+            # An invalid explicit observation time isn't repaired using a later
+            # migration/verification time, nor a less authoritative fallback.
+            return None
+    return None
+
+
+def temporal_evidence(intake, today):
+    """Compact navigation, never a new fact or an invented medical expiry period."""
+    grouped = {}
+    for field, row in intake.items():
+        if not isinstance(row, dict) or row.get('state', 'reported') != 'reported':
+            continue
+        observed = observation_date(row)
+        status = ('date_unknown' if not observed else 'future_record' if observed > today
+                  else 'reported_today' if observed == today else 'historical_report')
+        key = (status, observed.isoformat() if observed else None)
+        grouped.setdefault(key, []).append(field)
+    return {'version': 'clinical-time-v1', 'groups': [
+        {'status': status, 'observation_date': recorded, 'fields': fields}
+        for (status, recorded), fields in grouped.items()],
+        'boundary': '记录时间不等于医学有效期；历史、日期未知及未来记录均不能当成本次新报告。'
+                    '既往确诊和未解决风险保留参考；核实、迁移、文件更新时间不刷新临床发生日期。'
+                    '同日记录也须核对实际采样、透析前后、适用场景与后续变化。'}
+
+
+def safety_reference_context(intake, branch):
+    # Lexical recall only: a mention (even a negated/historical one) is not a diagnosis.
+    texts = [str(row.get('value', '')) for row in intake.values()
+             if isinstance(row, dict) and row.get('state', 'reported') == 'reported']
+    texts.extend(item['content'] for item in branch if item.get('role') == 'user' and isinstance(item.get('content'), str))
+    text = '\n'.join(texts).lower()
+    renal_mention = any(term in text for term in ('透析', '肾衰', '肾功能', '肾病', 'ckd', 'egfr'))
+    if not renal_mention:
+        return None
+    refs = [item for item in SAFETY['references'] if any(term in text for term in item['terms'])
+            or item['id'] in ('liquorice-medsafe', 'ukka-dialysate')]
+    return {'version': SAFETY['version'], 'selection': 'lexical_recall_not_diagnosis',
+            'boundary': SAFETY['scope'] + '；仅术语命中不证明相关疾病或药物当前成立。',
+            'references': refs,
+            'treatment_boundary': '若证实存在透析/严重肾病且合并多药、抗凝或近期电解质问题，'
+                '先在本轮方案中完成现有药物风险核对；关键资料不全时给有条件的治法和候选，'
+                '不套普通成人方药剂量，不列新增个体中药组成剂量与固定疗程。'
+                '不能用一个血钾门槛、简单减量或错开服药替代核对。仍提供有依据的诊断鉴别、可执行康养和下一步治疗路径。'}
+
+
+def consultation_policy(branch, care, *, task='conversation'):
+    candidate = candidate_clinical_policy()
+    spec = selected_system()
+    cutoff = care.get('adopted_plan_at') or 0
+    turns = [item for item in branch if item.get('role') == 'user' and (item.get('timestamp') or 0) >= cutoff]
+    latest = turns[-1].get('content', '') if turns else ''
+    latest = latest if isinstance(latest, str) else ''
+    treatment_request = any(re.search(pattern, latest) for pattern in (
+        r'(?:请|麻烦|能否|可否|能不能|可以|希望|想要|需要).{0,12}(?:中西医诊断|诊断分析|诊断|治疗方案|治疗辅助|康养方案|诊疗方案|健康管理方案|参考方案|辨证|方药|处方|扮演医生)',
+        r'(?:^|[，。！？!?])\s*(?:你)?给(?:我|我们|个|一个|一份|出).{0,10}(?:治疗|康养|诊疗|健康管理|参考方案|诊断|辨证|方药|处方)',
+        r'(?:推荐|建议用).{0,8}(?:治疗方案|方药|处方|药物|针灸|推拿)',
+        r'(?:怎么|如何|用什么|有什么|有哪些|有没有).{0,8}(?:治疗|诊断|辨证|方药|处方|药|方案)',
+        r'(?:治疗方案|治疗辅助|康养方案|诊疗方案|健康管理方案|诊断|辨证).{0,8}(?:吗|呢|怎么|如何|什么)',
+    ))
+    explicit = treatment_request or bool(re.search(r'(?:先|直接|现在).{0,4}(?:给|出|看).{0,8}(?:方案|建议)|(?:不要|别|不再).{0,3}(?:问|追问)|(?:方案|建议).{0,5}(?:详细|具体|展开)', latest))
+    unavailable = latest.strip(' 。！!') in ('不知道', '不清楚', '记不清', '暂时不知道')
+    try:
+        maximum = max(0, int(os.getenv('CARE_MAX_FOLLOWUP_ROUNDS', str(spec['default_max_followup_rounds']))))
+    except ValueError:
+        maximum = spec['default_max_followup_rounds']
+    today = datetime.now(timezone(timedelta(hours=8))).date()
+    intake = care.get('reported_intake', {})
+    risk = intake.get('risk_screening', {})
+    screening = screening_status(risk)
+    screening_original = screening
+    if candidate and screening == 'reported_none' and observation_date(risk) != today:
+        screening = 'unknown'
+    prior_plan = bool(care.get('adopted_plan_at')) or any(
+        item.get('role') == 'assistant' and item.get('done') is not False and not item.get('error') and isinstance(item.get('content'), str)
+        and len(item['content']) >= 300
+        and re.search(r'#{1,4}[^\n]*(?:方案|诊断|康养|治疗)|(?:初步|完整|具体|参考).{0,6}(?:康养|治疗).{0,4}方案|(?:康养方案|治疗辅助).{0,3}[：:]', item['content'])
+        for item in branch)
+    mode = 'safety_review' if screening == 'reported_positive' else 'plan_first' if explicit or unavailable or len(turns) > maximum else 'focused_followup'
+    intent = ('safety_review' if mode == 'safety_review' else 'clinical_plan' if explicit else
+              'answer_question' if '?' in latest or '？' in latest else 'brief_update' if prior_plan else
+              'clinical_plan' if mode == 'plan_first' else 'focused_question')
+    if task=='wellness' and screening!='reported_positive':
+        mode='plan_first';intent='clinical_plan'
+    age = None
+    if (intake.get('profile.calendar_type') or {}).get('value') == 'solar':
+        try:
+            birth = date.fromisoformat((intake.get('profile.birth_date') or {}).get('value', ''))
+            if birth <= today:
+                age = today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
+        except (ValueError, TypeError):
+            pass
+    return {'version': 'care-convergence-20261205-v4' if candidate else 'care-convergence-20261204-v3', 'user_turns': len(turns),
+            'max_followup_rounds': maximum, 'explicit_plan_request': explicit,
+            'mode': mode, 'reply_intent': intent, 'screening_status': screening,'task_scope':task,
+            **({'screening_original_report': screening_original,
+                'screening_observation_date': (observation_date(risk).isoformat() if observation_date(risk) else None),
+                'safety_reference_context': safety_reference_context(intake, branch),
+                'temporal_evidence': temporal_evidence(intake, today)} if candidate else {}),
+            'assessment_date': today.isoformat(), 'age_years_from_reported_solar_birth': age}

@@ -187,6 +187,8 @@ async def update_group_by_id(
     user=Depends(get_admin_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    from open_webui.utils.care_platform import guard_native_hospital_group
+    await guard_native_hospital_group(db,id)
     try:
         changes = {}
         group = await Groups.update_group_by_id(id, form_data, db=db, changes=changes)
@@ -230,6 +232,8 @@ async def add_user_to_group(
     user=Depends(get_admin_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    from open_webui.utils.care_platform import guard_native_hospital_group
+    await guard_native_hospital_group(db,id)
     try:
         if form_data.user_ids:
             form_data.user_ids = await Users.get_valid_user_ids(form_data.user_ids, db=db)
@@ -272,6 +276,8 @@ async def remove_users_from_group(
     user=Depends(get_admin_user),
     db: AsyncSession = Depends(get_async_session),
 ):
+    from open_webui.utils.care_platform import guard_native_hospital_group
+    await guard_native_hospital_group(db,id)
     try:
         group = await Groups.remove_users_from_group(id, form_data.user_ids, db=db)
         if group:
@@ -310,6 +316,9 @@ async def remove_users_from_group(
 async def delete_group_by_id(
     request: Request, id: str, user=Depends(get_admin_user), db: AsyncSession = Depends(get_async_session)
 ):
+    from open_webui.models.care_workspace import HospitalWorkspace
+    if await db.get(HospitalWorkspace,id):
+        raise HTTPException(409,'该分组已开通机构工作空间，请在平台管理维护，不能删除档案所属机构')
     try:
         changes = {}
         result = await Groups.delete_group_by_id(id, db=db, changes=changes)

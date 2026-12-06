@@ -14,6 +14,7 @@ from open_webui.constants import ERROR_MESSAGES
 from open_webui.events import EVENTS, publish_event
 from open_webui.internal.db import get_async_session
 from open_webui.models.access_grants import AccessGrants
+from open_webui.models.hospital import is_resident_folder
 from open_webui.models.automations import AutomationResponse, AutomationRuns, Automations, hide_webhook_token
 from open_webui.models.chat_messages import ChatMessages
 from open_webui.models.chats import FOLDER_PRIORITIES, NO_FOLDER_PRIORITY, Chats
@@ -48,7 +49,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 log = logging.getLogger(__name__)
 
 
-router = APIRouter()
+from open_webui.utils.care_native import guard_native_folders
+router = APIRouter(dependencies=[Depends(guard_native_folders)])
 
 # Folder list and board views page through a folder's chats this many at a time.
 FOLDER_PAGE_SIZE = 50
@@ -274,6 +276,8 @@ async def create_folder(
     # Check if creating a subfolder in a shared folder
     if form_data.parent_id:
         parent = await Folders.get_folder_by_id(form_data.parent_id, db=db)
+        if parent and await is_resident_folder(parent.id):
+            raise HTTPException(status_code=404, detail=ERROR_MESSAGES.NOT_FOUND)
         if parent and parent.user_id != user.id:
             # Creating subfolder in someone else's shared folder
             if user.role != 'admin' and not await _has_folder_access(user.id, parent, 'write', db):
@@ -442,6 +446,9 @@ async def update_folder_name_by_id(
             )
 
     if folder:
+        if await is_resident_folder(id) and form_data.data and 'share_mode' in form_data.data:
+            if form_data.data['share_mode'] != (folder.data or {}).get('share_mode'):
+                raise HTTPException(409, '客户档案的共享范围由工作台统一管理')
         if (
             user.role != 'admin'
             and user.id != folder.user_id
@@ -524,6 +531,8 @@ async def update_folder_parent_id_by_id(
     await check_folders_permission(request, user, db=db)
     folder = await Folders.get_folder_by_id_and_user_id(id, user.id, db=db)
     if folder:
+        if await is_resident_folder(id) or await is_resident_folder(form_data.parent_id):
+            raise HTTPException(status_code=409, detail='客户档案的位置由工作台管理')
         existing_folder = await Folders.get_folder_by_parent_id_and_user_id_and_name(
             form_data.parent_id, user.id, folder.name, db=db
         )
@@ -644,6 +653,9 @@ async def update_folder_access_by_id(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=ERROR_MESSAGES.ACCESS_PROHIBITED,
         )
+
+    if await is_resident_folder(id):
+        raise HTTPException(409, '客户档案的共享范围由工作台统一管理')
 
     form_data.access_grants = await validate_access_grants(
         await Config.get('user.permissions'),
@@ -1090,6 +1102,9 @@ async def delete_folder_by_id(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=ERROR_MESSAGES.ACCESS_PROHIBITED,
             )
+
+    if await is_resident_folder(id):
+        raise HTTPException(status_code=409, detail='客户档案由工作台管理')
 
     folder_owner_id = folder.user_id
 

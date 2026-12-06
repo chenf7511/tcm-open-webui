@@ -685,6 +685,10 @@ async def get_builtin_tools(
     # Helper to check if a builtin tool category is enabled via meta.builtinTools
     # Defaults to True if not specified (backward compatible)
     def is_builtin_tool_enabled(category: str, default: bool = True) -> bool:
+        if (extra_params.get('__metadata__') or {}).get('hospital_resident_chat') and category in {
+            'chats', 'memory', 'notes', 'knowledge', 'users', 'subagents', 'automations', 'calendar'
+        }:
+            return False
         builtin_tools = model.get('info', {}).get('meta', {}).get('builtinTools', {})
         return builtin_tools.get(category, default)
 
@@ -834,6 +838,10 @@ async def get_builtin_tools(
     # Chats tools - search chat history
     if is_builtin_tool_enabled('chats'):
         builtin_functions.extend([search_chats, view_chat])
+
+    if (extra_params.get('__metadata__') or {}).get('hospital_resident_chat'):
+        from open_webui.tools.care import search_hospital_context, read_care_archive_history, search_source_knowledge
+        builtin_functions.extend([search_hospital_context, read_care_archive_history, search_source_knowledge])
 
     # Users tools - search the user directory (e.g. to resolve @mentions)
     if is_builtin_tool_enabled('users'):

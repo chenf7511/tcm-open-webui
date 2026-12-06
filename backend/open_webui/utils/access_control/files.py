@@ -65,6 +65,10 @@ async def has_access_to_file(
     NOTE: This does NOT check direct file ownership — callers should check
     file.user_id == user.id separately before calling this.
     """
+    from open_webui.utils.care_file_scope import hospital_file_access
+    scoped = await hospital_file_access(file_id, user, db)
+    if scoped is not None:
+        return scoped and access_type == 'read'
     file = await Files.get_file_by_id(file_id, db=db)
     log.debug('Checking if user has %s access to file', access_type)
     if not file:

@@ -1,0 +1,10 @@
+[
+  {
+    "site": "openwebui",
+    "unauthenticated_history_status": 401
+  },
+  {
+    "site": "librechat",
+    "unauthenticated_history_status": 401
+  }
+]

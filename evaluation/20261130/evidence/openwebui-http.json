@@ -1,0 +1,144 @@
+{
+  "platform": "openwebui",
+  "generated_at": "2026-11-30T06:50:02.202602+00:00",
+  "baseline": "926f826eaef6179c092a936eede6c7363e425975",
+  "results": [
+    {
+      "name": "Unauthenticated clinical history is protected",
+      "status": "pass",
+      "details": {
+        "http_status": 401
+      },
+      "seconds": 0.005
+    },
+    {
+      "name": "Text and vision models are available",
+      "status": "pass",
+      "details": [
+        "deepseek-v4.1-flash-1017",
+        "qwen3-vl-plus",
+        "eval-tool-model",
+        "eval-slow-model",
+        "eval-failure-model"
+      ],
+      "seconds": 0.03
+    },
+    {
+      "name": "Public account registration is closed",
+      "status": "pass",
+      "details": {
+        "http_status": 403
+      },
+      "seconds": 0.006
+    },
+    {
+      "name": "Configure staff capabilities",
+      "status": "pass",
+      "details": {
+        "configured_for": "synthetic staff only"
+      },
+      "seconds": 0.106
+    },
+    {
+      "name": "Create a shared resident folder",
+      "status": "pass",
+      "details": {
+        "folder_id": "f2d9b86d-d095-412c-9ded-d799a8c0203e",
+        "mode": "continue",
+        "nurse_permission": "write"
+      },
+      "seconds": 0.216
+    },
+    {
+      "name": "Nurse reads the shared folder",
+      "status": "pass",
+      "details": {
+        "shared_folder": "f2d9b86d-d095-412c-9ded-d799a8c0203e"
+      },
+      "seconds": 0.05
+    },
+    {
+      "name": "Unassigned staff cannot read the folder",
+      "status": "pass",
+      "details": {
+        "http_status": 404
+      },
+      "seconds": 0.019
+    },
+    {
+      "name": "Nurse creates a conversation in the shared folder",
+      "status": "pass",
+      "details": {
+        "chat_id": "3c259b95-da77-475d-9a36-9079d83df4c1"
+      },
+      "seconds": 0.057
+    },
+    {
+      "name": "Unassigned staff cannot read the conversation",
+      "status": "pass",
+      "details": {
+        "http_status": 401
+      },
+      "seconds": 0.018
+    },
+    {
+      "name": "Doctor continues and nurse reads the same conversation",
+      "status": "pass",
+      "details": {
+        "read_back_by": "nurse",
+        "message_id": "4d434cca-ea6a-46ab-9cde-5d000c1abf53"
+      },
+      "seconds": 0.286
+    },
+    {
+      "name": "Read-only recipient cannot create a conversation",
+      "status": "pass",
+      "details": {
+        "new_chat_denied_with_read_grant": 404
+      },
+      "seconds": 0.099
+    },
+    {
+      "name": "Upload text and preserve original content",
+      "status": "pass",
+      "details": {
+        "file_id": "ae1f70bf-d3d2-4b7e-95ac-b5e7369692b1",
+        "source_text_preserved": true
+      },
+      "seconds": 1.06
+    },
+    {
+      "name": "Unassigned staff cannot download original file",
+      "status": "pass",
+      "details": {
+        "http_status": 404
+      },
+      "seconds": 0.025
+    },
+    {
+      "name": "Answer from an uploaded document with the real model",
+      "status": "pass",
+      "details": {
+        "answer": "2026-11-26 [1]\nCEDAR-742 [1]"
+      },
+      "seconds": 4.419
+    },
+    {
+      "name": "Memory is isolated by staff account",
+      "status": "pass",
+      "details": {
+        "memory_id": "81613db5-b6d1-4875-af6e-90e17d93d36c",
+        "separate_user_scope": true
+      },
+      "seconds": 0.209
+    },
+    {
+      "name": "Configure authenticated MCP connection",
+      "status": "pass",
+      "details": {
+        "configured_servers": 1
+      },
+      "seconds": 0.014
+    }
+  ]
+}

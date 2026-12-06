@@ -53,6 +53,8 @@
 	export let allowEmbeds = false;
 	export let allowHtml = true;
 	export let allowRemoteContent = true;
+	// Historical documents must not expand current-user template tokens.
+	export let verbatim = false;
 
 	setContext('markdown', {
 		get allowRemoteContent() {
@@ -80,7 +82,7 @@
 		if (content === lastContent) return;
 		lastContent = content;
 
-		const processed = replaceTokens(processResponseContent(content), model?.name, $user?.name);
+		const processed = verbatim ? content : replaceTokens(processResponseContent(content), model?.name, $user?.name);
 		if (processed === lastParsedContent) return;
 		lastParsedContent = processed;
 

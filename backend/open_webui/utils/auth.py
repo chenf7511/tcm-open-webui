@@ -625,12 +625,15 @@ async def get_optional_verified_user_from_request(request: Request):
         return None
 
 
-def get_admin_user(user=Depends(get_current_user)):
+async def get_admin_user(user=Depends(get_current_user)):
     if user.role != 'admin':
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=ERROR_MESSAGES.ACCESS_PROHIBITED,
         )
+    from open_webui.utils.care_platform import is_platform_admin,platform_configured
+    if await platform_configured() and not await is_platform_admin(user.id):
+        raise HTTPException(403,'需要平台超级管理员权限')
     return user
 
 

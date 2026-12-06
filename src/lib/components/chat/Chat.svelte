@@ -205,6 +205,8 @@
 	$: if (isSavedChatId($chatId)) mainChatHref = `/c/${$chatId}`;
 	export let embedded = false;
 	export let tabbed = false;
+	export let allowFork = true;
+	export let draftStorageScope = '';
 	const chatId = embedded ? writable('') : _chatId;
 	const chatTitle = embedded ? writable('') : _chatTitle;
 	const audioQueue = embedded ? writable<AudioQueue | null>(null) : _audioQueue;
@@ -592,7 +594,7 @@
 	$: if ($machines) void checkFolderMachine(chatFolderId);
 
 	// Non-owners may reply when the sharing mode allows it, but cannot save chat edits.
-	$: isShared = chat != null && chat.user_id !== $user?.id;
+	$: isShared = chat != null && (chat.user_id !== $user?.id || $page.url.pathname.startsWith('/care'));
 	$: if (isShared && $voiceCall) voiceCall.set(false);
 	$: canClone = isShared && ($user?.role === 'admin' || ($user?.permissions?.chat?.import ?? true));
 	$: canOpenChatTab =
@@ -1954,7 +1956,19 @@
 				if ($chatId !== event.chat_id) return;
 			}
 			if (type === 'chat:reload') {
-				await loadChat();
+				if ($page.url.pathname.startsWith('/care')) {
+					const id=$chatId;
+					try {
+						const fresh=await getChatById(localStorage.token,id,chatLoadController.signal);
+						if ($chatId===id && fresh?.chat?.history) {
+							chat=fresh; history=structuredClone(fresh.chat.history);
+							serverContextUsage=fresh.context_usage ?? null;
+							// Refresh the shared transcript without touching the
+							// local compose text or unsent attachment selections.
+							taskIds=fresh.task_ids?.length ? fresh.task_ids : null;
+						}
+					} catch { /* Reconnect/focus refresh retries without discarding drafts. */ }
+				} else await loadChat();
 				return;
 			}
 			// A reply this page has not loaded yet ended.
@@ -2337,6 +2351,11 @@
 		console.log('mounted');
 		if (!embedded && appLayout) appLayout.initNewChat = initNewChat;
 		window.addEventListener('message', onMessageHandler);
+		const refreshCareTranscript=()=>{
+			if ($page.url.pathname.startsWith('/care') && $chatId)
+				void chatEventHandler({chat_id:$chatId,data:{type:'chat:reload'}});
+		};
+		window.addEventListener('care:transcript-refresh',refreshCareTranscript);
 		$socket?.on('events', chatEventHandler);
 		$socket?.on('connect', handleSocketConnect);
 		$socket?.on('disconnect', clearTyping);
@@ -2443,6 +2462,7 @@
 				chatTitle.set('');
 
 				window.removeEventListener('message', onMessageHandler);
+				window.removeEventListener('care:transcript-refresh',refreshCareTranscript);
 				$socket?.off('events', chatEventHandler);
 				$socket?.off('connect', handleSocketConnect);
 				$socket?.off('disconnect', clearTyping);
@@ -3817,7 +3837,7 @@
 		!$temporaryChat &&
 		!!$chatId &&
 		!isTemporaryChatId($chatId) &&
-		(chat?.user_id ?? $user?.id) === $user?.id &&
+		((chat?.user_id ?? $user?.id) === $user?.id || (typeof window !== 'undefined' && window.location.pathname === '/care')) &&
 		!messageFiles.some((file) => file.type === 'filesystem');
 
 	// Messages the backend queued under the reply shown, listed with the browser's queue.
@@ -5901,6 +5921,7 @@
 	// chatIdProp is empty for chats started from the home page (URL set via replaceState)
 	const getDraftChatId = () => chatIdProp || $chatId || embeddedDraftKey || null;
 	const getChatInputKey = (chatId: string | null = null) => {
+		if (draftStorageScope) return 'chat-input-' + draftStorageScope + '-' + (chatId ?? 'default');
 		if (chatId) return `chat-input-${chatId}`;
 		// Use the displayed pane: selectedFolder may already point to the destination.
 		const folderId = !embedded && mainChatHref.match(/^\/folders\/([^/?#]+)/)?.[1];
@@ -6500,12 +6521,20 @@
 							: 'overflow-auto'}"
 					>
 						<div class="sr-only" aria-live="polite" aria-atomic="true">{liveStatus}</div>
-						{#if (!embedded && $settings?.landingPageMode === 'chat' && !$selectedFolder) || (!contextOnly && createMessagesList(history, history.currentId).length > 0)}
+						<slot
+							name="guidance"
+							conversationId={history.currentId}
+							responseDone={history.currentId
+								? (history.messages[history.currentId]?.done ?? true)
+								: true}
+						/>
+						{#if (!embedded && $settings?.landingPageMode === 'chat' && !$selectedFolder) || (!contextOnly && createMessagesList(history, history.currentId).length > 0) || (embedded && $$slots.history)}
 							<div
 								class=" pb-2.5 flex flex-col justify-between w-full flex-auto overflow-auto h-0 max-w-full z-10 scrollbar-hidden"
 								class:hidden={embeddedCollapsed}
 								class:px-2={embeddedInset}
 								id={messagesContainerId}
+								data-chat-messages-container
 								bind:this={messagesContainerElement}
 								on:scroll={(e) => {
 									if (!messagesContainerElement) return;
@@ -6518,6 +6547,7 @@
 								}}
 							>
 								<div class=" h-full w-full flex flex-col">
+									<slot name="history" />
 									<Messages
 										{messagesContainerId}
 										{branchPointMessageId}
@@ -6545,7 +6575,7 @@
 										{addMessages}
 										{onToolCallResolved}
 										allowDelete={!(generating || taskIds?.length)}
-										forkHandler={$temporaryChat ? null : handleForkChat}
+										forkHandler={$temporaryChat || !allowFork ? null : handleForkChat}
 										topPadding={!embedded && !fullWidthTabs}
 										bottomPadding={files.length > 0}
 										{onSelect}
@@ -6624,7 +6654,7 @@
 										{onRecordedAudio}
 										compactHandler={handleManualCompact}
 										statusHandler={handleStatusCommand}
-										forkHandler={handleForkChat}
+										forkHandler={allowFork ? handleForkChat : undefined}
 										{toolApprovalMode}
 										onToolApprovalModeChange={handleToolApprovalModeChange}
 										{generating}
@@ -6762,7 +6792,7 @@
 										{onRecordedAudio}
 										compactHandler={handleManualCompact}
 										statusHandler={handleStatusCommand}
-										forkHandler={handleForkChat}
+										forkHandler={allowFork ? handleForkChat : undefined}
 										{toolApprovalMode}
 										onToolApprovalModeChange={handleToolApprovalModeChange}
 										{generating}

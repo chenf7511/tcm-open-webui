@@ -1,0 +1,5 @@
+SYNTHETIC TEST ONLY
+Resident: E2E_A001
+Report date: 2026-11-26
+Verification code: CEDAR-742
+No real patient data.
