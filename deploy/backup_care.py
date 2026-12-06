@@ -4,10 +4,17 @@ SQLite is copied online. Immutable originals/source versions use hardlinks.
 The separately dumped vector index is rebuildable, not a cross-DB transaction.
 Diagnostics keep their own live retention. No automatic restore is provided.
 """
-import argparse,json,os,re,shutil,sqlite3,subprocess,time
+import argparse,hashlib,json,os,re,shutil,sqlite3,subprocess,time
 from contextlib import closing
 from pathlib import Path,PurePosixPath
 ROOT=Path('/root/customer-care-preview')
+
+
+def checksum(path):
+    result=hashlib.sha256()
+    with path.open('rb') as file:
+        while chunk:=file.read(1024*1024):result.update(chunk)
+    return result.hexdigest()
 
 
 def immutable_tree(source,target):
@@ -81,8 +88,17 @@ def backup(root,*,dump_vector=True,retention=14):
             if re.fullmatch(r'\d{8}T\d{6}Z',batch.name) and batch.is_dir() and not batch.is_symlink():
                 manifest=json.loads((batch/'manifest.json').read_text())
                 assert manifest['status']=='verified','Unverified source batch'
-                counts['source-archives/'+batch.name]=immutable_tree(batch,stage/'source-archives'/batch.name)
-                assert counts['source-archives/'+batch.name]==manifest['unique_blobs']+2,'Source package file inventory is incomplete'
+                if manifest.get('storage_format')=='zip64-deflate-v1':
+                    target=stage/'source-archives'/batch.name;target.mkdir(parents=True,mode=0o700)
+                    for name in ('manifest.json','inventory.sqlite','blobs.zip'):
+                        assert (batch/name).is_file() and not (batch/name).is_symlink(),'Missing packed original'
+                        os.link(batch/name,target/name)
+                    assert checksum(target/'blobs.zip')==manifest['blobs_zip_sha256'],'Packed source checksum mismatch'
+                    assert checksum(target/'inventory.sqlite')==manifest['inventory_sha256'],'Packed source inventory mismatch'
+                    counts['source-archives/'+batch.name]=3
+                else:
+                    counts['source-archives/'+batch.name]=immutable_tree(batch,stage/'source-archives'/batch.name)
+                    assert counts['source-archives/'+batch.name]==manifest['unique_blobs']+2,'Source package file inventory is incomplete'
     for name in ('env','native-phone.env','release.json','source-preservation-report.json'):
         if (root/name).is_file():shutil.copyfile(root/name,stage/name);(stage/name).chmod(0o600)
     if dump_vector:
