@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from open_webui.utils.care_queue_scope import CareQueueExecution, execution_scope,bound_request_id
-from open_webui.utils.care_stream_checkpoint import queued_checkpoint,incomplete,interrupted_reply_patch
+from open_webui.utils.care_stream_checkpoint import queued_checkpoint,incomplete,interrupted_reply_patch,StreamCheckpoint
 
 
 class StreamCheckpointTest(unittest.IsolatedAsyncioTestCase):
@@ -69,6 +69,53 @@ class StreamCheckpointTest(unittest.IsolatedAsyncioTestCase):
             now[0]=.5;self.assertFalse(await checkpoint.maybe(output))
             now[0]=1.1;self.assertTrue(await checkpoint.maybe(output))
             self.assertEqual(output,original);self.assertEqual(write.await_count,2)
+
+    async def test_tool_reasoning_and_empty_text_do_not_consume_checkpoint_interval(self):
+        write=AsyncMock(return_value=True);clock=unittest.mock.Mock(return_value=0)
+        checkpoint=StreamCheckpoint(write,clock)
+        for output in ([],[{'type':'function_call','arguments':'secret'}],
+                [{'type':'reasoning','content':[{'type':'output_text','text':'reasoning'}]}],
+                self.output(''),[None,{'type':'message','content':[None,{'type':'input_text','text':'input'}]}]):
+            self.assertFalse(await checkpoint.maybe(output))
+        clock.assert_not_called();write.assert_not_awaited()
+        self.assertTrue(await checkpoint.maybe(self.output()))
+
+    async def test_exception_is_body_free_and_retries_at_exact_interval(self):
+        now=[0.0];write=AsyncMock(side_effect=[OSError('private-storage-detail'),True])
+        checkpoint=StreamCheckpoint(write,lambda:now[0]);output=self.output('private-patient-body')
+        with self.assertLogs('open_webui.utils.care_stream_checkpoint',level='ERROR') as logs:
+            self.assertFalse(await checkpoint.maybe(output))
+        self.assertIsNone(checkpoint.saved)
+        self.assertIn('OSError',' '.join(logs.output))
+        self.assertNotIn('private-storage-detail',' '.join(logs.output))
+        self.assertNotIn('private-patient-body',' '.join(logs.output))
+        now[0]=.999;self.assertFalse(await checkpoint.maybe(output))
+        now[0]=1;self.assertTrue(await checkpoint.maybe(output))
+        self.assertEqual(write.await_count,2)
+
+    async def test_cancellation_is_not_swallowed_or_recorded_as_saved(self):
+        checkpoint=StreamCheckpoint(AsyncMock(side_effect=asyncio.CancelledError),lambda:0)
+        with self.assertRaises(asyncio.CancelledError):await checkpoint.maybe(self.output())
+        self.assertIsNone(checkpoint.saved)
+
+    def test_incomplete_classification_retains_each_protocol_signal(self):
+        for message in ({'done':False},{'done':True,'error':{'content':'stopped'}},
+                {'done':True,'meta':{'care_generation':{'status':'interrupted'}}},
+                *({'done':True,'output':[None,{'type':'message','status':status}]} for status in
+                    ('in_progress','incomplete','failed','cancelled'))):
+            with self.subTest(message=message):self.assertTrue(incomplete(message))
+        for message in ({},{'done':True},{'done':True,'output':[{'type':'message','status':'completed'}]},
+                {'done':True,'output':[{'type':'function_call','status':'in_progress'}]}):
+            with self.subTest(message=message):self.assertFalse(incomplete(message))
+
+    def test_recovery_keeps_existing_error_and_detaches_nested_metadata(self):
+        source={'done':False,'error':{'content':'original provider error'},
+            'meta':{'existing':{'nested':['original']},'care_generation':{'status':'old'}}}
+        result=interrupted_reply_patch(source,'request',[])
+        self.assertEqual(result['error'],source['error']);self.assertEqual(result['content'],'')
+        self.assertEqual(result['meta']['care_generation'],{'status':'interrupted','queue_request_id':'request'})
+        result['meta']['existing']['nested'].append('new')
+        self.assertEqual(source['meta']['existing']['nested'],['original'])
 
 
 if __name__=='__main__':unittest.main()

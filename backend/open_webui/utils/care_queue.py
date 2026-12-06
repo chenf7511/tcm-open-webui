@@ -23,6 +23,12 @@ PROCESS_ID=str(uuid4())
 TERMINAL={'completed','failed','cancelled'}
 
 
+def native_payload(payload):
+    """Client input cannot create durable server-only recovery instructions."""
+    return {key:copy.deepcopy(value) for key,value in payload.items()
+        if key not in ('_usage_recovery_pending','_usage_recovery_actor')}
+
+
 def job_card(row):
     message=(row.payload or {}).get('user_message') or {}
     return {'id':row.id,'sequence':row.sequence,'resident_id':row.resident_id,'hospital_id':row.hospital_id,
@@ -208,7 +214,7 @@ async def enqueue_native(request,payload,user):
         identifier=str(UUID(message['id']))
     except (ValueError,TypeError,AttributeError):
         raise HTTPException(422,'请求编号无效')
-    values=copy.deepcopy(payload)
+    values=native_payload(payload)
     values['queue']=False
     # Hospital knowledge is shared and versioned separately from personal memory.
     values['features'] = {**(values.get('features') or {}), 'memory': False}
@@ -487,10 +493,22 @@ async def execute(app,job):
             await sio.emit('events',{'chat_id':chat_id,'data':{'type':'chat:reload'}},room='chat:'+chat_id)
 
 
+async def reconcile_pending_usage():
+    """A bounded sidecar batch must not delay generation lanes or heartbeats."""
+    try:
+        async with get_async_db() as db:
+            pending=(await db.scalars(select(CareChatRequest.id).where(
+                CareChatRequest.status=='failed',CareChatRequest.payload['_usage_recovery_pending'].as_boolean()==True).limit(20))).all()
+        for request_id in pending:
+            await reconcile_recovered_usage(request_id)
+    except Exception as error:
+        log.error('Care usage recovery batch deferred error_type=%s',type(error).__name__)
+
+
 async def worker_loop(app):
     """Database lanes coordinate workers; no automatic reclaim of uncertain running calls."""
     from open_webui.tasks import create_task
-    active={};last_usage_recovery=0
+    active={};last_usage_recovery=0;usage_recovery=None
     while True:
         try:
             active={key:task for key,task in active.items() if not task.done()}
@@ -508,13 +526,9 @@ async def worker_loop(app):
                     await db.commit()
             from open_webui.utils.care_outbox import deliver_events
             await deliver_events()
-            if time.monotonic()-last_usage_recovery>=5:
+            if time.monotonic()-last_usage_recovery>=5 and (usage_recovery is None or usage_recovery.done()):
                 last_usage_recovery=time.monotonic()
-                async with get_async_db() as db:
-                    pending=(await db.scalars(select(CareChatRequest.id).where(
-                        CareChatRequest.status=='failed',CareChatRequest.payload['_usage_recovery_pending'].as_boolean()==True).limit(20))).all()
-                for request_id in pending:
-                    await reconcile_recovered_usage(request_id)
+                usage_recovery=asyncio.create_task(reconcile_pending_usage())
             if len(active)<4:
                 async with get_async_db() as db:
                     from sqlalchemy import or_, and_
@@ -535,6 +549,9 @@ async def worker_loop(app):
                         active[job['id']]=task
             await asyncio.sleep(.5)
         except asyncio.CancelledError:
+            if usage_recovery is not None:
+                usage_recovery.cancel()
+                await asyncio.gather(usage_recovery,return_exceptions=True)
             for task in active.values():
                 task.cancel()
             await asyncio.gather(*active.values(),return_exceptions=True)

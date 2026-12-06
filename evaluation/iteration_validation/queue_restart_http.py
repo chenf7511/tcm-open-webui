@@ -113,13 +113,18 @@ def main():
                 'parent_id': parent, 'id': rid, 'user_message': {'id': uid, 'parentId': parent, 'role': 'user',
                     'content': marker, 'files': [], 'timestamp': int(time.time())},
                 'messages': [{'role': 'user', 'content': marker}], 'features': {'native_tools': True, 'memory': False},
-                'params': {'max_tokens': 1000}}
+                'params': {'max_tokens': 1000},
+                '_usage_recovery_pending': True, '_usage_recovery_actor': 'forged-client-actor'}
             accepted = client.post('/api/chat/completions', headers=headers[role], json=payload).raise_for_status()
             require(accepted.status_code == 202, 'native_queue_not_used')
             return {'request_id': accepted.json()['request_id'], 'reply_id': rid, 'user_id': uid}
 
         try:
             first = submit('SYNTH_WEB_PARTIAL_HOLD_12', 'doctor'); result['first'] = first
+            with sqlite3.connect('file:'+str(ROOT/'data/webui.db')+'?mode=ro',uri=True) as db:
+                saved=json.loads(db.execute('select payload from care_chat_request where id=?',(first['request_id'],)).fetchone()[0])
+            require(not {'_usage_recovery_pending','_usage_recovery_actor'} & saved.keys(),'client_created_server_recovery_marker')
+            result['checks']['client_cannot_create_server_recovery_marker']=True
             phase('first_submitted_once')
             for _ in range(45):
                 partial = durable_message(first['reply_id'])
