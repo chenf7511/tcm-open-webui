@@ -2,8 +2,11 @@ ARG CARE_BASE_IMAGE
 FROM ${CARE_BASE_IMAGE}
 USER root
 COPY backend/requirements-care-sms.lock /tmp/requirements-care-sms.txt
+COPY test/care_sms_runtime_smoke.py /opt/care-sms-runtime-smoke.py
+COPY backend/open_webui/utils/care_sms_worker.py backend/open_webui/utils/care_phone_provider.py backend/open_webui/utils/calendar.py /opt/care-sms-smoke/
 RUN python -m venv /opt/care-sms \
     && /opt/care-sms/bin/pip install --no-cache-dir -r /tmp/requirements-care-sms.txt \
     && /opt/care-sms/bin/pip check \
+    && /opt/care-sms/bin/python /opt/care-sms-runtime-smoke.py \
     && /opt/care-sms/bin/pip freeze > /opt/care-sms/installed.txt
 ENV CARE_SMS_PYTHON=/opt/care-sms/bin/python
