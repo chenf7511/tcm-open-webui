@@ -19,6 +19,54 @@ usage=importlib.util.module_from_spec(spec);spec.loader.exec_module(usage)
 
 
 class UsageTest(unittest.IsolatedAsyncioTestCase):
+    def queued_call(self,request='queue-a',reserve=12345):
+        return self.store.start({'hospital_id':'hospital-a','resident_id':'synthetic-person','chat_id':'chat-a',
+            'actor_id':'doctor','queue_request_id':request},provider='dashscope.aliyuncs.com',
+            model='deepseek-v4.1-flash-1017',started_at=self.start,reserve_nano=reserve)
+
+    def test_explicit_recovery_closes_only_exact_queue_scope_without_fabricating_usage(self):
+        selected=self.queued_call();other=self.queued_call('queue-b');raw=self.begin()
+        stopped=self.store.interrupt_queue('queue-a','synthetic-person','chat-a','operator')
+        self.assertEqual(stopped,[selected])
+        rows={row['id']:row for row in self.snapshot()['calls']}
+        row=rows[selected]
+        self.assertIsNotNone(row['ended_at']);self.assertEqual(row['status'],'interrupted')
+        self.assertEqual(row['coverage'],'not_reported');self.assertIsNone(row['estimated_nano_cny'])
+        self.assertEqual(row['reserved_nano_cny'],12345);self.assertEqual(row['usage'],{})
+        self.assertIsNone(rows[other]['ended_at']);self.assertIsNone(rows[raw]['ended_at'])
+        self.assertEqual(self.store.interrupt_queue('queue-a','synthetic-person','chat-a','operator'),[])
+        with self.store.db() as db:
+            self.assertEqual(db.execute("select count(*) from events where action='usage_execution_recovery'").fetchone()[0],1)
+
+    def test_recovery_cannot_overwrite_known_receipt_or_cross_archive(self):
+        selected=self.queued_call();self.store.finish(selected,usage={'prompt_tokens':100,'completion_tokens':20})
+        before=self.snapshot()['calls'][0]
+        self.assertEqual(self.store.interrupt_queue('queue-a','wrong','chat-a','operator'),[])
+        self.assertEqual(self.store.interrupt_queue('queue-a','synthetic-person','wrong','operator'),[])
+        self.assertEqual(self.store.interrupt_queue('queue-a','synthetic-person','chat-a','operator'),[])
+        self.assertEqual(self.snapshot()['calls'][0],before)
+
+    def test_authentic_late_receipt_can_resolve_unknown_cost_once_without_claiming_completed_execution(self):
+        selected=self.queued_call();self.store.interrupt_queue('queue-a','synthetic-person','chat-a','operator')
+        stopped=self.snapshot()['calls'][0]
+        self.store.finish(selected,usage={'prompt_tokens':100,'completion_tokens':20},status='completed')
+        actual=self.snapshot()['calls'][0]
+        self.assertEqual(actual['status'],'interrupted');self.assertEqual(actual['ended_at'],stopped['ended_at'])
+        self.assertEqual(actual['coverage'],'reported');self.assertIsNotNone(actual['estimated_nano_cny'])
+        self.assertEqual(actual['usage']['input_tokens'],100)
+        self.store.finish(selected,usage={'prompt_tokens':99999,'completion_tokens':99999})
+        self.assertEqual(self.snapshot()['calls'][0],actual)
+
+    def test_queue_binding_is_redacted_and_not_reintroduced(self):
+        identifier=self.queued_call()
+        self.store.redact_resident('synthetic-person')
+        next_id=self.queued_call('queue-after-redaction')
+        rows={row['id']:row for row in self.snapshot()['calls']}
+        for call_id in (identifier,next_id):
+            self.assertIsNone(rows[call_id]['resident_id'])
+            self.assertIsNone(rows[call_id]['chat_id'])
+            self.assertIsNone(rows[call_id]['queue_request_id'])
+
     def setUp(self):
         self.folder=tempfile.TemporaryDirectory();self.path=Path(self.folder.name)/'usage.sqlite'
         self.store=usage.UsageStore(self.path)

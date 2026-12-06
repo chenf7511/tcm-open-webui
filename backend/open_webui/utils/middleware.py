@@ -4856,6 +4856,15 @@ async def streaming_chat_response_handler(response, ctx):
             stream_size = 0
             snapshot_size = 0
 
+            async def persist_care_unfinished_output(snapshot):
+                if not save_to_chat:
+                    return False
+                return await Chats.upsert_message_to_chat_by_id_and_message_id(
+                    metadata['chat_id'], metadata['message_id'], {'done': False, 'output': snapshot}, touch=False)
+
+            from open_webui.utils.care_stream_checkpoint import queued_checkpoint
+            care_checkpoint = queued_checkpoint(chat_id, persist_care_unfinished_output)
+
             async def save_current_response_stream():
                 nonlocal stream_size, snapshot_size
                 stream_size = snapshot_size = await save_response_stream(
@@ -5808,6 +5817,7 @@ async def streaming_chat_response_handler(response, ctx):
                         finally:
                             if not stream_size or not request.app.state.redis:
                                 await save_current_response_stream()
+                            await care_checkpoint.maybe(full_output())
                     await flush_pending_delta_data()
 
                     if output:
