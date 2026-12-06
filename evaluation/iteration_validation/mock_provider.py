@@ -30,6 +30,11 @@ def main():
             if self.path.endswith('/embeddings'):
                 texts=value.get('input',[]);texts=[texts] if isinstance(texts,str) else texts
                 return self.reply({'object':'list','data':[{'index':i,'embedding':[0.1]*8,'object':'embedding'} for i,_ in enumerate(texts)],'usage':{'prompt_tokens':17,'total_tokens':17}})
+            # Explicit, fictional browser-queue fixture only. This process never
+            # accepts live model IDs and is not part of the production image.
+            if any(isinstance(m.get('content'),str) and 'SYNTH_WEB_QUEUE_HOLD_4' in m['content']
+                   for m in value.get('messages',[]) if m.get('role')=='user'):
+                time.sleep(4)
             counters={'prompt_tokens':101,'completion_tokens':19,'total_tokens':120,
                 'prompt_tokens_details':{'cached_tokens':50},'completion_tokens_details':{'reasoning_tokens':7}}
             text='已记录本次合成资料。请继续提供本次变化；本回复仅用于工程验证。'

@@ -13,7 +13,7 @@ let sends = 0,
 	verifies = 0,
 	failSend = false,
 	failVerify = true;
-await page.route('**/api/v1/care-legacy-auth/code', async (route) => {
+await page.route('**/api/v1/care-phone-auth/code', async (route) => {
 	assert.deepEqual(route.request().postDataJSON(), { mobile: '18800000000' });
 	sends++;
 	await route.fulfill({
@@ -23,7 +23,7 @@ await page.route('**/api/v1/care-legacy-auth/code', async (route) => {
 			: { masked_mobile: '188****0000', delivery: 'simulated' }
 	});
 });
-await page.route('**/api/v1/care-legacy-auth/verify', async (route) => {
+await page.route('**/api/v1/care-phone-auth/continue', async (route) => {
 	assert.deepEqual(route.request().postDataJSON(), { mobile: '18800000000', code: '123456' });
 	verifies++;
 	await route.fulfill({

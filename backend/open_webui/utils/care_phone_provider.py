@@ -206,7 +206,7 @@ class IsolatedAliyunProvider(PhoneVerificationProvider):
         started=time.monotonic();log=logging.getLogger(__name__)
         environment={key:value for key,value in os.environ.items() if key.startswith('ALIYUN_SMS_') or key in ('PATH','LANG','SSL_CERT_FILE','SSL_CERT_DIR')}
         try:
-            process = await asyncio.create_subprocess_exec(executable, worker, env=environment,
+            process = await asyncio.create_subprocess_exec(executable, '-I', worker, env=environment,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         except OSError:
             raise PhoneVerificationError('SMS runtime unavailable') from None

@@ -1,8 +1,26 @@
 """Fixed SDK subprocess protocol. Never prints requests or exception contents."""
-import asyncio
-import json
 import sys
-from care_phone_provider import AliyunPhoneVerificationProvider,exception_metadata
+import os
+
+# A script's directory is normally sys.path[0]. This application also has a
+# calendar.py, which must never shadow the stdlib calendar used by the SMS SDK.
+worker_directory = os.path.dirname(os.path.realpath(__file__))
+sys.path[:] = [entry for entry in sys.path
+    if os.path.realpath(entry or os.getcwd()) != worker_directory]
+
+import asyncio
+import importlib.util
+import json
+
+# Load only this fixed sibling; do not put the application's utility directory
+# back on sys.path or import the main application's dependency environment.
+spec = importlib.util.spec_from_file_location('care_phone_provider',
+    os.path.join(worker_directory, 'care_phone_provider.py'))
+provider_module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = provider_module
+spec.loader.exec_module(provider_module)
+AliyunPhoneVerificationProvider = provider_module.AliyunPhoneVerificationProvider
+exception_metadata = provider_module.exception_metadata
 
 
 async def main():

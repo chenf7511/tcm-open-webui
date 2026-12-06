@@ -109,6 +109,8 @@ See the [troubleshooting guide](https://docs.openwebui.com/troubleshooting/) for
 
 ### Documentation
 
+For the 2026.12.06.3 original and adopted plan views, see the [reading instructions](docs/ops/care-hospital-platform-20261204.md#方案正文追溯) and [acceptance record](docs/testing/care-original-plan-view-20261206.md). The frontend change awaits production activation; the included [SMS worker isolation fix](docs/testing/care-sms-worker-20261206.md) was deployed separately. Reading an original plan establishes neither adoption nor execution, and these engineering checks do not validate clinical safety.
+
 For the 2026.12.06.2 expert connection compatibility fix, see the [rollout evidence and reconnection instructions](docs/testing/care-expert-oauth-compat-20261206.md). Reauthorization and tool refresh in the expert's own ChatGPT account remain pending that person's verification.
 
 For care archive creation, see the [name-only entry and same-name verification instructions](docs/ops/care-hospital-platform-20261204.md) and [verification record](docs/testing/care-auto-archive-number-20261204.md). Existing institution numbers are optional; an automatically assigned archive number does not establish a person's identity.

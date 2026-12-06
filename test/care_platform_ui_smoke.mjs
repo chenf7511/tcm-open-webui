@@ -39,7 +39,9 @@ try {
 	assert.equal(await page.getByRole('dialog', { name: /Open WebUI/ }).count(), 0, 'Upstream popup must not cover the care workspace');
 	await page.screenshot({ path: output + '/desktop-overview.png', fullPage: true });
 	await page.getByRole('button', { name: '账号审核与权限', exact: true }).click();
-	await page.getByRole('textbox', { name: '搜索账号' }).fill(fixture.email);
+	// Phone identity is the public account model; the internal email is hidden.
+	await page.getByRole('textbox', { name: '搜索账号' }).fill(session.name);
+	await page.getByRole('button', { name: '编辑权限', exact: true }).waitFor();
 	assert.equal(await page.getByRole('button', { name: '编辑权限', exact: true }).count(), 1);
 	await page.getByRole('button', { name: '编辑权限', exact: true }).click();
 	await page.getByRole('dialog').waitFor();

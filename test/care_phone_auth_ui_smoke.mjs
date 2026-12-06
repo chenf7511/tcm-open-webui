@@ -18,13 +18,13 @@ let mode = 'hold',
 	releaseConfig;
 let configStarted;
 const firstConfig = new Promise((resolve) => (configStarted = resolve));
-await page.route('**/api/v1/care-legacy-auth/config', async (route) => {
+await page.route('**/api/v1/care-phone-auth/config', async (route) => {
 	if (mode === 'hold') {
 		configStarted();
 		await new Promise((resolve) => (releaseConfig = resolve));
 		return route.fulfill({ status: 503, json: { detail: 'Synthetic unavailable' } });
 	}
-	return route.fulfill({ json: { enabled: mode !== 'disabled' } });
+	return route.fulfill({ json: { enabled: mode !== 'disabled', mode: 'native' } });
 });
 let verifyCount = 0;
 try {
@@ -38,7 +38,17 @@ try {
 	await page.goto(origin + '/auth?redirect=' + encodeURIComponent(destination), {
 		waitUntil: 'commit'
 	});
-	await firstConfig;
+	let configTimer;
+	try {
+		await Promise.race([
+			firstConfig,
+			new Promise((_, reject) => {
+				configTimer = setTimeout(() => reject(new Error('Native phone config was not requested')), 15000);
+			})
+		]);
+	} finally {
+		clearTimeout(configTimer);
+	}
 	assert.equal(
 		await page.locator('input[type=email],input[type=password]').count(),
 		0,
@@ -68,10 +78,10 @@ try {
 	await page.goto(origin + '/auth?form=signin&redirect=' + encodeURIComponent(destination));
 	await page.getByLabel('手机号', { exact: true }).waitFor();
 	assert.equal(await page.locator('input[type=email],input[type=password]').count(), 0);
-	await page.route('**/api/v1/care-legacy-auth/code', (route) =>
+	await page.route('**/api/v1/care-phone-auth/code', (route) =>
 		route.fulfill({ json: { masked_mobile: '188****0000', delivery: 'simulated' } })
 	);
-	await page.route('**/api/v1/care-legacy-auth/verify', (route) => {
+	await page.route('**/api/v1/care-phone-auth/continue', (route) => {
 		assert.deepEqual(route.request().postDataJSON(), { mobile: '18800000000', code: '123456' });
 		verifyCount++;
 		return route.fulfill({ json: session });
