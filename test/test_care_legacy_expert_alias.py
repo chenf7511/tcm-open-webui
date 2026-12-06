@@ -31,5 +31,15 @@ class LegacyAliasTest(unittest.TestCase):
         self.assertEqual(subject.candidate(new),new)
         with self.assertRaises(AssertionError):subject.candidate(old.replace('        handle {','        route {'))
 
+    def test_formatted_tabs_keep_wechat_and_catchall_and_repeat_safely(self):
+        subject=load('route_legacy_expert')
+        before='api.ican.vip {\n\t@wechat path /verification.txt\n\thandle @wechat {\n\t\tfile_server\n\t}\n\thandle {\n\t\treverse_proxy 127.0.0.1:8000\n\t}\n\tencode gzip\n}\ncare.ican.vip {\n\treverse_proxy 127.0.0.1:28184\n}\n'
+        after=subject.candidate(before)
+        start=after.index('\t# Stable expert connection;')
+        end=after.index('\thandle {',start)
+        self.assertEqual(after[:start]+after[end:],before)
+        self.assertEqual(subject.candidate(after),after)
+        with self.assertRaises(AssertionError):subject.candidate(after.replace('reverse_proxy 127.0.0.1:28184','reverse_proxy 127.0.0.1:8888',1))
+
 
 if __name__=='__main__':unittest.main()

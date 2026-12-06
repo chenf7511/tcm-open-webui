@@ -1,5 +1,5 @@
 """Keep the original MCP URL while routing only expert paths to new care."""
-import argparse,hashlib,json,os,subprocess,time
+import argparse,hashlib,json,os,re,stat,subprocess,time
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -16,10 +16,15 @@ def candidate(text):
     start=text.index('api.ican.vip {');end=text.index('\n}',start)
     site=text[start:end]
     if '@qiyuan_expert ' in site:
-        assert BLOCK.strip() in site
+        expected='\n'.join(line.strip() for line in BLOCK.strip().splitlines())
+        assert expected in '\n'.join(line.strip() for line in site.splitlines())
         return text
-    assert site.count('        handle {')==1,'Reinspect changed API site'
-    site=site.replace('        handle {',BLOCK+'        handle {',1)
+    handles=list(re.finditer(r'(?m)^([ \t]+)handle \{[ \t]*$',site))
+    assert len(handles)==1,'Reinspect changed API site'
+    handle=handles[0]
+    indentation=handle.group(1)
+    block='\n'.join(indentation+line[8:] if line.startswith('        ') else line for line in BLOCK.splitlines())+'\n'
+    site=site[:handle.start()]+block+site[handle.start():]
     return text[:start]+site+text[end:]
 
 
@@ -32,10 +37,15 @@ def main():
     assert (ROOT/'migration/expert-public-client-import.json').is_file()
     with open('/run/lock/caddy-config.lock','a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        path=Path('/etc/caddy/Caddyfile');prior=path.read_text();updated=candidate(prior)
+        path=Path('/etc/caddy/Caddyfile');original_stat=path.stat();prior=path.read_text();updated=candidate(prior)
         if updated==prior:
             print(json.dumps({'already_routed':True}));return
         staged=path.with_name('Caddyfile.expert-candidate');staged.write_text(updated)
+        os.chown(staged,original_stat.st_uid,original_stat.st_gid)
+        staged.chmod(stat.S_IMODE(original_stat.st_mode))
+        service_user=subprocess.check_output(['systemctl','show','--property=User','--value','caddy.service'],text=True).strip()
+        assert service_user,'Reinspect Caddy service identity'
+        subprocess.run(['runuser','-u',service_user,'--','test','-r',str(staged)],check=True)
         subprocess.run(['/usr/bin/caddy','validate','--config',str(staged),'--adapter','caddyfile'],check=True,stdout=subprocess.DEVNULL)
         backup=ROOT/'backups'/('Caddyfile-before-expert-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime()))
         backup.write_text(prior);backup.chmod(0o600)
