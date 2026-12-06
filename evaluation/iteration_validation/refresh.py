@@ -1,6 +1,7 @@
 """Refresh only the labelled fictional QA container after its queue drains."""
 import argparse
 import json
+import re
 import sqlite3
 import subprocess
 import sys
@@ -14,7 +15,9 @@ def inspect(name):return json.loads(subprocess.check_output(['docker','inspect',
 
 
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('--apply-synthetic-only',action='store_true',required=True);parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('--apply-synthetic-only',action='store_true',required=True)
+    parser.add_argument('--frontend-revision');parameters=parser.parse_args()
+    if parameters.frontend_revision:assert re.fullmatch('[0-9a-f]{40}',parameters.frontend_revision)
     root=ROOT;name=root.name;info=inspect(name)
     assert root.resolve()==root and info['Config']['Labels'].get('qiyuan.synthetic-only')=='true'
     with sqlite3.connect(root/'data/webui.db') as db:
@@ -23,12 +26,16 @@ def main():
     sys.path.insert(0,str(root/'source/deploy'))
     from care_frontend_unpack import extract_frontend
     release=json.loads(Path('/root/customer-care-preview/release.json').read_text())
-    target=root/'frontend'
+    target=root/('frontend-'+parameters.frontend_revision[:7] if parameters.frontend_revision else 'frontend')
     if target.is_dir() and not any(target.iterdir()):
         assert target.resolve().parent==root and not target.is_symlink();target.rmdir()
     if not target.exists():
-        shared=extract_frontend(root/'frontend-candidate.tar.gz',target,Path(release['frontend_release']))
+        archive=(Path('/root/customer-care-preview')/('care-frontend-'+parameters.frontend_revision[:7]+'.tar.gz')
+                 if parameters.frontend_revision else root/'frontend-candidate.tar.gz')
+        shared=extract_frontend(archive,target,Path(release['frontend_release']))
         print(json.dumps({'qa_frontend_shared_files':shared}),flush=True)
+    if parameters.frontend_revision:
+        assert json.loads((target/'_app/version.json').read_text())['version']==parameters.frontend_revision
     env=dict(line.split('=',1) for line in (root/'env').read_text().splitlines() if '=' in line)
     env.update(CARE_CONTEXT_MODEL_ID='deepseek-v4.1-flash-1017',CARE_CONTEXT_SOFT_INPUT_TOKENS='96000',
         CARE_CONTEXT_SOURCE_REDUCTION_TRIGGER_TOKENS='64000',CARE_CONTEXT_LONG_SOURCE_TOKENS='6000',
