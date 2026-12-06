@@ -109,7 +109,9 @@ See the [troubleshooting guide](https://docs.openwebui.com/troubleshooting/) for
 
 ### Documentation
 
-For the 2026.12.06.3 original and adopted plan views, see the [reading instructions](docs/ops/care-hospital-platform-20261204.md#方案正文追溯) and [acceptance record](docs/testing/care-original-plan-view-20261206.md). The frontend change awaits production activation; the included [SMS worker isolation fix](docs/testing/care-sms-worker-20261206.md) was deployed separately. Reading an original plan establishes neither adoption nor execution, and these engineering checks do not validate clinical safety.
+Engineering release 2026.12.07.1 preserves saved partial replies after an interrupted shared-archive generation and reconciles that request's unknown usage after explicit recovery. See the [recovery procedure and accounting limits](docs/ops/care-usage-and-expert-20261206.md#共享会话中断恢复202612071待激活) and [acceptance record with exact release artifacts](docs/testing/care-interruption-recovery-20261207.md). Production remains 2026.12.06.3 at this documentation pass; 2026.12.07.1 awaits activation. Unsaved text since the last checkpoint can still be lost, and interrupted text remains incomplete.
+
+For the 2026.12.06.3 original and adopted plan views, see the [reading instructions](docs/ops/care-hospital-platform-20261204.md#方案正文追溯) and [acceptance record](docs/testing/care-original-plan-view-20261206.md). The included [SMS worker isolation fix](docs/testing/care-sms-worker-20261206.md) was deployed separately. Reading an original plan establishes neither adoption nor execution, and these engineering checks do not validate clinical safety.
 
 For the 2026.12.06.2 expert connection compatibility fix, see the [rollout evidence and reconnection instructions](docs/testing/care-expert-oauth-compat-20261206.md). Reauthorization and tool refresh in the expert's own ChatGPT account remain pending that person's verification.
 
