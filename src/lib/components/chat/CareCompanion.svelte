@@ -39,6 +39,7 @@
 	let editedRecord = '';
 	let recordReviewed = false;
 	let editedPlan = '';
+	let showOriginalPlan = false;
 	let reviewed = false;
 	let followupAt = '';
 	let followupQuestion = '';
@@ -196,6 +197,7 @@
 
 	function openPlan(document: CareDocument | undefined | null) {
 		selectedDocument = document ?? null;
+		showOriginalPlan = false;
 		editedPlan = document?.adopted_body ?? document?.body ?? '';
 		reviewed = false;
 		followupAt = '';
@@ -210,6 +212,7 @@
 		error = '';
 		try {
 			selectedDocument = await prepareCareDocument(residentId, 'wellness', retry);
+			showOriginalPlan = false;
 			editedPlan = '';
 			await refresh();
 		} catch (value) {
@@ -493,14 +496,21 @@
 					</details>{/if}
 				<button type="button" on:click={() => generatePlan(true)}>重试本次整理</button>
 			{:else if selectedDocument}
+				{#if selectedDocument.adopted_body != null && selectedDocument.adopted_body !== selectedDocument.body}
+					<div class="actions" aria-label="方案正文版本">
+						<button type="button" aria-pressed={!showOriginalPlan} on:click={() => (showOriginalPlan = false)}>本次采用正文</button>
+						<button type="button" aria-pressed={showOriginalPlan} on:click={() => (showOriginalPlan = true)}>原始完整稿</button>
+					</div>
+					<p class="muted">{showOriginalPlan ? '以下保留原生成内容；仅供追溯，不代表其中全部内容获采用或已执行。' : '以下仅为医护当时选定的正文；原始完整稿独立保留。'}</p>
+				{/if}
 				<p class="muted">
-					{selectedDocument.adopted_at ? '已采用方案' : '待复核草稿'} · {formatDate(
+					{showOriginalPlan ? '原始生成稿' : selectedDocument.adopted_at ? '已采用方案' : '待复核草稿'} · {formatDate(
 						selectedDocument.created_at
 					)}
 				</p>
 				<div class="document prose dark:prose-invert max-w-none">
 					<Markdown
-						content={selectedDocument.adopted_body ?? selectedDocument.body}
+						content={showOriginalPlan ? selectedDocument.body : selectedDocument.adopted_body ?? selectedDocument.body}
 						allowHtml={false}
 						allowRemoteContent={false}
 						editCodeBlock={false}
