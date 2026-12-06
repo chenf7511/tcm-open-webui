@@ -152,7 +152,9 @@ async def scope_for(metadata, user, *, require_capture=True):
         ))
         if row is None or not await is_workspace_member(user.id, row.group_id):
             return None
+        from open_webui.utils.care_queue_scope import bound_request_id
         return Scope({'hospital_id': row.group_id, 'resident_id': row.id, 'chat_id': row.chat_id, 'actor_id': user.id,
+                'queue_request_id':bound_request_id(row.chat_id,row.id),
                 'message_id': metadata.get('message_id') or metadata.get('assistant_message_id'),
                 'turn_id': metadata.setdefault('care_turn_trace_id', str(uuid4())),
                 'task': metadata.get('task') or 'conversation',

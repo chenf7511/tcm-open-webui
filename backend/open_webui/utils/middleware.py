@@ -4856,6 +4856,15 @@ async def streaming_chat_response_handler(response, ctx):
             stream_size = 0
             snapshot_size = 0
 
+            async def persist_care_unfinished_output(snapshot):
+                if not save_to_chat:
+                    return False
+                return await Chats.upsert_message_to_chat_by_id_and_message_id(
+                    metadata['chat_id'], metadata['message_id'], {'done': False, 'output': snapshot}, touch=False)
+
+            from open_webui.utils.care_stream_checkpoint import queued_checkpoint
+            care_checkpoint = queued_checkpoint(chat_id, persist_care_unfinished_output)
+
             async def save_current_response_stream():
                 nonlocal stream_size, snapshot_size
                 stream_size = snapshot_size = await save_response_stream(
@@ -5808,6 +5817,7 @@ async def streaming_chat_response_handler(response, ctx):
                         finally:
                             if not stream_size or not request.app.state.redis:
                                 await save_current_response_stream()
+                            await care_checkpoint.maybe(full_output())
                     await flush_pending_delta_data()
 
                     if output:
@@ -6764,14 +6774,27 @@ async def streaming_chat_response_handler(response, ctx):
 
                     await event_emitter({'type': 'chat:tasks:cancel', 'data': {'output': cancelled_output}})
                     if save_to_chat:
+                        from open_webui.utils.care_stream_checkpoint import cancelled_reply_patch, queued_request_id
+                        cancelled_patch = {
+                            'done': True, 'output': cancelled_output,
+                            **({'usage': {**usage, 'incomplete': True}} if usage else {}),
+                        }
+                        if queued_request_id(metadata['chat_id']):
+                            try:
+                                saved_message = await Chats.get_message_by_id_and_message_id(
+                                    metadata['chat_id'], metadata['message_id'])
+                            except Exception as error:
+                                # Keep native final-output persistence if this extra read fails;
+                                # do not replace unread original metadata or provider errors.
+                                log.error('Care stopped reply metadata read failed chat=%s error_type=%s',
+                                          metadata['chat_id'], type(error).__name__)
+                            else:
+                                cancelled_patch = cancelled_reply_patch(
+                                    metadata['chat_id'], saved_message, cancelled_output, usage)
                         await Chats.upsert_message_to_chat_by_id_and_message_id(
                             metadata['chat_id'],
                             metadata['message_id'],
-                            {
-                                'done': True,
-                                'output': cancelled_output,
-                                **({'usage': {**usage, 'incomplete': True}} if usage else {}),
-                            },
+                            cancelled_patch,
                         )
                     await clear_response_stream(request.app.state.redis, response_stream_task_id)
 

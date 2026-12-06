@@ -2,6 +2,8 @@
 
 2026.12.05.2起，认证、申请审核和日常运行由新平台独立提供，当前说明见[独立平台与迁移指南](care-standalone-platform-20261205.md)，实际发布结果见[独立平台验收记录](../testing/care-standalone-platform-20261205.md)。下文“原服务负责验证身份”及旧认证桥描述为此前版本的历史运行方式，不是当前独立平台的日常依赖；医护工作台的使用说明继续适用。
 
+2026-12-07状态补充：生产已更新为2026.12.07.2；下文原方案视图“待生产激活”是当时的发布前状态。本人主动停止共享档案生成后，历史正文明确标注未完成，操作及限制见[当前停止说明](care-usage-and-expert-20261206.md#共享档案主动停止202612072已上线)和[本次验收记录](../testing/care-native-stop-20261207.md)；进程中断后的确认恢复仍见[恢复说明](care-usage-and-expert-20261206.md#共享会话中断恢复202612071已上线)。专家继续使用原正式地址 `https://api.ican.vip/expert-review/mcp`，以[原连接说明](care-usage-and-expert-20261206.md)为准；下文新域名连接示例保留为历史记录。
+
 适用产品版本：2026.12.05.1。仅用于 care.ican.vip。平台超级管理员、机构与账号管理见[平台管理说明](care-platform-administration-20261204.md)。实际运行的前后端提交、校验值和启用时间以服务器 release.json 为准；历史内容阅读修正见[内容验收记录](../testing/care-history-content-20261205.md)，卡片与阅读窗口验证见[卡片验收记录](../testing/care-history-cards-20261204.md)，原始历史投影见[历史诊断与方案验收记录](../testing/care-legacy-conversation-20261204.md)，建档验证见[自动编号与同名核对验收记录](../testing/care-auto-archive-number-20261204.md)，手机号登录验证见[登录验收记录](../testing/care-phone-login-20261204.md)，侧栏验证见[侧栏验收记录](../testing/care-sidebar-polish-20261204.md)，医院功能与迁移结果见[医院验收记录](../testing/care-hospital-platform-20261204.md)。
 
 ## 医护使用

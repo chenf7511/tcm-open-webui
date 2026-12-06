@@ -14,6 +14,13 @@ class CareQueueExecution:
 execution = ContextVar('care_queue_execution', default=None)
 
 
+def bound_request_id(chat_id,resident_id):
+    current=execution.get()
+    if isinstance(current,CareQueueExecution) and (current.chat_id,current.resident_id)==(chat_id,resident_id):
+        return current.request_id
+    return None
+
+
 @contextmanager
 def execution_scope(value):
     token=execution.set(value)

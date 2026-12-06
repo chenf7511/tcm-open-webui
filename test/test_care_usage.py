@@ -19,6 +19,144 @@ usage=importlib.util.module_from_spec(spec);spec.loader.exec_module(usage)
 
 
 class UsageTest(unittest.IsolatedAsyncioTestCase):
+    def queued_call(self,request='queue-a',reserve=12345):
+        return self.store.start({'hospital_id':'hospital-a','resident_id':'synthetic-person','chat_id':'chat-a',
+            'actor_id':'doctor','queue_request_id':request},provider='dashscope.aliyuncs.com',
+            model='deepseek-v4.1-flash-1017',started_at=self.start,reserve_nano=reserve)
+
+    def test_explicit_recovery_closes_only_exact_queue_scope_without_fabricating_usage(self):
+        selected=self.queued_call();other=self.queued_call('queue-b');raw=self.begin()
+        stopped=self.store.interrupt_queue('queue-a','synthetic-person','chat-a','operator')
+        self.assertEqual(stopped,[selected])
+        rows={row['id']:row for row in self.snapshot()['calls']}
+        row=rows[selected]
+        self.assertIsNotNone(row['ended_at']);self.assertEqual(row['status'],'interrupted')
+        self.assertEqual(row['coverage'],'not_reported');self.assertIsNone(row['estimated_nano_cny'])
+        self.assertEqual(row['reserved_nano_cny'],12345);self.assertEqual(row['usage'],{})
+        self.assertIsNone(rows[other]['ended_at']);self.assertIsNone(rows[raw]['ended_at'])
+        self.assertEqual(self.store.interrupt_queue('queue-a','synthetic-person','chat-a','operator'),[])
+        with self.store.db() as db:
+            self.assertEqual(db.execute("select count(*) from events where action='usage_execution_recovery'").fetchone()[0],1)
+
+    def test_recovery_cannot_overwrite_known_receipt_or_cross_archive(self):
+        selected=self.queued_call();self.store.finish(selected,usage={'prompt_tokens':100,'completion_tokens':20})
+        before=self.snapshot()['calls'][0]
+        self.assertEqual(self.store.interrupt_queue('queue-a','wrong','chat-a','operator'),[])
+        self.assertEqual(self.store.interrupt_queue('queue-a','synthetic-person','wrong','operator'),[])
+        self.assertEqual(self.store.interrupt_queue('queue-a','synthetic-person','chat-a','operator'),[])
+        self.assertEqual(self.snapshot()['calls'][0],before)
+
+    def test_authentic_late_receipt_can_resolve_unknown_cost_once_without_claiming_completed_execution(self):
+        selected=self.queued_call();self.store.interrupt_queue('queue-a','synthetic-person','chat-a','operator')
+        stopped=self.snapshot()['calls'][0]
+        self.store.finish(selected,usage={'prompt_tokens':100,'completion_tokens':20},status='completed')
+        actual=self.snapshot()['calls'][0]
+        self.assertEqual(actual['status'],'interrupted');self.assertEqual(actual['ended_at'],stopped['ended_at'])
+        self.assertEqual(actual['coverage'],'reported');self.assertIsNotNone(actual['estimated_nano_cny'])
+        self.assertEqual(actual['usage']['input_tokens'],100)
+        self.store.finish(selected,usage={'prompt_tokens':99999,'completion_tokens':99999})
+        self.assertEqual(self.snapshot()['calls'][0],actual)
+
+    def test_queue_binding_is_redacted_and_not_reintroduced(self):
+        identifier=self.queued_call()
+        self.store.redact_resident('synthetic-person')
+        next_id=self.queued_call('queue-after-redaction')
+        rows={row['id']:row for row in self.snapshot()['calls']}
+        for call_id in (identifier,next_id):
+            self.assertIsNone(rows[call_id]['resident_id'])
+            self.assertIsNone(rows[call_id]['chat_id'])
+            self.assertIsNone(rows[call_id]['queue_request_id'])
+
+    def test_recovery_rejects_missing_or_nonstring_scope_without_mutation(self):
+        self.queued_call();before=self.snapshot()
+        for index in range(4):
+            for invalid in ('',None,0,False,{},[]):
+                values=['queue-a','synthetic-person','chat-a','operator'];values[index]=invalid
+                with self.subTest(index=index,value=invalid):
+                    with self.assertRaises(ValueError):self.store.interrupt_queue(*values)
+        self.assertEqual(self.snapshot(),before)
+
+    def test_recovery_covers_all_attempts_but_never_crosses_resident_or_chat(self):
+        expected={self.queued_call(),self.queued_call()};others=[]
+        for resident,chat in (('other','chat-a'),('synthetic-person','other')):
+            others.append(self.store.start({'resident_id':resident,'chat_id':chat,'queue_request_id':'queue-a'},
+                provider='test.invalid',model='test',started_at=self.start))
+        self.assertEqual(set(self.store.interrupt_queue('queue-a','synthetic-person','chat-a','operator')),expected)
+        rows={row['id']:row for row in self.snapshot()['calls']}
+        self.assertTrue(all(rows[identifier]['ended_at'] is None for identifier in others))
+        with self.store.db() as db:
+            event=dict(db.execute("select * from events where action='usage_execution_recovery'").fetchone())
+        self.assertEqual(event['actor_id'],'operator');self.assertEqual(event['target'],'queue-a')
+        self.assertEqual(set(json.loads(event['details'])['calls']),expected)
+
+    def test_late_missing_partial_or_invalid_receipt_cannot_replace_unknown_recovery(self):
+        identifier=self.queued_call();self.store.interrupt_queue('queue-a','synthetic-person','chat-a','operator')
+        before=self.snapshot()['calls'][0]
+        for raw in (None,{}, {'total_tokens':8},{'prompt_tokens':True,'completion_tokens':3}):
+            self.store.finish(identifier,usage=raw,status='completed',error_type='new-error')
+            self.assertEqual(self.snapshot()['calls'][0],before)
+        self.store.finish(identifier,usage={'prompt_tokens':3,'completion_tokens':2})
+        self.assertEqual(self.snapshot()['calls'][0]['usage']['total_tokens'],5)
+
+    def test_late_zero_receipt_is_authentic_usage_and_sanitizes_provider_identifier(self):
+        identifier=self.queued_call();self.store.interrupt_queue('queue-a','synthetic-person','chat-a','operator')
+        before=self.snapshot()['calls'][0]
+        self.store.finish(identifier,usage={'input_tokens':0,'output_tokens':0},http_status=200,
+            provider_request_id='private header\nbody',status='completed',error_type='overwrite')
+        row=self.snapshot()['calls'][0]
+        self.assertEqual(row['estimated_nano_cny'],0);self.assertEqual(row['coverage'],'reported')
+        self.assertEqual(row['provider_request_id'],'');self.assertEqual(row['http_status'],200)
+        self.assertEqual(row['ended_at'],before['ended_at']);self.assertEqual(row['error_type'],before['error_type'])
+        self.assertEqual(row['status'],'interrupted');self.assertEqual(row['reserved_nano_cny'],12345)
+
+    def test_late_unpriced_receipt_remains_unpriced_and_cannot_be_rewritten(self):
+        identifier=self.store.start({'actor_id':'doctor','resident_id':'synthetic-person','chat_id':'chat-a',
+            'queue_request_id':'queue-a'},provider='unpriced.invalid',model='unknown',started_at=self.start)
+        self.store.interrupt_queue('queue-a','synthetic-person','chat-a','operator')
+        self.store.finish(identifier,usage={'prompt_tokens':3,'completion_tokens':2},provider_request_id='valid-123:ok')
+        row=self.snapshot()['calls'][0]
+        self.assertIsNone(row['estimated_nano_cny']);self.assertEqual(row['cost_basis'],'missing_price')
+        self.assertEqual(row['coverage'],'reported');self.assertEqual(row['status'],'interrupted')
+        self.assertEqual(row['provider_request_id'],'valid-123:ok')
+        self.store.finish(identifier,usage={'prompt_tokens':30,'completion_tokens':20})
+        self.assertEqual(self.snapshot()['calls'][0],row)
+
+    def test_redaction_between_recovery_and_late_receipt_never_relinks_call(self):
+        identifier=self.queued_call();self.store.interrupt_queue('queue-a','synthetic-person','chat-a','operator')
+        self.store.redact_resident('synthetic-person')
+        self.store.finish(identifier,usage={'prompt_tokens':3,'completion_tokens':2})
+        row=self.snapshot()['calls'][0]
+        self.assertTrue(all(row[key] is None for key in ('resident_id','chat_id','queue_request_id')))
+        self.assertEqual(row['status'],'interrupted');self.assertEqual(row['usage']['total_tokens'],5)
+        self.assertEqual(row['reserved_nano_cny'],12345)
+        self.assertEqual(self.store.interrupt_queue('queue-a','synthetic-person','chat-a','operator'),[])
+
+    def test_racing_recovery_and_duplicate_receipts_have_one_final_accounting_result(self):
+        identifier=self.queued_call()
+        receipt=lambda:self.store.finish(identifier,usage={'prompt_tokens':3,'completion_tokens':2})
+        recover=lambda:self.store.interrupt_queue('queue-a','synthetic-person','chat-a','operator')
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures=[pool.submit(action) for action in (recover,receipt,receipt,recover)]
+            for future in futures:future.result(timeout=20)
+        row=self.snapshot()['calls'][0]
+        self.assertEqual(row['usage']['total_tokens'],5);self.assertIsNotNone(row['estimated_nano_cny'])
+        self.assertIn(row['status'],('completed','interrupted'))
+        with self.store.db() as db:
+            counts=dict(db.execute('select action,count(*) from events group by action').fetchall())
+        self.assertLessEqual(counts.get('usage_execution_recovery',0),1)
+        self.assertLessEqual(counts.get('usage_receipt_after_recovery',0),1)
+
+    def test_existing_usage_database_migrates_queue_column_without_rewriting_old_calls(self):
+        identifier=self.begin()
+        with self.store.db() as db:
+            db.execute('DROP INDEX usage_queue_request');db.execute('ALTER TABLE calls DROP COLUMN queue_request_id')
+        usage._INITIALIZED.clear()
+        migrated=usage.UsageStore(self.path);result=migrated.snapshot(self.start-1,self.start+1)
+        self.assertEqual(result['calls'][0]['id'],identifier);self.assertIsNone(result['calls'][0]['queue_request_id'])
+        self.assertEqual(migrated.interrupt_queue('queue-a','synthetic-person','chat-a','operator'),[])
+        with migrated.db() as db:
+            self.assertIn('usage_queue_request',{row[1] for row in db.execute('PRAGMA index_list(calls)')})
+
     def setUp(self):
         self.folder=tempfile.TemporaryDirectory();self.path=Path(self.folder.name)/'usage.sqlite'
         self.store=usage.UsageStore(self.path)

@@ -175,6 +175,9 @@ class UsageStore:
         db.execute('INSERT OR IGNORE INTO metadata VALUES (?,?)', ('coverage_started_at', str(time.time())))
         if 'reserved_nano_cny' not in {r[1] for r in db.execute('PRAGMA table_info(calls)')}:
             db.execute('ALTER TABLE calls ADD COLUMN reserved_nano_cny INTEGER NOT NULL DEFAULT 0')
+        if 'queue_request_id' not in {r[1] for r in db.execute('PRAGMA table_info(calls)')}:
+            db.execute('ALTER TABLE calls ADD COLUMN queue_request_id TEXT')
+        db.execute('CREATE INDEX IF NOT EXISTS usage_queue_request ON calls(queue_request_id)')
         db.commit()
         if os.name != 'nt':
             self.path.chmod(0o600)
@@ -198,13 +201,13 @@ class UsageStore:
             category = setting['category'] if setting else default
             price = price_snapshot(provider, model, started_at)
             fields = {'id': identifier, 'started_at': started_at,
-                **{k: scope.get(k) for k in ('hospital_id', 'resident_id', 'chat_id', 'actor_id', 'turn_id')},
+                **{k: scope.get(k) for k in ('hospital_id', 'resident_id', 'chat_id', 'actor_id', 'turn_id','queue_request_id')},
                 'task': str(task or 'conversation')[:120], 'provider': provider, 'model': model,
                 'environment': environment, 'category': category, 'status': 'started', 'usage': '{}',
                 'coverage': 'not_reported', 'price': json.dumps(price) if price else None,
                 'build_hash': os.getenv('APP_BUILD_HASH', 'unknown'), 'reserved_nano_cny': reserve_nano}
             if scope.get('resident_id') and db.execute('SELECT 1 FROM redacted_residents WHERE resident_id=?',(scope['resident_id'],)).fetchone():
-                fields.update(resident_id=None,chat_id=None)
+                fields.update(resident_id=None,chat_id=None,queue_request_id=None)
             db.execute('INSERT INTO calls(' + ','.join(fields) + ') VALUES (' + ','.join(':'+k for k in fields) + ')', fields)
         return identifier
 
@@ -212,15 +215,18 @@ class UsageStore:
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             db.execute('INSERT OR IGNORE INTO redacted_residents VALUES (?)',(resident_id,))
-            db.execute('UPDATE calls SET resident_id=NULL,chat_id=NULL WHERE resident_id=?',(resident_id,))
+            db.execute('UPDATE calls SET resident_id=NULL,chat_id=NULL,queue_request_id=NULL WHERE resident_id=?',(resident_id,))
 
     def finish(self, identifier, *, usage=None, status='completed', http_status=None, provider_request_id=None, error_type=None):
         counters, coverage = normalize_usage(usage)
         with self.db() as db:
-            row = db.execute('SELECT price,ended_at FROM calls WHERE id=?', (identifier,)).fetchone()
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT price,ended_at,cost_basis,status,actor_id FROM calls WHERE id=?', (identifier,)).fetchone()
             if not row:
                 raise KeyError(identifier)
-            if row['ended_at'] is not None:
+            late_receipt = (row['ended_at'] is not None and row['cost_basis']=='unknown_after_explicit_execution_recovery'
+                            and coverage=='reported')
+            if row['ended_at'] is not None and not late_receipt:
                 return  # Replayed completion cannot double count or rewrite a receipt.
             price = json.loads(row['price']) if row['price'] else None
             amount, basis = estimate(counters, coverage, price)
@@ -228,9 +234,34 @@ class UsageStore:
             request_id = str(provider_request_id or '')[:160]
             if any(not (c.isalnum() or c in '-_:.') for c in request_id):
                 request_id = ''
-            db.execute('UPDATE calls SET ended_at=?,usage=?,coverage=?,estimated_nano_cny=?,cost_basis=?,status=?,http_status=?,provider_request_id=?,error_type=? WHERE id=? AND ended_at IS NULL',
-                (time.time(), json.dumps(counters), coverage, amount, basis, status, http_status, request_id,
-                 str(error_type or '')[:80], identifier))
+            if late_receipt:
+                db.execute('UPDATE calls SET usage=?,coverage=?,estimated_nano_cny=?,cost_basis=?,http_status=?,provider_request_id=? WHERE id=?',
+                    (json.dumps(counters),coverage,amount,basis,http_status,request_id,identifier))
+                db.execute('INSERT INTO events VALUES (?,?,?,?,?,?)',(str(uuid4()),time.time(),row['actor_id'],
+                    'usage_receipt_after_recovery',identifier,json.dumps({'coverage':coverage,'execution_status_retained':row['status']})))
+            else:
+                db.execute('UPDATE calls SET ended_at=?,usage=?,coverage=?,estimated_nano_cny=?,cost_basis=?,status=?,http_status=?,provider_request_id=?,error_type=? WHERE id=? AND ended_at IS NULL',
+                    (time.time(), json.dumps(counters), coverage, amount, basis, status, http_status, request_id,
+                     str(error_type or '')[:80], identifier))
+
+    def interrupt_queue(self,request_id,resident_id,chat_id,actor_id):
+        """After explicit executor-stop confirmation only; no guessed usage/cost.
+
+        Old unbound rows are intentionally untouched. Preserve spending reserves
+        until an authentic late receipt or separate billing reconciliation.
+        """
+        if not all(isinstance(value,str) and value for value in (request_id,resident_id,chat_id,actor_id)):
+            raise ValueError('Exact recovery scope required')
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            identifiers=[row['id'] for row in db.execute('SELECT id FROM calls WHERE queue_request_id=? AND resident_id=? AND chat_id=? AND ended_at IS NULL',
+                (request_id,resident_id,chat_id))]
+            for identifier in identifiers:
+                db.execute("UPDATE calls SET ended_at=?,status='interrupted',cost_basis='unknown_after_explicit_execution_recovery',error_type='ExecutorStoppedBeforeUsageReceipt' WHERE id=? AND ended_at IS NULL",(time.time(),identifier))
+            if identifiers:
+                db.execute('INSERT INTO events VALUES (?,?,?,?,?,?)',(str(uuid4()),time.time(),actor_id,
+                    'usage_execution_recovery',request_id,json.dumps({'calls':identifiers,'usage_remains_unknown':True})))
+        return identifiers
 
     def settings(self):
         with self.db() as db:
