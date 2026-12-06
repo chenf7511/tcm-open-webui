@@ -10,6 +10,7 @@ import subprocess
 import time
 from pathlib import Path
 from urllib.request import urlopen
+from urllib.parse import urlunsplit
 
 ROOT=Path('/root/care-iteration-qa-20261206')
 NAME=ROOT.name
@@ -49,7 +50,7 @@ def main():
     accounts={role:secrets.token_urlsafe(24) for role in ('admin','doctor','nurse','expert','outsider')}
     private(ROOT/'accounts.json',json.dumps(accounts))
     env={'DATABASE_URL':'sqlite:////app/backend/data/webui.db','DATA_DIR':'/app/backend/data','STATIC_DIR':'/app/backend/data/static',
-        'VECTOR_DB':'pgvector','PGVECTOR_DB_URL':'postgresql://evaluation:'+password+'@vectordb:5432/care_iteration_qa',
+        'VECTOR_DB':'pgvector','PGVECTOR_DB_URL':urlunsplit(('postgresql','evaluation:'+password+'@vectordb:5432','/care_iteration_qa','','')),
         'OPENAI_API_BASE_URL':'http://'+gateway+':28192/v1','OPENAI_API_KEY':'synthetic-only',
         'RAG_EMBEDDING_ENGINE':'openai','RAG_EMBEDDING_MODEL':'synthetic-embedding',
         'RAG_OPENAI_API_BASE_URL':'http://'+gateway+':28192/v1','RAG_OPENAI_API_KEY':'synthetic-only',
