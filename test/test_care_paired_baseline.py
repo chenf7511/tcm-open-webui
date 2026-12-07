@@ -1,10 +1,12 @@
 """Fixture integrity protects a fair scheduled comparison, not a clinical gold."""
+import ast
 import importlib.util
 import json
 import os
 from pathlib import Path
 import sys
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +21,41 @@ with patch.dict(sys.modules, {'cases': cases}):
 
 
 class PairedBaselineTests(unittest.TestCase):
+    def card_wait(self, name):
+        tree = ast.parse((DIRECTORY / 'run.py').read_text(encoding='utf-8'))
+        wait = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == 'wait')
+        calls = []
+        queues = iter([{'active': [{'status': 'waiting_approval'}]},
+                       {'active': [], 'items': [{'status': 'completed'}]}])
+        def api(method, path, body=None, role='doctor'):
+            if method == 'GET':
+                return next(queues)
+            calls.append({'path': path, 'body': body, 'role': role})
+            return {}
+        values = {'api': api, 'care': '/care/fictional', 'chat_path': '/api/v1/chats/fictional',
+                  'history': lambda: {'currentId': 'reply', 'messages': {'reply': {'output': [
+                      {'type': 'function_call', 'status': 'pending', 'name': name, 'call_id': 'card-one',
+                       'arguments': json.dumps({'questions': [{'id': 'priority'}]})}]}}},
+                  'require': runner.require, 'result': {}, 'save': Mock(), 'path': Path('unused'),
+                  'json': json, 'time': SimpleNamespace(sleep=lambda value: None)}
+        exec(compile(ast.Module(body=[wait], type_ignores=[]), '<actual wait handler>', 'exec'), values)
+        return values, calls
+
+    def test_card_response_uses_original_operator_and_adds_no_clinical_facts(self):
+        values, calls = self.card_wait('ask_user')
+        values['wait']('nurse')
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]['role'], 'nurse')
+        self.assertEqual(calls[0]['body']['action'], 'answer')
+        self.assertEqual(list(calls[0]['body']['answers']), ['priority'])
+        self.assertFalse(values['result']['card_interactions'][0]['new_clinical_facts'])
+
+    def test_other_approval_requests_are_not_automatically_approved(self):
+        values, calls = self.card_wait('external_write')
+        with self.assertRaisesRegex(RuntimeError, 'side-effect tool refused'):
+            values['wait']()
+        self.assertFalse(calls)
+
     def test_every_paid_step_requires_settled_priced_receipts(self):
         valid = {'status': 'completed', 'category': 'development_test', 'coverage': 'reported', 'estimated_nano_cny': 1}
         runner.require_settled([valid])
