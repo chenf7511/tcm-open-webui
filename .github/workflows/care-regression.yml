@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/care-tiktoken
+      TIKTOKEN_CACHE_DIR: ${{ github.workspace }}/.cache/care-tiktoken
     steps:
       - uses: actions/checkout@v5.1.0
       - uses: actions/setup-python@v6.3.0
