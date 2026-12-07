@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 import importlib.util
 from pathlib import Path
 import sys
+import tempfile
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -68,6 +69,14 @@ class AdoptionActorMigration(unittest.TestCase):
         self.old(', adopted_by_user_id INTEGER'); before = self.schema(), self.rows()
         with self.assertRaisesRegex(RuntimeError, 'incompatible'): self.subject.upgrade()
         self.assertEqual(before, (self.schema(), self.rows()))
+
+    def test_bounded_string_collision_refused_without_changing_known_actor(self):
+        self.old(', adopted_by_user_id VARCHAR(8)')
+        self.db.exec_driver_sql("UPDATE customer_care_document SET adopted_by_user_id='original' WHERE id='one'")
+        before = self.schema(), self.rows()
+        with self.assertRaisesRegex(RuntimeError, 'incompatible'): self.subject.upgrade()
+        self.assertEqual(before, (self.schema(), self.rows()))
+        self.assertEqual(self.db.exec_driver_sql("SELECT adopted_by_user_id FROM customer_care_document WHERE id='one'").scalar(), 'original')
 
     def test_nonnullable_collision_refused(self):
         self.old(", adopted_by_user_id TEXT NOT NULL DEFAULT 'invented'")
@@ -214,6 +223,148 @@ class ExpertSnapshotProvenance(unittest.TestCase):
         self.assertNotEqual(rows[0]['author_id'], rows[0]['response']['actor_id'])
         self.assertEqual(rows[0]['response']['body'], text)
         self.assertEqual(rows[0]['response']['causal_claim'], 'not_established')
+
+
+class ExpertSnapshotDatabase(unittest.IsolatedAsyncioTestCase):
+    """Exercise the complete snapshot function and real ORM selection, not its projection AST."""
+
+    async def asyncSetUp(self):
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+        from sqlalchemy.orm import declarative_base
+
+        base = declarative_base()
+        namespace = {'Base': base, **{key: getattr(sa, key) for key in (
+            'BigInteger', 'Column', 'ForeignKey', 'Integer', 'JSON', 'Text', 'UniqueConstraint')}}
+        for relative, names in (
+            ('backend/open_webui/models/customer_care.py', {'CareState', 'CareDocument', 'CareTask'}),
+            ('backend/open_webui/models/care_queue.py', {'CareChatRequest'}),
+            ('backend/open_webui/models/care_legacy.py', {'CareLegacyArchive'}),
+        ):
+            path = ROOT / relative
+            tree = ast.parse(path.read_text(encoding='utf-8'))
+            nodes = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name in names]
+            self.assertEqual(len(nodes), len(names))
+            exec(compile(ast.Module(nodes, type_ignores=[]), str(path), 'exec'), namespace)
+        self.models = SimpleNamespace(**{name: namespace[name] for name in (
+            'CareState', 'CareDocument', 'CareTask', 'CareChatRequest', 'CareLegacyArchive')})
+        residents = sa.Table('hospital_resident', base.metadata, sa.Column('id', sa.Text, primary_key=True))
+        self.engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+        async with self.engine.begin() as db:
+            await db.run_sync(base.metadata.create_all)
+            await db.execute(residents.insert(), [{'id': 'selected'}, {'id': 'other'}])
+        self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
+        self.directory = tempfile.TemporaryDirectory()
+        self.resident = SimpleNamespace(id='selected', chat_id='selected-chat', group_id='hospital-a',
+            name='fictional archive', number='SYNTHETIC', summary='literal {{user}} 😀', revision=3)
+        self.user = SimpleNamespace(id='requester')
+        chat = SimpleNamespace(chat={'history': {'currentId': None}})
+
+        def module(name, **values):
+            result = ModuleType(name); result.__dict__.update(values); return result
+
+        self.patches = patch.dict(sys.modules, {
+            'open_webui.models.customer_care': module('open_webui.models.customer_care',
+                **{name: getattr(self.models, name) for name in ('CareState', 'CareDocument', 'CareTask')}),
+            'open_webui.models.care_legacy': module('open_webui.models.care_legacy',
+                CareLegacyArchive=self.models.CareLegacyArchive),
+            'open_webui.models.chats': module('open_webui.models.chats', Chats=SimpleNamespace(
+                get_chat_by_id=AsyncMock(return_value=chat), has_chat_access=AsyncMock(return_value=True))),
+            'open_webui.models.users': module('open_webui.models.users', Users=SimpleNamespace(
+                get_users_by_user_ids=AsyncMock(return_value=[]))),
+            'open_webui.models.files': module('open_webui.models.files', Files=SimpleNamespace()),
+            'open_webui.storage.provider': module('open_webui.storage.provider', Storage=SimpleNamespace()),
+            'open_webui.utils.access_control.files': module('open_webui.utils.access_control.files',
+                has_access_to_file=AsyncMock(return_value=True)),
+            'open_webui.utils.customer_care': module('open_webui.utils.customer_care', conversation_branch=lambda value: []),
+            'open_webui.utils.care_context_budget': module('open_webui.utils.care_context_budget',
+                original_chat_payload=lambda value: dict(value)),
+        })
+        self.patches.start()
+        self.freeze = functions('backend/open_webui/utils/care_expert.py', {'freeze_snapshot'}, {
+            'get_async_db': self.sessions, 'select': sa.select, 'CareChatRequest': self.models.CareChatRequest,
+            'HTTPException': HTTPException, 'time': __import__('time'),
+            'snapshot_root': lambda: Path(self.directory.name),
+        })['freeze_snapshot']
+
+    async def asyncTearDown(self):
+        self.patches.stop()
+        await self.engine.dispose()
+        self.directory.cleanup()
+
+    async def test_full_snapshot_has_all_statuses_beyond_ui_limits_and_is_frozen(self):
+        import json
+
+        text = 'software observation, not proof of execution {{user}} 😀\n' * 150
+        intake = {'history': {'state': 'unknown', 'recorded_by_user_id': 'intake-operator', 'confirmed': False}}
+        async with self.sessions() as db:
+            db.add(self.models.CareState(resident_id='selected', intake=intake, revision=4))
+            for identifier, resident_id, kind, status, actor in (
+                ('legacy-note', 'selected', 'intake', 'ready', None),
+                ('new-plan', 'selected', 'wellness', 'adopted', 'adopter'),
+                ('failed-plan', 'selected', 'wellness', 'failed', 'excluded'),
+                ('guidance', 'selected', 'guidance', 'ready', 'excluded'),
+                ('other-plan', 'other', 'wellness', 'ready', 'other-operator'),
+            ):
+                db.add(self.models.CareDocument(id=identifier, resident_id=resident_id, kind=kind,
+                    input_digest=identifier, source={'literal': text}, status=status, body=text,
+                    adopted_body=text, adopted_at=2, adopted_by='shared display name',
+                    adopted_by_user_id=actor, author_id='draft-initiator', author_name='shared display name',
+                    created_at=1, updated_at=2))
+            for index in reversed(range(62)):
+                status = ('pending', 'completed', 'cancelled')[index % 3]
+                response = None if status == 'pending' else {
+                    'body': text, 'author': 'shared display name', 'causal_claim': 'not_established',
+                    **({'actor_id': 'response-operator', 'recording_event': 'response_saved'
+                       if status == 'completed' else 'task_cancelled'} if index != 1 else {}),
+                }
+                db.add(self.models.CareTask(id=f'task-{index:03}', resident_id='selected', plan_id='new-plan',
+                    question='software-only followup', due_at=index, status=status, response=response,
+                    author_id='question-creator', author_name='shared display name', created_at=index // 2,
+                    updated_at=2, revision=2))
+            db.add(self.models.CareTask(id='other-task', resident_id='other', plan_id='other-plan',
+                question='must not leak', due_at=0, status='completed', response={'body': 'OTHER_ARCHIVE'},
+                author_id='other-author', author_name='other', created_at=0, updated_at=0, revision=1))
+            await db.commit()
+        packet = await self.freeze(self.resident, self.user, 'first', True)
+        archive = packet['sections']['archive']; tasks = archive['recorded_followups']
+        self.assertEqual([task['id'] for task in tasks], [f'task-{index:03}' for index in range(62)])
+        self.assertEqual({task['status'] for task in tasks}, {'pending', 'completed', 'cancelled'})
+        self.assertIsNone(tasks[0]['response'])
+        self.assertNotIn('actor_id', tasks[1]['response'])
+        for task in tasks:
+            if task['response']:
+                self.assertEqual(task['response']['body'], text)
+                self.assertEqual(task['response']['causal_claim'], 'not_established')
+        self.assertEqual(tasks[2]['response']['actor_id'], 'response-operator')
+        self.assertEqual(tasks[2]['author_id'], 'question-creator')
+        self.assertEqual(archive['reported_intake'], intake)
+        self.assertIn('不证明', archive['followup_boundary'])
+        documents = {item['id']: item for item in packet['sections']['documents']}
+        self.assertEqual(set(documents), {'legacy-note', 'new-plan'})
+        self.assertNotIn('adopted_by_user_id', documents['legacy-note'])
+        self.assertEqual(documents['new-plan']['adopted_by_user_id'], 'adopter')
+        self.assertEqual(documents['new-plan']['author_id'], 'draft-initiator')
+        self.assertEqual(documents['new-plan']['body'], text)
+        frozen = json.dumps(packet, ensure_ascii=False, sort_keys=True)
+        self.assertNotIn('OTHER_ARCHIVE', frozen)
+        async with self.sessions() as db:
+            task = await db.get(self.models.CareTask, 'task-002')
+            task.response = {'body': 'later record', 'actor_id': 'later-operator'}
+            await db.commit()
+        later = await self.freeze(self.resident, self.user, 'second', False)
+        self.assertEqual(later['sections']['archive']['recorded_followups'][2]['response']['body'], 'later record')
+        self.assertEqual(json.dumps(packet, ensure_ascii=False, sort_keys=True), frozen)
+
+    async def test_empty_archive_has_no_invented_state_documents_or_followups(self):
+        packet = await self.freeze(self.resident, self.user, 'empty', False)
+        archive = packet['sections']['archive']
+        self.assertEqual(archive['reported_intake'], {})
+        self.assertIsNone(archive['intake_revision'])
+        self.assertEqual(archive['recorded_followups'], [])
+        self.assertEqual(packet['sections']['documents'], [])
+        self.assertEqual(packet['sections']['conversation'], [])
+        self.assertEqual(packet['sections']['attachments'], [])
+        self.assertFalse(packet['includes_assistant_messages'])
 
 
 if __name__ == '__main__': unittest.main()
