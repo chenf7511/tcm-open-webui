@@ -1,6 +1,6 @@
 {
   "product": "岐元中医智能体",
-  "version": "2026.12.07.2",
+  "version": "2026.12.07.3",
   "upstream_version": "0.13.5",
-  "scope": "visible incomplete status for explicitly stopped archive replies"
+  "scope": "preserve archive references when restoring legacy folder schema"
 }
