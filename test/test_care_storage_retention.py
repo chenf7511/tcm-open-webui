@@ -146,6 +146,51 @@ class RetentionTests(unittest.TestCase):
             self.assertFalse(old.parent.exists());self.assertTrue(a.is_dir());self.assertTrue(b.is_dir())
             self.assertEqual([r['kind'] for r in result],['container','remove_tree']);self.assertEqual(progress,[1,2])
 
+    def split_release(self, old, row):
+        (old/'_app/version.json').write_text(json.dumps({'version':'d'*40}))
+        row['Config']={'Labels':{'vip.ican.care.backend':'c'*40,'vip.ican.care.release':'d'*40}}
+
+    def test_split_frontend_backend_release_is_reclaimed_with_its_retired_container(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);qa,a,b,old,rows=self.fixture(root)
+            self.split_release(old,rows[-1])
+            def remove(args,**kwargs):
+                self.assertEqual(args[:2],['docker','rm']);self.assertNotIn('-f',args)
+                rows[:]=[r for r in rows if r['Id']!=args[2]]
+            with patch.object(tool,'ROOT',root),patch.object(tool,'QA',qa),patch.object(tool,'containers',side_effect=lambda:rows),patch.object(tool.subprocess,'run',side_effect=remove),patch.object(tool.subprocess,'check_output',side_effect=lambda args,**kw:json.dumps([r for r in rows if r['Id']==args[-1]])):
+                value=tool.plan(root,[qa]);result=tool.apply(value)
+            self.assertEqual([r['kind'] for r in result],['container','remove_tree'])
+            self.assertFalse(old.parent.exists());self.assertTrue(a.is_dir());self.assertTrue(b.is_dir())
+
+    def test_split_release_requires_matching_labels_and_frontend_mount(self):
+        for mismatch in ('missing_labels','backend','frontend','invalid_backend','mount','no_container'):
+            with self.subTest(mismatch=mismatch),tempfile.TemporaryDirectory() as folder:
+                root=Path(folder);qa,a,b,old,rows=self.fixture(root)
+                self.split_release(old,rows[-1]);row=rows[-1]
+                if mismatch=='missing_labels':row.pop('Config')
+                elif mismatch=='backend':row['Config']['Labels']['vip.ican.care.backend']='e'*40
+                elif mismatch=='frontend':row['Config']['Labels']['vip.ican.care.release']='e'*40
+                elif mismatch=='invalid_backend':row['Config']['Labels']['vip.ican.care.backend']='c'*7
+                elif mismatch=='mount':row['Mounts'][0]['Source']=str(root/'unrelated/frontend')
+                else:rows.pop()
+                with patch.object(tool,'containers',return_value=rows):value=tool.plan(root,[qa])
+                self.assertNotIn(str(old.parent),{x.get('path') for x in value['actions']})
+                self.assertTrue(old.is_dir())
+
+    def test_split_release_respects_unknown_mounts_and_pins(self):
+        for protected in ('mount','pin'):
+            with self.subTest(protected=protected),tempfile.TemporaryDirectory() as folder:
+                root=Path(folder);qa,a,b,old,rows=self.fixture(root)
+                self.split_release(old,rows[-1])
+                if protected=='pin':(old.parent/'.pin').touch()
+                else:
+                    rows.append({'Id':'unknown','Name':'/operator-retained','Created':'',
+                        'State':{'Running':False,'Status':'exited'},
+                        'Mounts':[{'Source':str(old.parent/'source'),'Destination':'/evidence'}]})
+                with patch.object(tool,'containers',return_value=rows):value=tool.plan(root,[qa])
+                self.assertNotIn(str(old.parent),{x.get('path') for x in value['actions']})
+                self.assertTrue(old.is_dir())
+
     def test_failed_restore_does_not_publish_or_leave_partial_database(self):
         with tempfile.TemporaryDirectory() as folder:
             p=Path(folder)/'snapshot.db';database(p);tool.compress_database(p);target=p.parent/'restored.db'

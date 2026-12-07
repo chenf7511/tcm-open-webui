@@ -292,7 +292,24 @@ def plan(root=ROOT, qa_roots=(QA,)):
     candidates = backup_candidates(root, mounts)
     for p in (root / 'releases').iterdir():
         version = p / 'frontend/_app/version.json'
-        if re.fullmatch('[a-f0-9]{7,40}', p.name) and version.is_file() and json.loads(version.read_text()).get('version', '').startswith(p.name) and not mounted(p, mounts) and not (p / '.pin').exists():
+        if not re.fullmatch('[a-f0-9]{7,40}', p.name) or not version.is_file():
+            continue
+        front = json.loads(version.read_text()).get('version', '')
+        known_release = isinstance(front, str) and front.startswith(p.name)
+        # Rollouts name the directory after the backend, which may differ from
+        # the frontend commit. Require both immutable labels and the actual
+        # retired frontend mount before recognizing this additional layout.
+        for row in retired:
+            labels = (row.get('Config') or {}).get('Labels') or {}
+            backend = labels.get('vip.ican.care.backend', '')
+            released_front = labels.get('vip.ican.care.release', '')
+            if (re.fullmatch('[a-f0-9]{40}', backend) and re.fullmatch('[a-f0-9]{40}', released_front)
+                    and backend.startswith(p.name) and front == released_front
+                    and any(m['Destination'] == '/app/build' and Path(m['Source']) == p / 'frontend'
+                            for m in row['Mounts'])):
+                known_release = True
+                break
+        if known_release and not mounted(p, mounts) and not (p / '.pin').exists():
             candidates.append(('remove_tree', p))
     for qa in qa_roots:
         # Only reproducible frontend builds/packages, never source or QA evidence.
