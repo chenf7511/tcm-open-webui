@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 岐元操作来源 2026.12.07.4 - 2026-12-07
+
+- 新采用、记录和跟进回复保留服务器认证的操作账号ID，区分原稿发起人与采用者；历史记录不按显示名猜测身份。
+- 生成上下文和专家复核原文保留相同操作来源；跟进已回复与实际执行、疗效分开表述。
+- 彻底删除后可重试读取本人原回执，继续核对当前机构权限、原目标和请求内容。
+- 完整应用与向量备份已完成隔离恢复演练。上述新操作来源改动仍待独立生产发布。
+
 ## 岐元档案恢复约束 2026.12.07.3 - 2026-12-07
 
 - 从旧目录结构恢复档案时，可通过保留原始数据的前向迁移完成外键校验；遇到重复目录ID时停止并保留原数据供核对。
