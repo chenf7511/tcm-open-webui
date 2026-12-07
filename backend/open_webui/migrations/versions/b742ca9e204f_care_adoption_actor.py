@@ -14,8 +14,9 @@ def upgrade():
     columns = sa.inspect(op.get_bind()).get_columns(TABLE)
     existing = next((column for column in columns if column['name'] == COLUMN), None)
     if existing is not None:
-        if (not isinstance(existing['type'], sa.String) or not existing['nullable']
-                or existing.get('default') is not None):
+        if (not isinstance(existing['type'], sa.Text) or not existing['nullable']
+                or existing.get('default') is not None or existing.get('computed')
+                or existing.get('identity')):
             raise RuntimeError('Adoption actor column is incompatible; no identities were changed')
         return
     op.add_column(TABLE, sa.Column(COLUMN, sa.Text(), nullable=True))

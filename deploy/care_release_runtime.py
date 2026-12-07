@@ -1,5 +1,6 @@
 """Self-contained release helpers. No evaluation or retired app installation."""
 import hashlib,json,sqlite3,subprocess,tarfile
+from contextlib import closing
 from pathlib import Path
 from urllib.request import urlopen
 ROOT=Path('/root/customer-care-preview')
@@ -12,13 +13,40 @@ def private_file(path,body):
     path.parent.mkdir(mode=0o700,parents=True,exist_ok=True);path.write_text(body);path.chmod(0o600)
 
 
-def snapshot(path):
+def snapshot(path, *, reference=None, allowed_null_additions=None):
+    """Protect every original column; explicitly bound nullable schema additions.
+
+    A new column changes SELECT * even when all historical values are untouched.
+    Reference comparisons still reject removed/unknown columns, non-null/defaulted
+    additions and any assigned value in an approved newly added column.
+    """
     result={}
-    with sqlite3.connect(path) as db:
+    allowed_null_additions=allowed_null_additions or {}
+    quote=lambda value:'"'+value.replace('"','""')+'"'
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro',uri=True)) as db:
         for name in ('hospital_resident','hospital_feedback','hospital_resident_event','customer_care_state',
             'customer_care_document','customer_care_task','chat','chat_message','chat_file','file','folder','access_grant'):
-            rows=sorted(db.execute('SELECT * FROM "'+name+'"').fetchall(),key=repr)
-            result[name]={'count':len(rows),'sha256':hashlib.sha256(json.dumps(rows,ensure_ascii=False).encode()).hexdigest()}
+            info={row[1]:row for row in db.execute('PRAGMA table_xinfo('+quote(name)+')')}
+            columns=list(info)
+            if reference is not None:
+                columns=reference[name].get('columns')
+                if not columns or any(not isinstance(key,str) for key in columns):
+                    raise ValueError('Capture a fresh column-aware business snapshot before release')
+                removed=set(columns)-set(info)
+                added=set(info)-set(columns)
+                if removed or added-set(allowed_null_additions.get(name,())):
+                    raise ValueError('Unexpected protected business schema change: '+name)
+                for key in added:
+                    if info[key][2].upper() != 'TEXT' or info[key][6] != 0:
+                        raise ValueError('Only ordinary TEXT actor additions are approved: '+name+'.'+key)
+                    if info[key][3] or info[key][4] is not None:
+                        raise ValueError('Only nullable, default-free additions are approved: '+name+'.'+key)
+                    if db.execute('SELECT 1 FROM '+quote(name)+' WHERE '+quote(key)+' IS NOT NULL LIMIT 1').fetchone():
+                        raise ValueError('A newly added operator field must not infer historical values: '+name+'.'+key)
+            if not columns:
+                raise ValueError('Missing protected business table: '+name)
+            rows=sorted(db.execute('SELECT '+','.join(quote(key) for key in columns)+' FROM '+quote(name)).fetchall(),key=repr)
+            result[name]={'columns':columns,'count':len(rows),'sha256':hashlib.sha256(json.dumps(rows,ensure_ascii=False).encode()).hexdigest()}
     return result
 
 

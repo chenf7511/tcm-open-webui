@@ -84,6 +84,12 @@ class AdoptionActorMigration(unittest.TestCase):
         with self.assertRaises(RuntimeError): self.subject.upgrade()
         self.assertEqual(before, (self.schema(), self.rows()))
 
+    def test_generated_text_collision_refused_without_changing_original_rows(self):
+        self.old(', adopted_by_user_id TEXT GENERATED ALWAYS AS (NULL) VIRTUAL')
+        before = self.schema(), self.rows()
+        with self.assertRaisesRegex(RuntimeError, 'incompatible'): self.subject.upgrade()
+        self.assertEqual(before, (self.schema(), self.rows()))
+
     def test_default_that_could_invent_historical_actor_is_refused(self):
         self.old(", adopted_by_user_id TEXT DEFAULT 'guessed-from-name'")
         before = self.schema(), self.rows()
