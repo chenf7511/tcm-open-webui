@@ -1,6 +1,6 @@
 {
   "product": "岐元中医智能体",
-  "version": "2026.12.07.4",
+  "version": "2026.12.07.5",
   "upstream_version": "0.13.5",
-  "scope": "authenticated operation provenance and hospital-scoped deletion receipt retries"
+  "scope": "independent clinical policy pin, automated care regressions and bounded release retention"
 }

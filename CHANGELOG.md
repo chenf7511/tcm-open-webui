@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 岐元配置与回归 2026.12.07.5 - 2026-12-07
+
+- 临床提示版本独立锁定，预算和机构范围开关不再切换临床策略；保持线上 v8 四类任务的完整提示证据不变。
+- 发布前从已校验制品确认策略可用，失败不消耗上传包；最终锁定不受其他配置覆盖，回退保留原环境与业务数据。
+- 接入轻依赖 care 自动回归，涵盖真实 SQLite、迁移、共享与恢复；测试阶段断开外网，测试单独修改也会触发。
+- 承接已部署的磁盘保留治理，并补前后端提交不同时旧发布目录的安全识别。
+- 增加统一能力状态入口；同底座新案例对照和后续核心来源收敛仍按后续阶段验收。
+
 ## 岐元操作来源 2026.12.07.4 - 2026-12-07
 
 - 新采用、记录和跟进回复保留服务器认证的操作账号ID，区分原稿发起人与采用者；历史记录不按显示名猜测身份。
