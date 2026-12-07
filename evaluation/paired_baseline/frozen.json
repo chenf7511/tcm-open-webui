@@ -1,0 +1,23 @@
+{
+  "fixtures": {
+    "version": "care-paired-baseline-20261207-v1",
+    "sha256": "10cc5ea8da1e9e88e22c40ab923943e257ed5181acf3e04d330c3a35d582d5f7",
+    "cases": 8,
+    "turns_per_arm": 96,
+    "gold_scope": "source_and_workflow_status_only"
+  },
+  "direct_system_sha256": "3b4f02751f0f67a430d9d443a8a891c9c98cf28cc550d8df3ea14bbd7f45257c",
+  "model": "deepseek-v4.1-flash-1017",
+  "temperature": 0,
+  "enable_thinking": false,
+  "policy": "care-master-20261205-v8",
+  "knowledge_condition": "common_bundled_methodology",
+  "qa_cumulative_limit_cny": "100",
+  "future_arm_c": false,
+  "max_tokens_by_task": {
+    "conversation": 6000,
+    "intake": 12000,
+    "wellness": 24000
+  },
+  "protocol_amendment": "Preflight-only pilot excluded; task caps matched to actual platform requests before formal comparison. Clinical inputs and direct system unchanged."
+}
