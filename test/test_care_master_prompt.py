@@ -1,4 +1,8 @@
 import copy
+import os
+from pathlib import Path
+import subprocess
+import sys
 import unittest
 from types import SimpleNamespace
 from datetime import date, datetime, timezone, timedelta
@@ -7,6 +11,10 @@ from open_webui.utils import care_prompts as care
 
 
 class MasterPromptTest(unittest.TestCase):
+    def setUp(self):
+        environment=patch.dict('os.environ',{'CARE_CLINICAL_PROMPT_VERSION':''})
+        environment.start();self.addCleanup(environment.stop)
+
     def test_nonpilot_hospital_keeps_exact_production_prompts_and_policy(self):
         workspace=SimpleNamespace(explicit_workspace=lambda:{'id':'hospital-existing'})
         golden={'conversation':'c983db685dd0f0ce4fdc145350c176fef480fe49919551c466c1c6237bc93590',
@@ -14,7 +22,8 @@ class MasterPromptTest(unittest.TestCase):
                 'intake':'13dedc49f8ba32dc2f04439fcb8461ac17a58f3bf95f92ae7b496554cb3e0ade',
                 'wellness':'5668fa625c247f517ebf140bc26a796bb47e3b565695af3aec71821dbefea7fc'}
         with patch.dict('sys.modules',{'open_webui.utils.care_workspace':workspace}), patch.dict('os.environ',{
-            'CARE_CONTEXT_BUDGET_POLICY':'v1','CARE_CONTEXT_HOSPITAL_IDS':'hospital-pilot'}):
+            'CARE_CONTEXT_BUDGET_POLICY':'v1','CARE_CONTEXT_HOSPITAL_IDS':'hospital-pilot',
+            'CARE_CLINICAL_PROMPT_VERSION':'care-master-20261204-v3'}):
             for kind,expected in golden.items():
                 evidence=care.master_evidence(kind)
                 self.assertEqual(evidence['sha256'],expected)
@@ -26,14 +35,45 @@ class MasterPromptTest(unittest.TestCase):
             self.assertEqual(policy['version'],'care-convergence-20261204-v3')
             self.assertNotIn('temporal_evidence',policy)
 
-    def test_pilot_prompt_and_safety_references_revert_together(self):
+    def test_context_budget_and_allowlist_do_not_select_clinical_policy(self):
         workspace=SimpleNamespace(explicit_workspace=lambda:{'id':'hospital-pilot'})
         with patch.dict('sys.modules',{'open_webui.utils.care_workspace':workspace}), patch.dict('os.environ',{
             'CARE_CONTEXT_BUDGET_POLICY':'v1','CARE_CONTEXT_HOSPITAL_IDS':'hospital-pilot'}):
             self.assertEqual(care.master_evidence()['version'],care.SYSTEM['version'])
             self.assertIn('safety_references_version',care.master_evidence())
             with patch.dict('os.environ',{'CARE_CONTEXT_BUDGET_POLICY':''}):
+                self.assertEqual(care.master_evidence()['version'],care.SYSTEM['version'])
+                self.assertIn('safety_references_version',care.master_evidence())
+            with patch.dict('os.environ',{'CARE_CONTEXT_HOSPITAL_IDS':'other-hospital',
+                                         'CARE_CLINICAL_PROMPT_VERSION':care.BASE_SYSTEM['version']}):
                 self.assertEqual(care.master_evidence()['version'],care.BASE_SYSTEM['version'])
+                self.assertNotIn('safety_references_version',care.master_evidence())
+
+    def test_production_v8_prompt_hashes_do_not_change_across_context_settings(self):
+        golden={'conversation':'de0c4e0b9490e0c6ee344eae7c45be098237e9d3733b89118d3255c6a777afbb',
+                'guidance':'a51edc1548c2186113e741c37054877173a67f8db15aa0765d68180a2ca20a7b',
+                'intake':'cd376772842fcf569a2d9304b32c1e86829c78a7a6b473ed81155e68299b7247',
+                'wellness':'ca0ede917b61ad6fd1b8a7bebc5f8d457f16d7f0a811c67bb68d443ae6efcda2'}
+        for budget in ('','v1'):
+            for scope in ('','hospital-existing','other-hospital'):
+                with self.subTest(budget=budget,scope=scope),patch.dict('os.environ',{
+                    'CARE_CLINICAL_PROMPT_VERSION':care.SYSTEM['version'],
+                    'CARE_CONTEXT_BUDGET_POLICY':budget,'CARE_CONTEXT_HOSPITAL_IDS':scope}):
+                    for kind,value in golden.items():self.assertEqual(care.master_evidence(kind)['sha256'],value)
+
+    def test_unknown_prompt_version_fails_without_silent_fallback(self):
+        with patch.dict('os.environ',{'CARE_CLINICAL_PROMPT_VERSION':'unavailable-policy'}):
+            with self.assertRaisesRegex(ValueError,'Unsupported CARE_CLINICAL_PROMPT_VERSION'):
+                care.selected_system()
+
+    def test_fresh_process_refuses_invalid_pin_at_module_import(self):
+        backend = str(Path(care.__file__).resolve().parents[2])
+        result = subprocess.run([sys.executable, '-c', 'from open_webui.utils import care_prompts'],
+                                env={**os.environ, 'CARE_CLINICAL_PROMPT_VERSION': 'unavailable-policy',
+                                     'PYTHONPATH': backend + os.pathsep + os.environ.get('PYTHONPATH', '')},
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Unsupported CARE_CLINICAL_PROMPT_VERSION', result.stderr)
 
     def test_explicit_formal_report_is_not_reduced_to_last_chat_delta(self):
         branch=[{'role':'assistant','done':True,'content':'## 康养方案\n'+'既有建议。'*100},

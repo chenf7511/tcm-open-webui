@@ -9,6 +9,28 @@ CONTAINER='customer-care-preview'
 
 def run(*args):return subprocess.check_output(list(args),text=True).strip()
 def environment(path):return dict(line.split('=',1) for line in path.read_text().splitlines() if '=' in line and not line.startswith('#'))
+
+
+def clinical_prompt_version(artifact, values, previous, requested=None):
+    """Keep a release's clinical pin independent of context configuration.
+
+    Existing installations inherit their recorded policy; changing it requires
+    an explicit supported pin. Never silently take a newer bundled prompt.
+    """
+    version = (requested or values.get('CARE_CLINICAL_PROMPT_VERSION')
+               or previous.get('master_prompt_version') or '').strip()
+    with tarfile.open(artifact) as package:
+        supported = set()
+        for name in ('customer_care_system.json', 'customer_care_system_baseline.json'):
+            member = package.getmember('backend/open_webui/utils/' + name)
+            if not member.isfile() or member.size > 1024 * 1024:
+                raise ValueError('Invalid bundled clinical policy')
+            supported.add(json.load(package.extractfile(member))['version'])
+    if not version or version not in supported:
+        raise ValueError('Explicit supported CARE_CLINICAL_PROMPT_VERSION required: ' + version)
+    return version
+
+
 def private_file(path,body):
     path.parent.mkdir(mode=0o700,parents=True,exist_ok=True);path.write_text(body);path.chmod(0o600)
 

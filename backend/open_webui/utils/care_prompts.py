@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import re
-import sys
 from datetime import date, datetime, timedelta, timezone
 
 BASELINE = json.loads(
@@ -16,19 +15,25 @@ SAFETY = json.loads(Path(__file__).with_name('care_safety_references.json').read
 BASE_SYSTEM = json.loads(Path(__file__).with_name('customer_care_system_baseline.json').read_text(encoding='utf-8'))
 
 
-def candidate_clinical_policy():
-    # Offline evaluation has no application workspace. Running hospital requests
-    # use their already authorized context; never import DB/ACL modules here.
-    workspace_module = sys.modules.get('open_webui.utils.care_workspace')
-    if workspace_module is None:
-        return True
-    workspace = workspace_module.explicit_workspace()
-    from open_webui.utils.care_context_budget import enabled, scope_allowed
-    return bool(workspace and enabled() and scope_allowed(workspace.get('id')))
-
-
 def selected_system():
-    return SYSTEM if candidate_clinical_policy() else BASE_SYSTEM
+    """Clinical policy is independent of retrieval budgets and runtime imports.
+
+    Deployed instances pin a version explicitly; an unset development setting
+    selects the current bundled policy. Unknown pins fail rather than fall back.
+    """
+    version = os.getenv('CARE_CLINICAL_PROMPT_VERSION', '').strip() or SYSTEM['version']
+    for spec in (SYSTEM, BASE_SYSTEM):
+        if version == spec['version']:
+            return spec
+    raise ValueError('Unsupported CARE_CLINICAL_PROMPT_VERSION: ' + version)
+
+
+def uses_current_policy():
+    return selected_system() is SYSTEM
+
+
+# Reject an invalid deployment pin at import/startup, before serving a request.
+selected_system()
 
 def methodology_context():
     return ('以下为岐元笔记的版本化诊疗观察方法，仅作为证据组织和辨证参考；资料未知保持未知，'
@@ -52,7 +57,7 @@ def master_evidence(kind='conversation'):
     return {'version': spec['version'], 'sha256': hashlib.sha256(master_prompt(kind).encode()).hexdigest(),
             **({'safety_references_version': SAFETY['version'],
                 'safety_references_sha256': hashlib.sha256(json.dumps(SAFETY, ensure_ascii=False, sort_keys=True).encode()).hexdigest()}
-               if candidate_clinical_policy() else {}),
+               if uses_current_policy() else {}),
             'clinical_task_version': spec.get('clinical_task_version'),
             'methodology_version': BASELINE['methodology_version'],
             'approved_experience_ids': [item['source_id'] for item in spec['approved_experiences']
@@ -133,7 +138,7 @@ def safety_reference_context(intake, branch):
 
 
 def consultation_policy(branch, care, *, task='conversation'):
-    candidate = candidate_clinical_policy()
+    candidate = uses_current_policy()
     spec = selected_system()
     cutoff = care.get('adopted_plan_at') or 0
     turns = [item for item in branch if item.get('role') == 'user' and (item.get('timestamp') or 0) >= cutoff]

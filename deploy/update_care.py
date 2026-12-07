@@ -33,6 +33,7 @@ expected_front = sys.argv[5] if len(sys.argv) > 5 else '214d6ec84ed3a59058238eab
 expected_backend = sys.argv[6] if len(sys.argv) > 6 else None
 pilot_path = Path(sys.argv[7]) if len(sys.argv) > 7 else None
 runtime_image = sys.argv[8] if len(sys.argv) > 8 else None
+requested_prompt = sys.argv[9] if len(sys.argv) > 9 else None
 assert runtime_image and re.fullmatch('sha256:[0-9a-f]{64}',runtime_image),'Verified standalone runtime image required'
 native_phone=cloud.environment(ROOT/'native-phone.env')
 from care_tokenizer_cache import ensure_cache
@@ -62,6 +63,8 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
     previous = json.loads(manifest_path.read_text())
     assert previous['commit'] == expected_front, 'Unexpected deployed frontend revision'
     assert expected_backend is None or previous['backend_commit'] == expected_backend, 'Unexpected deployed backend revision'
+    prompt_version = cloud.clinical_prompt_version(
+        archives[1][0], cloud.environment(ROOT / 'env'), previous, requested_prompt)
     assert cloud.healthy(), 'Existing care instance is not healthy'
     info = json.loads(run('docker', 'inspect', cloud.CONTAINER))[0]
     with sqlite3.connect(ROOT/'data/webui.db') as db:
@@ -132,6 +135,7 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
         env={key:value for key,value in env.items() if not key.startswith(('CARE_LEGACY_','TCM_'))}
         env.update(native_phone)
         env.update(CARE_PUBLIC_URL='https://care.ican.vip',CARE_RUNTIME_IMAGE=runtime_image,
+            CARE_CLINICAL_PROMPT_VERSION=prompt_version,
             CARE_EXPERT_PUBLIC_URL='https://api.ican.vip',
             CARE_USAGE_ENABLED='true',CARE_USAGE_ENVIRONMENT='production',CARE_USAGE_DEFAULT_CATEGORY='unclassified',
             FORWARDED_ALLOW_IPS=','.join(sorted({'127.0.0.1','::1',*gateways})))
@@ -201,7 +205,7 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
                    'snapshot_basis': 'pre_release_columns_with_explicit_nullable_addition_checks',
                    'verified_nullable_additions': {table:[key for key in keys if key not in before[table]['columns']]
                        for table,keys in NULL_ADDITIONS.items() if any(key not in before[table]['columns'] for key in keys)},
-                   'master_prompt_version': json.loads((release / 'source/backend/open_webui/utils/customer_care_system.json').read_text())['version'],
+                   'master_prompt_version': prompt_version,
                    'diagnostics_enabled': True}
         if pilot:
             current['context_pilot'] = {'configuration': pilot, 'sha256': hashlib.sha256(pilot_path.read_bytes()).hexdigest()}
