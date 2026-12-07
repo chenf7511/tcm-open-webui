@@ -1,0 +1,12 @@
+[Unit]
+Description=Verified care backup and deployment artifact retention
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=30min
+ExecStart=/usr/bin/python3.11 /root/customer-care-preview/ops/care_storage_retention.py --run

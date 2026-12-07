@@ -9,3 +9,4 @@ UMask=0077
 Nice=10
 IOSchedulingClass=idle
 ExecStart=/usr/bin/python3.11 /root/customer-care-preview/ops/backup_care.py --apply
+ExecStartPost=/usr/bin/systemctl --no-block start customer-care-retention.service

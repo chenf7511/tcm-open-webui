@@ -53,6 +53,11 @@ for archive, expected in archives:
 
 with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
+    import tarfile
+    with tarfile.open(archives[0][0]) as package:
+        extract_bytes=sum(member.size for member in package if member.isfile())
+    required_space=extract_bytes+archives[1][0].stat().st_size+(ROOT/'data/webui.db').stat().st_size+512*1024**2
+    assert shutil.disk_usage(ROOT).free>max(1024**3,required_space),'Insufficient space for rollout and live-care reserve'
     manifest_path = ROOT / 'release.json'
     previous = json.loads(manifest_path.read_text())
     assert previous['commit'] == expected_front, 'Unexpected deployed frontend revision'
@@ -66,6 +71,7 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
     assert not release.exists(), 'Release directory already exists'
     old_frontend = Path(next(item['Source'] for item in info['Mounts'] if item['Destination'] == '/app/build'))
     assert not next(item['RW'] for item in info['Mounts'] if item['Destination']=='/app/build'), 'Only immutable frontend mounts can share files'
+    unpack.verified_inventory(old_frontend)
     linked = unpack.extract_frontend(archives[0][0], release / 'frontend', old_frontend)
     cloud.extract(archives[1][0], release / 'source')
     assert json.loads((release / 'frontend/_app/version.json').read_text())['version'] == front
@@ -73,13 +79,7 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
     # Upload cache is reproducible; rollback uses the retained immutable runtime.
     # Free it before the SQLite backup rather than requiring both peak copies.
     archives[0][0].unlink()
-    retained = 0
-    for source in (old_frontend / '_app/immutable').rglob('*'):
-        if source.is_file() and not source.is_symlink():
-            target = release / 'frontend/_app/immutable' / source.relative_to(old_frontend / '_app/immutable')
-            if not target.exists():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                os.link(source, target); retained += 1
+    retained = unpack.carry_previous_assets(old_frontend, release / 'frontend')
     stamp = time.strftime('%Y%m%d%H%M%S', time.gmtime())
     old_name = cloud.CONTAINER + '-previous-' + stamp
     env_path = ROOT / 'env'
@@ -209,6 +209,9 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
         cloud.private_file(staged, json.dumps(current, indent=2))
         staged.replace(manifest_path)
         print('PASS: standalone care frontend/backend activated; rollback retained; business rows unchanged=' + str(before == after))
+        maintenance = subprocess.run(['systemctl','--no-block','start','customer-care-retention.service'],capture_output=True)
+        if maintenance.returncode:
+            print('WARN: rollout succeeded; storage maintenance dispatch needs operator attention')
     except Exception:
         probe = subprocess.run(['docker', 'inspect', cloud.CONTAINER], capture_output=True, text=True)
         if probe.returncode == 0:

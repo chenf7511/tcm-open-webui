@@ -1,6 +1,8 @@
 """Stream a verified build, sharing identical immutable files without peak copies."""
 from contextlib import ExitStack
 import os
+import hashlib
+import json
 from pathlib import Path, PurePosixPath
 import tarfile
 from uuid import uuid4
@@ -13,6 +15,7 @@ def extract_frontend(archive, destination, previous):
     root = destination.resolve()
     seen = set()
     linked = 0
+    inventory = {}
     with tarfile.open(archive, 'r|gz') as stream:
         while True:
             member = stream.next()
@@ -44,7 +47,9 @@ def extract_frontend(archive, destination, previous):
                     old_stream = stack.enter_context(old.open('rb')) if comparable else None
                     output = None if comparable else stack.enter_context(temporary.open('xb'))
                     matched = 0
+                    digest = hashlib.sha256()
                     while chunk := source.read(1024 * 1024):
+                        digest.update(chunk)
                         if output is None and old_stream.read(len(chunk)) == chunk:
                             matched += len(chunk)
                             continue
@@ -68,8 +73,51 @@ def extract_frontend(archive, destination, previous):
                 else:
                     temporary.chmod(0o644)
                     os.replace(temporary, target)
+                inventory[str(relative)] = {'bytes': member.size, 'sha256': digest.hexdigest()}
             finally:
                 temporary.unlink(missing_ok=True)
             # Stream mode does not need to retain per-file metadata for the full build.
             stream.members.clear()
+    record = destination.parent / (destination.name + '-inventory.json')
+    record.write_text(json.dumps({'format': 1, 'files': inventory}, sort_keys=True))
+    record.chmod(0o600)
     return linked
+
+
+def verified_inventory(frontend):
+    """Inventory describes the original build, never inherited compatibility files."""
+    frontend = Path(frontend)
+    record = frontend.parent / (frontend.name + '-inventory.json')
+    if record.is_symlink() or not record.is_file():
+        raise ValueError('Bootstrap a verified original-build inventory before rollout')
+    value = json.loads(record.read_text())
+    if value.get('format') != 1 or not isinstance(value.get('files'), dict) or not value['files']:
+        raise ValueError('Invalid frontend inventory')
+    for name, expected in value['files'].items():
+        relative = PurePosixPath(name)
+        target = frontend.joinpath(*relative.parts)
+        if relative.is_absolute() or '..' in relative.parts or '\\' in name or target.is_symlink() or not target.resolve().is_relative_to(frontend.resolve()):
+            raise ValueError('Unsafe frontend inventory')
+        if not target.is_file() or target.stat().st_size != expected['bytes'] or hashlib.sha256(target.read_bytes()).hexdigest() != expected['sha256']:
+            raise ValueError('Original build file differs from inventory: ' + name)
+    return value['files']
+
+
+def carry_previous_assets(previous, destination):
+    """Keep one original generation for open tabs, without recursively carrying history."""
+    previous, destination = Path(previous), Path(destination)
+    files = verified_inventory(previous)
+    verified_inventory(destination)
+    retained = 0
+    for name in files:
+        if not name.startswith('_app/immutable/'):
+            continue
+        source, target = previous / name, destination / name
+        if target.exists():
+            if source.read_bytes() != target.read_bytes():
+                raise ValueError('Immutable asset name collision')
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.link(source, target)
+        retained += 1
+    return retained

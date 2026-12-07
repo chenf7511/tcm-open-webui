@@ -61,12 +61,14 @@ def verify_referenced_originals(stage):
     return len(required)
 
 
-def backup(root,*,dump_vector=True,retention=14):
+def _backup(root,*,dump_vector=True,retention=14,owned_stages):
     assert retention>=1,'Keep at least one completed snapshot'
     data=root/'data';assert (data/'webui.db').is_file()
-    assert shutil.disk_usage(root).free>512*1024**2,'Keep free space for live care'
+    snapshot_bytes=sum(p.stat().st_size for p in (data/'webui.db',data/'care_usage/usage.sqlite') if p.is_file())
+    assert shutil.disk_usage(root).free>snapshot_bytes+512*1024**2,'Keep space for snapshot plus live-care reserve'
     daily=root/'backups/daily';daily.mkdir(mode=0o700,parents=True,exist_ok=True)
     stamp=time.strftime('%Y%m%dT%H%M%SZ',time.gmtime());stage=daily/(stamp+'.partial');stage.mkdir(mode=0o700)
+    owned_stages.append(stage)
     sqlite_snapshot(data/'webui.db',stage/'webui.db')
     # The accounting DB is mutable: hardlinks would not produce a snapshot.
     usage=data/'care_usage/usage.sqlite'
@@ -119,6 +121,19 @@ def backup(root,*,dump_vector=True,retention=14):
         assert old.resolve().parent==daily.resolve() and old!=final
         shutil.rmtree(old)
     return manifest
+
+
+def backup(root,*,dump_vector=True,retention=14):
+    """A failed attempt owns only its new staging directory, never prior backups."""
+    root=Path(root).resolve();owned=[]
+    try:
+        return _backup(root,dump_vector=dump_vector,retention=retention,owned_stages=owned)
+    except BaseException:
+        for stage in owned:
+            if stage.exists():
+                assert stage.parent.resolve()==(root/'backups/daily').resolve() and not stage.is_symlink()
+                shutil.rmtree(stage)
+        raise
 
 
 if __name__=='__main__':

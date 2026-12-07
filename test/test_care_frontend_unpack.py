@@ -56,6 +56,29 @@ class FrontendUnpackTests(unittest.TestCase):
                     tool.extract_frontend(archive, root / 'new', old)
                 self.assertFalse((root / 'escape').exists())
 
+    def test_compatibility_keeps_one_original_generation_not_inherited_history(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);previous=root/'empty';previous.mkdir()
+            for i in range(4):
+                archive=root/(str(i)+'.tar.gz')
+                self.archive(archive,[(f'_app/immutable/version-{i}.js',str(i).encode(),'')])
+                current=root/str(i)/'frontend'
+                tool.extract_frontend(archive,current,previous)
+                if i:tool.carry_previous_assets(previous,current)
+                names={p.name for p in (current/'_app/immutable').iterdir()}
+                self.assertEqual(names,{f'version-{i}.js'} | ({f'version-{i-1}.js'} if i else set()))
+                self.assertEqual(set(tool.verified_inventory(current)),{f'_app/immutable/version-{i}.js'})
+                previous=current
+
+    def test_missing_or_tampered_original_inventory_blocks_carry(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);previous=root/'old';previous.mkdir()
+            with self.assertRaisesRegex(ValueError,'Bootstrap'):tool.verified_inventory(previous)
+            archive=root/'build.tar.gz';self.archive(archive,[('_app/immutable/a.js',b'original','')])
+            current=root/'new'/'frontend';tool.extract_frontend(archive,current,previous)
+            (current/'_app/immutable/a.js').write_bytes(b'tampered')
+            with self.assertRaisesRegex(ValueError,'differs'):tool.verified_inventory(current)
+
 
 if __name__ == '__main__':
     unittest.main()

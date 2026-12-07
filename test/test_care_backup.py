@@ -59,7 +59,7 @@ class IndependentBackupTest(unittest.TestCase):
             with patch.object(backup,'sqlite_snapshot',side_effect=concurrent_delete),patch.object(backup.time,'strftime',return_value='20261205T120000Z'):
                 with self.assertRaisesRegex(ValueError,'referenced originals missing'):backup.backup(root,dump_vector=False,retention=1)
             self.assertTrue(previous.is_dir());self.assertFalse((previous.parent/'20261205T120000Z').exists())
-            self.assertTrue((previous.parent/'20261205T120000Z.partial/webui.db').is_file())
+            self.assertFalse((previous.parent/'20261205T120000Z.partial').exists())
 
     def test_verified_source_packages_are_backed_up_but_partial_packages_are_not(self):
         with tempfile.TemporaryDirectory() as folder:
