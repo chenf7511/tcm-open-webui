@@ -20,6 +20,9 @@ import time
 from urllib.request import Request, urlopen
 
 ROOT = Path('/root/customer-care-preview')
+# All original columns stay byte/logically comparable across this reviewed
+# migration. An approved new actor column may contain only NULL at rollout.
+NULL_ADDITIONS = {'customer_care_document': ('adopted_by_user_id',)}
 import care_release_runtime as cloud
 run = cloud.run
 unpack_spec = importlib.util.spec_from_file_location('care_frontend_unpack', Path(__file__).with_name('care_frontend_unpack.py'))
@@ -154,7 +157,7 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
                       str(release / 'source/backend/open_webui') if mount['Destination'] == '/app/backend/open_webui' else mount['Source'])
             args.extend(['--mount', 'type=bind,src=' + source + ',dst=' + mount['Destination'] + (',readonly' if not mount['RW'] else '')])
             assert not source.startswith(('/root/projects/tcm-agent','/root/hospital-workspace-qa-')),'Retired source/evaluation mount refused'
-        assert cloud.snapshot(ROOT / 'data/webui.db') == before, 'Business data changed during stopped interval'
+        assert cloud.snapshot(ROOT / 'data/webui.db',reference=before,allowed_null_additions=NULL_ADDITIONS) == before, 'Business data changed during stopped interval'
         history=ROOT/'data/retained_history'
         assert (history/'history.sqlite').is_file() and (history/'knowledge.sqlite').is_file(),'Install and verify independent retained sources first'
         migration=release/'source/scripts/care-migration'
@@ -171,7 +174,12 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
             result=subprocess.run(command,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=180)
             cloud.private_file(ROOT/'migration'/('native-'+stamp+'-'+mode+'.log'),result.stdout)
             assert result.returncode==0,'Native account migration failed; inspect private migration log'
-            assert cloud.snapshot(ROOT/'data/webui.db')==before,'Account migration changed clinical rows'
+            assert cloud.snapshot(ROOT/'data/webui.db',reference=before,allowed_null_additions=NULL_ADDITIONS)==before,'Account migration changed clinical rows'
+        # Migrations have run in the offline containers above. Capture the last
+        # preservation proof before opening the runtime to legitimate writes;
+        # adoption after startup must not be mistaken for migration backfill.
+        after = cloud.snapshot(ROOT / 'data/webui.db',reference=before,allowed_null_additions=NULL_ADDITIONS)
+        assert after == before, 'Migration changed protected business values'
         run(*args, runtime_image)
         created = True
         for _ in range(120):
@@ -179,7 +187,6 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
             time.sleep(2)
         else: raise RuntimeError('Updated care service did not become healthy')
         run('systemctl', 'start', 'customer-care-preview.service')
-        after = cloud.snapshot(ROOT / 'data/webui.db')
         current = {**previous, 'commit': front, 'backend_commit': backend, 'image':runtime_image,
                    'authentication':'native_sms_and_platform_approval','legacy_auth_mount':False,
                    'frontend_sha256': front_sha, 'backend_sha256': backend_sha,
@@ -190,6 +197,10 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
                    'shared_identical_frontend_files':linked,
                    'snapshot_before_update': before, 'snapshot_after_update': after,
                    'snapshot_preserved_at_activation': before == after,
+                   'snapshot_verified_before_runtime_start': True,
+                   'snapshot_basis': 'pre_release_columns_with_explicit_nullable_addition_checks',
+                   'verified_nullable_additions': {table:[key for key in keys if key not in before[table]['columns']]
+                       for table,keys in NULL_ADDITIONS.items() if any(key not in before[table]['columns'] for key in keys)},
                    'master_prompt_version': json.loads((release / 'source/backend/open_webui/utils/customer_care_system.json').read_text())['version'],
                    'diagnostics_enabled': True}
         if pilot:

@@ -208,7 +208,7 @@ async def save_intake(resident_id: str, payload: IntakeUpdate, user=Depends(memb
         previous = dict(state.intake)
         now = int(time.time())
         answers = {
-            key: {**answer.model_dump(exclude_none=True), 'recorded_by': user.name, 'recorded_at': now,
+            key: {**answer.model_dump(exclude_none=True), 'recorded_by': user.name, 'recorded_by_user_id': user.id, 'recorded_at': now,
                   'source': 'team_report', 'confirmed': False}
             for key, answer in payload.answers.items()
             if answer.state != 'reported' or answer.value
@@ -319,6 +319,7 @@ async def adopt_plan(resident_id: str, document_id: str, payload: Adopt, user=De
         now = int(time.time())
         document.adopted_body = payload.body
         document.adopted_at, document.adopted_by = now, user.name
+        document.adopted_by_user_id = user.id
         # A replacement plan supersedes only outstanding tasks, keeping recorded responses intact.
         await db.execute(update(CareTask).where(
             CareTask.resident_id == resident_id, CareTask.status == 'pending'
@@ -357,6 +358,7 @@ async def record_note(resident_id: str, document_id: str, payload: RecordNote, u
             raise HTTPException(409, '另一位成员已更新记录，请刷新后重新核对。当前输入仍保留。')
         document.adopted_body = payload.body
         document.adopted_at, document.adopted_by = int(time.time()), user.name
+        document.adopted_by_user_id = user.id
         await db.commit()
     return {'id': document_id, 'already_recorded': False}
 
@@ -396,7 +398,8 @@ async def act_on_task(resident_id: str, task_id: str, payload: TaskAction, user=
             values.update(due_at=next_at, announced_at=None)
         else:
             values.update(status='completed' if payload.action == 'respond' else 'cancelled',
-                          response={'body': payload.response, 'author': user.name, 'recorded_at': now,
+                          response={'body': payload.response, 'author': user.name, 'actor_id': user.id, 'recorded_at': now,
+                                    'recording_event': 'response_saved' if payload.action == 'respond' else 'task_cancelled',
                                     'source': 'team_report', 'causal_claim': 'not_established'})
         if candidate:
             values['response'].update(

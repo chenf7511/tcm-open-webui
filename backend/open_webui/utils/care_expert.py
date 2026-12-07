@@ -61,7 +61,7 @@ async def load_review(db, identifier, user, *, expert=False, lock=False):
 
 async def freeze_snapshot(resident, user, identifier, include_assistant):
     from open_webui.models.chats import Chats
-    from open_webui.models.customer_care import CareState, CareDocument
+    from open_webui.models.customer_care import CareState, CareDocument, CareTask
     from open_webui.models.files import Files
     from open_webui.models.users import Users
     from open_webui.storage.provider import Storage
@@ -87,12 +87,21 @@ async def freeze_snapshot(resident, user, identifier, include_assistant):
         documents = (await db.scalars(select(CareDocument).where(CareDocument.resident_id == resident.id,
             CareDocument.kind.in_(('intake', 'wellness')), CareDocument.status.in_(('ready', 'adopted')))
             .order_by(CareDocument.created_at))).all()
-        records = [{key: getattr(item, key) for key in ('id', 'kind', 'body', 'source', 'status',
-            'adopted_body', 'adopted_by', 'adopted_at', 'created_at', 'author_id', 'author_name')} for item in documents]
+        records = [{**{key: getattr(item, key) for key in ('id', 'kind', 'body', 'source', 'status',
+            'adopted_body', 'adopted_by', 'adopted_at', 'created_at', 'author_id', 'author_name')},
+            **({'adopted_by_user_id': item.adopted_by_user_id}
+               if getattr(item, 'adopted_by_user_id', None) else {})} for item in documents]
+        followups = (await db.scalars(select(CareTask).where(CareTask.resident_id == resident.id)
+            .order_by(CareTask.created_at, CareTask.id))).all()
+        followup_records = [{key: getattr(item, key) for key in ('id', 'plan_id', 'question', 'due_at',
+            'status', 'response', 'author_id', 'author_name', 'created_at', 'updated_at', 'revision')}
+            for item in followups]
     sections = {
         'archive': {'id': resident.id, 'name': resident.name, 'number': resident.number, 'hospital_id': resident.group_id,
             'summary': resident.summary, 'summary_revision': resident.revision, 'reported_intake': state.intake if state else {},
-            'intake_revision': state.revision if state else None},
+            'intake_revision': state.revision if state else None,
+            'recorded_followups': followup_records,
+            'followup_boundary': '任务状态表示跟进记录状态；已回复不证明干预已实施、有效或因果成立。'},
         'conversation': messages, 'documents': records,
     }
     from open_webui.models.care_legacy import CareLegacyArchive

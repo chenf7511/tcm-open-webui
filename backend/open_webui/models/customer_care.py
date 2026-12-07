@@ -23,6 +23,7 @@ class CareDocument(Base):
     adopted_body = Column(Text, nullable=True)
     adopted_at = Column(BigInteger, nullable=True)
     adopted_by = Column(Text, nullable=True)
+    adopted_by_user_id = Column(Text, nullable=True)
     author_id = Column(Text, nullable=False)
     author_name = Column(Text, nullable=False)
     created_at = Column(BigInteger, nullable=False)
