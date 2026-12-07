@@ -312,12 +312,43 @@ async def recycle_bin(user=Depends(member), db=Depends(get_async_session)):
 
 
 @router.delete('/residents/{resident_id}/purge')
-async def permanently_delete(resident_id: str, payload: PermanentDelete, user=Depends(member)):
+async def permanently_delete(request: Request, response: Response, resident_id: str,
+                             payload: PermanentDelete, user=Depends(get_verified_user)):
     from open_webui.utils.customer_purge import purge_records
+    from open_webui.utils.care_workspace import hospital_scope
 
-    return await purge_records(user, str(payload.request_id), target={
-        'id': resident_id, 'revision': payload.revision, 'number': normalize_number(payload.number),
-    })
+    workspace = await purge_workspace(user.id, resident_id, str(payload.request_id),
+        request.headers.get('X-Care-Hospital-ID') or request.query_params.get('hospital'))
+    response.headers['Cache-Control'] = 'private, no-store'
+    with hospital_scope(workspace):
+        return await purge_records(user, str(payload.request_id), target={
+            'id': resident_id, 'revision': payload.revision, 'number': normalize_number(payload.number),
+        })
+
+
+async def purge_workspace(user_id: str, resident_id: str, request_id: str, requested: str | None):
+    """An exact retry may use its own receipt after the resident is gone.
+
+    Current hospital access is always checked again. A receipt belonging to a
+    different actor or target cannot grant access to that hospital or receipt.
+    The purge transaction still verifies the complete original request binding.
+    """
+    from open_webui.models.customer_purge import PurgeReceipt
+    from open_webui.utils.care_workspace import authorized_workspace
+
+    async with get_async_db() as db:
+        resident = await db.get(Resident, resident_id)
+        if resident is not None:
+            hospital_id = resident.group_id
+        else:
+            receipt = await db.get(PurgeReceipt, request_id)
+            if (receipt is None or receipt.actor_id != user_id or not isinstance(receipt.record_ids, list)
+                    or resident_id not in receipt.record_ids):
+                raise HTTPException(404, '未找到客户档案或本人删除回执')
+            hospital_id = receipt.group_id
+    if requested and requested != hospital_id:
+        raise HTTPException(404, '档案不属于当前医院')
+    return await authorized_workspace(user_id, hospital_id)
 
 
 @router.post('/recycle-bin/empty')

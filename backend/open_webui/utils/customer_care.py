@@ -149,6 +149,8 @@ def document_card(row):
         'id': row.id, 'kind': row.kind, 'status': row.status, 'body': row.body,
         'adopted_body': row.adopted_body, 'adopted_at': row.adopted_at,
         'adopted_by': row.adopted_by,
+        'adopted_by_user_id': getattr(row, 'adopted_by_user_id', None),
+        'author_id': row.author_id,
         'author': row.author_name, 'created_at': row.created_at,
         'methodology_version': row.source.get('methodology_version'),
         'source_revision': row.source.get('intake_revision'),
@@ -225,6 +227,7 @@ async def recorded_notes(db, resident_id):
     return [{
         'id': row.id, 'body': row.adopted_body[:6000], 'excerpt': len(row.adopted_body) > 6000,
         'recorded_by': row.adopted_by, 'recorded_at': row.adopted_at,
+        **({'recorded_by_user_id': row.adopted_by_user_id} if getattr(row, 'adopted_by_user_id', None) else {}),
         'source': 'reviewed_team_report', 'clinically_verified': False,
     } for row in rows]
 
@@ -330,7 +333,9 @@ async def source_snapshot(resident, user_id):
             'reported_intake': state.intake if state else {},
             'recorded_notes': await recorded_notes(db, resident.id),
             'field_labels': LABELS,
-            'active_plan': {'id': plan.id, 'body': plan.adopted_body, 'adopted_at': plan.adopted_at} if plan else None,
+            'active_plan': {'id': plan.id, 'body': plan.adopted_body, 'adopted_at': plan.adopted_at,
+                            **({'adopted_by_user_id': plan.adopted_by_user_id}
+                               if getattr(plan, 'adopted_by_user_id', None) else {})} if plan else None,
             'followups': [task_card(task) for task in tasks],
             'feedback': [{'author': item.author_name, 'body': item.body, 'time': item.created_at} for item in feedback],
             'methodology_version': BASELINE['methodology_version'],
