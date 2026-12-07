@@ -276,6 +276,36 @@ def idle_cache(path):
     return True
 
 
+def release_origins(root):
+    """Exact rollout paths outlive retired containers and partial tree removal."""
+    origins = {}
+    for receipt in (root / 'backups').glob('release-before-*.json'):
+        if not re.fullmatch(r'release-before-\d{14}\.json', receipt.name):
+            continue
+        try:
+            contained(receipt, root / 'backups')
+            value = json.loads(receipt.read_text())
+            if not isinstance(value, dict):continue
+            front, backend = value.get('commit'), value.get('backend_commit')
+            if not all(isinstance(v, str) and re.fullmatch('[a-f0-9]{40}', v) for v in (front, backend)):
+                continue
+            paths = [value.get(key) for key in ('frontend_release', 'backend_release')]
+            if not all(isinstance(p, str) and p for p in paths):continue
+            frontend, source = map(Path, paths)
+            release = frontend.parent
+            if (any(not p.is_absolute() or '..' in p.parts for p in (frontend, source))
+                    or release.parent != root / 'releases'
+                    or not re.fullmatch('[a-f0-9]{7,40}', release.name)
+                    or not backend.startswith(release.name)
+                    or frontend != release / 'frontend' or source != release / 'source'):
+                continue
+            contained(release, root / 'releases')
+            origins.setdefault(release, set()).add((front, backend))
+        except (OSError, ValueError):
+            continue  # An unreadable or malformed receipt cannot authorize deletion.
+    return {path: next(iter(values))[0] for path, values in origins.items() if len(values) == 1}
+
+
 def plan(root=ROOT, qa_roots=(QA,)):
     root = Path(root).resolve(); qa_roots = tuple(Path(p).resolve() for p in qa_roots)
     release, retired, mounts = context(root, qa_roots)
@@ -290,12 +320,21 @@ def plan(root=ROOT, qa_roots=(QA,)):
             actions.append({'kind': 'trim_assets', 'path': p, 'compatibility': frontends,
                             'extra_files': len(extra), 'fingerprint': fingerprint(p)})
     candidates = backup_candidates(root, mounts)
+    origins = release_origins(root)
     for p in (root / 'releases').iterdir():
         version = p / 'frontend/_app/version.json'
-        if not re.fullmatch('[a-f0-9]{7,40}', p.name) or not version.is_file():
+        if not re.fullmatch('[a-f0-9]{7,40}', p.name) or version.is_symlink():
             continue
-        front = json.loads(version.read_text()).get('version', '')
-        known_release = isinstance(front, str) and front.startswith(p.name)
+        front = None
+        if version.is_file():
+            try:
+                value = json.loads(version.read_text())
+                front = value.get('version') if isinstance(value, dict) else None
+            except (OSError, ValueError):continue
+            if not isinstance(front, str) or (p in origins and front != origins[p]):continue
+        elif version.exists() or p not in origins:
+            continue
+        known_release = p in origins or isinstance(front, str) and front.startswith(p.name)
         # Rollouts name the directory after the backend, which may differ from
         # the frontend commit. Require both immutable labels and the actual
         # retired frontend mount before recognizing this additional layout.

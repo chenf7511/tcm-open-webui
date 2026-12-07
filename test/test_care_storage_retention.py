@@ -150,6 +150,99 @@ class RetentionTests(unittest.TestCase):
         (old/'_app/version.json').write_text(json.dumps({'version':'d'*40}))
         row['Config']={'Labels':{'vip.ican.care.backend':'c'*40,'vip.ican.care.release':'d'*40}}
 
+    def release_receipt(self, root, frontend, **changes):
+        value={'commit':json.loads((frontend/'_app/version.json').read_text())['version'],
+               'backend_commit':frontend.parent.name.ljust(40,frontend.parent.name[0]),
+               'frontend_release':str(frontend),'backend_release':str(frontend.parent/'source')}
+        value.update(changes)
+        receipt=root/'backups/release-before-20261207000000.json'
+        receipt.write_text(json.dumps(value))
+        return receipt
+
+    def test_release_receipt_recovers_split_directory_after_container_is_already_gone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);qa,a,b,old,rows=self.fixture(root)
+            self.split_release(old,rows[-1]);self.release_receipt(root,old);rows.pop()
+            with patch.object(tool,'ROOT',root),patch.object(tool,'QA',qa),patch.object(tool,'containers',return_value=rows):
+                value=tool.plan(root,[qa]);result=tool.apply(value)
+            self.assertEqual([x['kind'] for x in result],['remove_tree'])
+            self.assertFalse(old.parent.exists());self.assertTrue(a.is_dir());self.assertTrue(b.is_dir())
+
+    def test_release_receipt_retries_after_container_removal_or_partial_tree_removal(self):
+        for interruption in ('progress','partial_tree'):
+            with self.subTest(interruption=interruption),tempfile.TemporaryDirectory() as folder:
+                root=Path(folder);qa,a,b,old,rows=self.fixture(root)
+                self.split_release(old,rows[-1]);self.release_receipt(root,old)
+                def remove(args,**kwargs):
+                    self.assertEqual(args[:2],['docker','rm'])
+                    rows[:]=[r for r in rows if r['Id']!=args[2]]
+                def progress(results):
+                    if interruption=='progress':raise RuntimeError('synthetic crash after docker rm')
+                def partial_tree(path):
+                    self.assertEqual(path,old.parent)
+                    (old/'_app/version.json').unlink()
+                    raise OSError('synthetic interrupted directory removal')
+                with patch.object(tool,'ROOT',root),patch.object(tool,'QA',qa),patch.object(tool,'containers',side_effect=lambda:rows),patch.object(tool.subprocess,'run',side_effect=remove),patch.object(tool.subprocess,'check_output',side_effect=lambda args,**kw:json.dumps([r for r in rows if r['Id']==args[-1]])):
+                    original=tool.plan(root,[qa])
+                    with patch.object(tool.shutil,'rmtree',side_effect=partial_tree):
+                        with self.assertRaisesRegex((RuntimeError,OSError),'synthetic'):
+                            tool.apply(original,progress)
+                    self.assertTrue(old.parent.exists())
+                    self.assertEqual(len(rows),2)
+                    if interruption=='partial_tree':self.assertFalse((old/'_app/version.json').exists())
+                    with self.assertRaisesRegex(ValueError,'stale'):tool.apply(original)
+                    retry=tool.plan(root,[qa]);result=tool.apply(retry)
+                self.assertEqual([x['kind'] for x in result],['remove_tree'])
+                self.assertFalse(old.parent.exists());self.assertTrue(a.is_dir());self.assertTrue(b.is_dir())
+
+    def test_release_receipt_rejects_malformed_values_and_mismatched_paths(self):
+        invalid=('json','list','missing','short_commit','bad_backend','wrong_backend','wrong_front',
+                 'relative','traversal','outside','frontend_path','source_path','filename','conflict')
+        for fault in invalid:
+            with self.subTest(fault=fault),tempfile.TemporaryDirectory() as folder:
+                root=Path(folder);qa,a,b,old,rows=self.fixture(root)
+                self.split_release(old,rows[-1]);rows.pop();receipt=self.release_receipt(root,old)
+                value=json.loads(receipt.read_text())
+                if fault=='json':receipt.write_text('{')
+                elif fault=='list':receipt.write_text('[]')
+                elif fault=='filename':receipt.rename(receipt.with_name('release-before-unknown.json'))
+                else:
+                    if fault=='missing':value.pop('backend_release')
+                    elif fault=='short_commit':value['commit']='d'*7
+                    elif fault=='bad_backend':value['backend_commit']=None
+                    elif fault=='wrong_backend':value['backend_commit']='e'*40
+                    elif fault=='wrong_front':value['commit']='e'*40
+                    elif fault=='relative':value['frontend_release']='releases/ccccccc/frontend'
+                    elif fault=='traversal':value['backend_release']=str(old.parent/'..'/'ccccccc'/'source')
+                    elif fault=='outside':
+                        value['frontend_release']=str(root/'other/ccccccc/frontend')
+                        value['backend_release']=str(root/'other/ccccccc/source')
+                    elif fault=='frontend_path':value['frontend_release']=str(old.parent/'other')
+                    elif fault=='source_path':value['backend_release']=str(root/'releases/eeeeeee/source')
+                    elif fault=='conflict':
+                        other={**value,'backend_commit':'c'*39+'e'}
+                        receipt.with_name('release-before-20261207000001.json').write_text(json.dumps(other))
+                    receipt.write_text(json.dumps(value))
+                with patch.object(tool,'containers',return_value=rows):value=tool.plan(root,[qa])
+                self.assertNotIn(str(old.parent),{x.get('path') for x in value['actions']})
+                self.assertTrue(old.is_dir())
+
+    def test_release_receipts_preserve_current_previous_unknown_mounts_and_pins(self):
+        for protected in ('current','previous','mount','pin'):
+            with self.subTest(protected=protected),tempfile.TemporaryDirectory() as folder:
+                root=Path(folder);qa,a,b,old,rows=self.fixture(root)
+                self.split_release(old,rows[-1]);rows.pop()
+                target=a if protected=='current' else b if protected=='previous' else old
+                self.release_receipt(root,target)
+                if protected=='pin':(old.parent/'.pin').touch()
+                elif protected=='mount':
+                    rows.append({'Id':'unknown','Name':'/operator-retained','Created':'',
+                        'State':{'Running':False,'Status':'exited'},
+                        'Mounts':[{'Source':str(old.parent/'source'),'Destination':'/evidence'}]})
+                with patch.object(tool,'containers',return_value=rows):value=tool.plan(root,[qa])
+                self.assertNotIn(str(target.parent),{x.get('path') for x in value['actions']})
+                self.assertTrue(target.is_dir())
+
     def test_split_frontend_backend_release_is_reclaimed_with_its_retired_container(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);qa,a,b,old,rows=self.fixture(root)
