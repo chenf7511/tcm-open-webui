@@ -36,6 +36,7 @@ export type CareDocument = {
 	created_at: number;
 	methodology_version: string;
 	source_revision: number;
+	workflow_state?: CareWorkflowState | null;
 	source_replies?: { id: string; content: string; author: string; timestamp: number }[];
 	source_files?: { id: string; name: string }[];
 };
@@ -48,6 +49,15 @@ export type CareTask = {
 	response: { body: string; author: string; recorded_at: number } | null;
 	author: string;
 	revision: number;
+};
+export type CareWorkflowState = {
+	version: string;
+	sha256: string;
+	adopted_plan: { id: string; body: string; adopted_at: number;
+		adopted_by: string; adopted_by_user_id: string | null } | null;
+	followups: CareTask[];
+	expert_reviews: { id: string; version: number; delivered_at: number; comparison: string;
+		clinical_use: string; clinical_note: string; clinical_actor: string | null }[];
 };
 export type CareSnapshot = {
     has_legacy_sources?: boolean;
@@ -80,6 +90,7 @@ export type CareSnapshot = {
 	collection?: { completed: boolean; group_id: string; started: boolean };
 	active_plan_id: string | null;
 	active_plan: CareDocument | null;
+	workflow_state?: CareWorkflowState;
 	has_context: boolean;
 	documents: CareDocument[];
 	tasks: CareTask[];

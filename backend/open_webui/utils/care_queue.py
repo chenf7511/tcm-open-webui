@@ -434,6 +434,10 @@ async def execute(app,job):
                     if reused:
                         refreshed['reused_document_id'] = reused.id
                         document.status = 'ready'; document.body = reused.body
+                    from open_webui.utils.care_workflow import for_document
+                    # A reused body retains its own original display evidence.
+                    # Older reports without a snapshot must never inherit today's state.
+                    refreshed['_display_workflow'] = await for_document(db, resident.id, reused)
                     document.source = refreshed
                     await db.commit()
                 if not reused:
