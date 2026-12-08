@@ -122,7 +122,7 @@ def material_fingerprint(source):
     # Related-case search is a reference view, not a new event in this archive.
     material={key:value for key,value in source.items() if key not in (
         'material_digest','queue_request_id','accepted_input_digest','reused_document_id','conversation_policy',
-        'context_scope')}
+        'context_scope','_display_workflow')}
     if source.get('conversation_material_digest'):
         for key in ('recent_conversation','history_scope','conversation_summary','earlier_report_references'):
             material.pop(key,None)
@@ -154,6 +154,7 @@ def document_card(row):
         'author': row.author_name, 'created_at': row.created_at,
         'methodology_version': row.source.get('methodology_version'),
         'source_revision': row.source.get('intake_revision'),
+        'workflow_state': row.source.get('_display_workflow'),
         **({'source_replies': [message for message in row.source.get('recent_conversation', [])
                              if message.get('role') == 'user'],
             'source_files': [{'id': file['id'], 'name': file['name']}
@@ -491,7 +492,8 @@ async def generate_document(request, document_id, user):
             document.body = '档案已移入回收站，本次整理已停止。'
             await db.commit()
             return
-        source, kind, attempt_started = document.source, document.kind, document.updated_at
+        from open_webui.utils.care_workflow import clinical_source
+        source, kind, attempt_started = clinical_source(document.source), document.kind, document.updated_at
         resident_id = document.resident_id
     raw_result = None
     try:

@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 岐元记录展示 2026.12.08.1 - 2026-12-08
+
+- 档案可直接核对已采用原文、跟进回执及专家意见的临床使用范围，区分任务关闭与治疗完成。
+- 新文书保存生成时的记录快照，后续采用或反馈变化不改写旧文书证据；旧文书不补造历史状态。
+- 保持现有临床提示和推理输入，展示快照不重复带入生成或专家送审；本次展示改进不代表模型医学能力验收通过。
+
 ## 岐元配置与回归 2026.12.07.5 - 2026-12-07
 
 - 临床提示版本独立锁定，预算和机构范围开关不再切换临床策略；保持线上 v8 四类任务的完整提示证据不变。

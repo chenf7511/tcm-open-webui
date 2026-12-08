@@ -195,6 +195,8 @@ class DocumentActorProjection(unittest.TestCase):
 
 class ExpertSnapshotProvenance(unittest.TestCase):
     def project(self, name, **namespace):
+        from open_webui.utils.care_workflow import clinical_source
+        namespace['clinical_source'] = clinical_source
         tree = ast.parse((ROOT/'backend/open_webui/utils/care_expert.py').read_text(encoding='utf-8'))
         freeze = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == 'freeze_snapshot')
         nodes = [n for n in ast.walk(freeze) if isinstance(n, ast.Assign)
@@ -205,7 +207,8 @@ class ExpertSnapshotProvenance(unittest.TestCase):
 
     def test_expert_packet_keeps_legacy_actor_unknown_and_explicit_adopter_separate(self):
         raw = 'literal {{USER}} 😀 ' + 'source original '*700
-        common = dict(id='one', kind='wellness', body=raw, source={'raw': raw}, status='ready',
+        common = dict(id='one', kind='wellness', body=raw,
+            source={'raw': raw, '_display_workflow': {'adopted_plan': {'body': 'display only'}}}, status='ready',
             adopted_body='selected subset', adopted_by='same display name', adopted_at=1,
             created_at=0, author_id='draft-initiator', author_name='same display name')
         legacy = SimpleNamespace(**common, adopted_by_user_id=None)
@@ -312,7 +315,7 @@ class ExpertSnapshotDatabase(unittest.IsolatedAsyncioTestCase):
                 ('other-plan', 'other', 'wellness', 'ready', 'other-operator'),
             ):
                 db.add(self.models.CareDocument(id=identifier, resident_id=resident_id, kind=kind,
-                    input_digest=identifier, source={'literal': text}, status=status, body=text,
+                    input_digest=identifier, source={'literal': text, '_display_workflow': {'sha256':'display-only'}}, status=status, body=text,
                     adopted_body=text, adopted_at=2, adopted_by='shared display name',
                     adopted_by_user_id=actor, author_id='draft-initiator', author_name='shared display name',
                     created_at=1, updated_at=2))
@@ -331,7 +334,8 @@ class ExpertSnapshotDatabase(unittest.IsolatedAsyncioTestCase):
                 question='must not leak', due_at=0, status='completed', response={'body': 'OTHER_ARCHIVE'},
                 author_id='other-author', author_name='other', created_at=0, updated_at=0, revision=1))
             await db.commit()
-        packet = await self.freeze(self.resident, self.user, 'first', True)
+        with patch('time.time', return_value=100):
+            packet = await self.freeze(self.resident, self.user, 'first', True)
         archive = packet['sections']['archive']; tasks = archive['recorded_followups']
         self.assertEqual([task['id'] for task in tasks], [f'task-{index:03}' for index in range(62)])
         self.assertEqual({task['status'] for task in tasks}, {'pending', 'completed', 'cancelled'})
@@ -351,7 +355,19 @@ class ExpertSnapshotDatabase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(documents['new-plan']['adopted_by_user_id'], 'adopter')
         self.assertEqual(documents['new-plan']['author_id'], 'draft-initiator')
         self.assertEqual(documents['new-plan']['body'], text)
+        self.assertEqual(documents['new-plan']['source'], {'literal': text})
+        async with self.sessions() as db:
+            original = await db.get(self.models.CareDocument, 'new-plan')
+            self.assertEqual(original.source['_display_workflow'], {'sha256': 'display-only'})
         frozen = json.dumps(packet, ensure_ascii=False, sort_keys=True)
+        self.assertNotIn('_display_workflow', frozen)
+        async with self.sessions() as db:
+            original = await db.get(self.models.CareDocument, 'new-plan')
+            original.source = {**original.source, '_display_workflow': {'sha256':'changed-display'}}
+            await db.commit()
+        with patch('time.time', return_value=100):
+            unchanged = await self.freeze(self.resident, self.user, 'display-change', True)
+        self.assertEqual(json.dumps(unchanged, ensure_ascii=False, sort_keys=True), frozen)
         self.assertNotIn('OTHER_ARCHIVE', frozen)
         async with self.sessions() as db:
             task = await db.get(self.models.CareTask, 'task-002')

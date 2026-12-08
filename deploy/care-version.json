@@ -1,6 +1,6 @@
 {
   "product": "岐元中医智能体",
-  "version": "2026.12.07.5",
+  "version": "2026.12.08.1",
   "upstream_version": "0.13.5",
-  "scope": "independent clinical policy pin, automated care regressions and bounded release retention"
+  "scope": "authoritative workflow record display and immutable document evidence; clinical policy unchanged"
 }

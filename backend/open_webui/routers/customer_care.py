@@ -17,6 +17,7 @@ from open_webui.models.chat_messages import ChatMessage, ChatMessages
 from open_webui.models.hospital import Resident, is_workspace_member
 from open_webui.utils.auth import get_admin_user
 from open_webui.routers.hospital import get_resident, member
+from open_webui.utils.care_workflow import load as workflow_records
 from open_webui.utils.customer_care import (
     FIELD_KEYS, catalogue, digest, material_fingerprint, material_is_current, document_card, followup_candidates, generate_document, source_snapshot,
     start_conversation, task_card, collection_card, intake_progress_id,
@@ -170,6 +171,7 @@ async def read_care(resident_id: str, user=Depends(member)):
             'client': source['client'], 'collection': collection_card(progress),
             'active_plan_id': state.active_plan_id,
             'active_plan': document_card(active) if active else None,
+            'workflow_state': await workflow_records(db, resident_id),
             'has_context': bool(state.intake or resident.summary or has_history or source.get('legacy_sources')),
             'has_legacy_sources': bool(source.get('legacy_sources')), 'has_live_conversation': has_history,
             'documents': [document_card(row) for row in documents],

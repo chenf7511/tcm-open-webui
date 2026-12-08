@@ -3,6 +3,7 @@
 	import Modal from '$lib/components/common/Modal.svelte';
 	import CareIntakeCard from './CareIntakeCard.svelte';
 	import Markdown from '$lib/components/chat/Messages/Markdown.svelte';
+	import CareWorkflowState from './CareWorkflowState.svelte';
 	import {
 		readCare,
 		prepareCareDocument,
@@ -365,6 +366,10 @@
 	<CareIntakeCard {residentId} {data} on:saved={intakeSaved} />
 {/if}
 
+{#if data?.workflow_state && !inlineIntakeVisible}
+	<CareWorkflowState state={data.workflow_state} />
+{/if}
+
 <Modal
 	show={mode !== null}
 	on:close={() => (mode = null)}
@@ -520,6 +525,9 @@
 						/>
 					{/key}
 				</div>
+				{#if selectedDocument.workflow_state}
+					<CareWorkflowState state={selectedDocument.workflow_state} historical={true} />
+				{/if}
 				{#if selectedDocument.adopted_at}
 					<p class="muted">
 						{selectedDocument.adopted_by} · {formatDate(selectedDocument.adopted_at)} 记录采用
