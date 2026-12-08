@@ -67,6 +67,7 @@ async def freeze_snapshot(resident, user, identifier, include_assistant):
     from open_webui.storage.provider import Storage
     from open_webui.utils.access_control.files import has_access_to_file
     from open_webui.utils.customer_care import conversation_branch
+    from open_webui.utils.care_workflow import clinical_source
     chat = await Chats.get_chat_by_id(resident.chat_id)
     if not chat or not await Chats.has_chat_access(resident.chat_id, user):
         raise HTTPException(404, '未找到可提交的档案会话')
@@ -87,7 +88,8 @@ async def freeze_snapshot(resident, user, identifier, include_assistant):
         documents = (await db.scalars(select(CareDocument).where(CareDocument.resident_id == resident.id,
             CareDocument.kind.in_(('intake', 'wellness')), CareDocument.status.in_(('ready', 'adopted')))
             .order_by(CareDocument.created_at))).all()
-        records = [{**{key: getattr(item, key) for key in ('id', 'kind', 'body', 'source', 'status',
+        records = [{**{key: clinical_source(item.source) if key == 'source' else getattr(item, key)
+            for key in ('id', 'kind', 'body', 'source', 'status',
             'adopted_body', 'adopted_by', 'adopted_at', 'created_at', 'author_id', 'author_name')},
             **({'adopted_by_user_id': item.adopted_by_user_id}
                if getattr(item, 'adopted_by_user_id', None) else {})} for item in documents]
