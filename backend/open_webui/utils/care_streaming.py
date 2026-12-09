@@ -29,7 +29,7 @@ def document_id(message_id, kind, *, resident_id):
 def complete_reply(message):
     from open_webui.utils.care_stream_checkpoint import incomplete
     return bool(message and message.get('role') == 'assistant' and message.get('done') is True
-                and not incomplete(message) and not (message.get('usage') or {}).get('incomplete')
+                and not incomplete(message)
                 and isinstance(message.get('content'), str) and message['content'].strip()
                 and not (message.get('meta') or {}).get('source'))
 
@@ -43,10 +43,15 @@ def result_source(frozen, current, message_id, request_id):
     """Keep facts from inference time and anchor the completed conversation."""
     from open_webui.utils.customer_care import material_fingerprint
     result = copy.deepcopy(frozen)
-    for key in HISTORY_KEYS:
+    # Digests anchor adoption after the completed reply. The stored input view
+    # stays at inference time and must not claim the result was its own input.
+    for key in ('conversation_digest', 'conversation_material_digest'):
         if key in current:
             result[key] = copy.deepcopy(current[key])
-    result['_stream_generation'] = {'reply_message_id': message_id, 'queue_request_id': request_id}
+    result['recent_conversation'] = [item for item in result.get('recent_conversation', [])
+                                     if item.get('id') != message_id]
+    result['_stream_generation'] = {'reply_message_id': message_id, 'queue_request_id': request_id,
+        'inference_conversation_digest': frozen.get('conversation_material_digest')}
     result['material_digest'] = material_fingerprint(result)
     return result
 

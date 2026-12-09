@@ -9,12 +9,16 @@ class StreamResults(unittest.TestCase):
         reply = {'id': 'reply', 'role': 'assistant', 'done': True, 'content': '已有正文'}
         self.assertTrue(complete_reply(reply))
         for extra in ({'done': False}, {'error': {'content': 'upstream stopped'}},
-                      {'usage': {'incomplete': True}},
                       {'meta': {'care_generation': {'status': 'interrupted'}}},
                       {'output': [{'type': 'message', 'status': 'incomplete'}]},
                       {'content': ' '}, {'meta': {'source': 'scheduled_followup'}}):
             with self.subTest(extra=extra):
                 self.assertFalse(complete_reply({**reply, **extra}))
+
+    def test_missing_usage_receipt_is_not_a_missing_clinical_reply(self):
+        self.assertTrue(complete_reply({'role': 'assistant', 'done': True, 'content': '完整正文',
+            'usage': {'incomplete': True},
+            'output': [{'type': 'message', 'status': 'completed'}]}))
 
     def test_selection_identity_is_message_and_task_scoped(self):
         first = document_id('one', 'wellness', resident_id='archive-a')

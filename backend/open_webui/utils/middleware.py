@@ -5856,7 +5856,8 @@ async def streaming_chat_response_handler(response, ctx):
                                     )
                                 reasoning_item['status'] = 'completed'
 
-                    incomplete = finish_reason in {'length', 'content_filter', 'incomplete', 'failed'}
+                    incomplete = finish_reason in {'length', 'content_filter', 'incomplete', 'failed'} or (
+                        metadata.get('hospital_resident_chat') and finish_reason is None)
                     if incomplete and metadata.get('hospital_resident_chat'):
                         request.state.care_incomplete_reason = finish_reason
                         for item in output:
