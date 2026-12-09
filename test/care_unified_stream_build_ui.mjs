@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 const {chromium}=createRequire(import.meta.url)('playwright');
-const origin='http://127.0.0.1:28190';
+const origin=process.env.CARE_TEST_URL || 'http://127.0.0.1:28190';
+assert.equal(new URL(origin).hostname,'127.0.0.1');
 const fixture=JSON.parse(await readFile(process.env.CARE_STREAM_FIXTURE,'utf8'));
 const scenario=JSON.parse(await readFile(process.env.CARE_STREAM_SCENARIO,'utf8'));
 assert(fixture.synthetic_only && scenario.synthetic_only);
@@ -72,6 +73,18 @@ try{
   await page.getByRole('button',{name:'采用并安排跟进',exact:true}).click();
   await until(async()=>(await api('doctor',care)).active_plan?.adopted_body?.includes('SYNTH_UI_ADOPT_EXACT'),'human adoption');
   report.checks.button_stream_and_exact_review=true;
+  await page.getByRole('button',{name:'整理本次记录',exact:true}).click();
+  await until(()=>report.requests.length===2,'record shortcut submits native request');
+  const recordRequest=report.requests[1];assert.equal(recordRequest.task,'intake');assert.equal(recordRequest.stream,true);
+  await until(async()=>{
+    const q=await api('doctor',care+'/requests');return q.items.find(x=>x.id===recordRequest.id)?.status==='completed';
+  },'streamed record completes');
+  await page.getByRole('button',{name:'核对本次记录',exact:true}).waitFor({timeout:30000});
+  await page.getByRole('button',{name:'核对本次记录',exact:true}).click();
+  await page.getByRole('checkbox',{name:'已核对报告来源、未知项及内容'}).check();
+  await page.getByRole('button',{name:'确认保存记录',exact:true}).click();
+  await until(async()=>(await api('doctor',care)).documents.some(d=>d.reply_message_id===recordRequest.reply && d.adopted_at),'record human confirmation');
+  assert.equal(report.requests.length,2);report.checks.streamed_record_human_confirmation=true;
   const mobile=clients.nurse.page;await mobile.goto(url);
   await mobile.locator('.chat-pane [contenteditable="true"]').first().waitFor({timeout:90000});
   const mobileLater=mobile.getByRole('button',{name:'稍后填写',exact:true});if(await mobileLater.isVisible())await mobileLater.click();
@@ -85,6 +98,6 @@ try{
   await until(async()=>(await page.locator('body').innerText()).includes('SYNTH_LEGACY_DIAGNOSIS'),'migrated original can be read');
   await page.screenshot({path:output+'/legacy-original.png'});
   report.checks.migrated_original_read_only=true;
-  assert.equal(report.requests.length,1);assert.deepEqual(errors,[]);report.checks.no_browser_errors=true;
+  assert.equal(report.requests.length,2);assert.deepEqual(errors,[]);report.checks.no_browser_errors=true;
   await writeFile(output+'/report.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report));
 }finally{await browser.close()}
