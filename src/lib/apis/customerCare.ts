@@ -29,6 +29,7 @@ export type CareDocument = {
 	kind: 'guidance' | 'wellness' | 'intake';
 	status: 'generating' | 'ready' | 'failed';
 	body: string;
+	reply_message_id?: string | null;
 	adopted_body: string | null;
 	adopted_at: number | null;
 	adopted_by: string | null;
@@ -60,6 +61,8 @@ export type CareWorkflowState = {
 		clinical_use: string; clinical_note: string; clinical_actor: string | null }[];
 };
 export type CareSnapshot = {
+    generation_pending?: boolean;
+    latest_reply?: { id: string; can_review: boolean; kind?: 'intake' | 'wellness' } | null;
     has_legacy_sources?: boolean;
     has_live_conversation?: boolean;
 	revision: number;
@@ -129,6 +132,8 @@ export const saveIntake = (
 	}>(path(id) + '/intake', 'PUT', { revision, answers, ...progress });
 export const prepareCareDocument = (id: string, kind: CareDocument['kind'], retry = false) =>
 	hospitalRequest<CareDocument>(path(id) + '/documents', 'POST', { kind, retry });
+export const saveCareReply = (id: string, messageId: string, kind: 'wellness' | 'intake') =>
+	hospitalRequest<CareDocument>(path(id) + '/replies/' + encodeURIComponent(messageId) + '/document', 'POST', { kind });
 export const startCareConversation = (id: string) => hospitalRequest(path(id) + '/start', 'POST');
 export const recordCareNote = (id: string, documentId: string, body: string) =>
 	hospitalRequest(path(id) + '/documents/' + encodeURIComponent(documentId) + '/record', 'POST', {

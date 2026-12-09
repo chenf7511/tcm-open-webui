@@ -1146,6 +1146,8 @@ async def chat_completion(
         accepted = await enqueue_native(request, form_data, user)
         if accepted is not None:
             return JSONResponse(accepted, status_code=202)
+    # Task selection is validated and durably accepted by the archive queue.
+    form_data.pop('care_task', None)
     if not request.app.state.MODELS:
         await get_all_models(request, user=user)
 

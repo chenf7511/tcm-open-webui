@@ -6,9 +6,9 @@ from datetime import datetime
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, update, or_
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from open_webui.internal.db import get_async_db
@@ -19,7 +19,7 @@ from open_webui.utils.auth import get_admin_user
 from open_webui.routers.hospital import get_resident, member
 from open_webui.utils.care_workflow import load as workflow_records
 from open_webui.utils.customer_care import (
-    FIELD_KEYS, catalogue, digest, material_fingerprint, material_is_current, document_card, followup_candidates, generate_document, source_snapshot,
+    FIELD_KEYS, catalogue, digest, material_fingerprint, material_is_current, document_card, followup_candidates, source_snapshot,
     start_conversation, task_card, collection_card, intake_progress_id,
     LEGACY_GROUP_IDS, SCREENING_IDS,
 )
@@ -169,6 +169,8 @@ async def read_care(resident_id: str, user=Depends(member)):
         return {
             'revision': state.revision, 'intake': state.intake, 'catalogue': catalogue(),
             'client': source['client'], 'collection': collection_card(progress),
+            'generation_pending': source.get('_display_generation_pending', False),
+            'latest_reply': source.get('_display_latest_reply'),
             'active_plan_id': state.active_plan_id,
             'active_plan': document_card(active) if active else None,
             'workflow_state': await workflow_records(db, resident_id),
@@ -246,52 +248,21 @@ async def save_intake(resident_id: str, payload: IntakeUpdate, user=Depends(memb
     return {'revision': payload.revision + 1, 'intake': revised, 'collection': collection}
 
 
-@router.post('/{resident_id}/documents')
-async def prepare_document(
-    request: Request, resident_id: str, payload: Generate, background_tasks: BackgroundTasks, user=Depends(member),
-):
+@router.post('/{resident_id}/documents', status_code=202)
+async def prepare_document(request: Request, resident_id: str, payload: Generate, user=Depends(member)):
+    """Old clients enqueue the same streamed conversation; no background inference."""
+    from open_webui.utils.care_streaming import enqueue_task
     async with get_async_db() as db:
-        resident = await get_resident(db, resident_id, lock=True)
-        state = await state_for(db, resident_id)
-        risk = state.intake.get('risk_screening', {})
-        if payload.kind == 'wellness' and risk.get('state') == 'reported' and risk.get('selected_options'):
-            raise HTTPException(409, '当前记录有需优先处理的情况，请先由医护人员核实处置并更新记录，再生成康养方案。')
-        source = await source_snapshot(resident, user.id)
-        fingerprint = material_fingerprint(source)
-        query = select(CareDocument).where(
-            CareDocument.resident_id == resident_id, CareDocument.kind == payload.kind,
-            or_(CareDocument.input_digest == fingerprint, CareDocument.source['material_digest'].as_string() == fingerprint),
-        )
-        existing = await db.scalar(query)
-        now = int(time.time())
-        if existing:
-            if existing.status != 'failed' or not payload.retry:
-                await db.commit()
-                return document_card(existing)
-            changed = await db.execute(update(CareDocument).where(
-                CareDocument.id == existing.id, CareDocument.status == 'failed'
-            ).values(status='generating', body='', updated_at=now))
-            if changed.rowcount:
-                from open_webui.utils.care_queue import enqueue_document
-                await enqueue_document(resident_id, existing.id, user, db=db)
-            await db.commit()
-            await db.refresh(existing)
-            return document_card(existing)
-        document = CareDocument(
-            id=str(uuid4()), resident_id=resident_id, kind=payload.kind, input_digest=fingerprint,
-            source=source, status='generating', body='', author_id=user.id, author_name=user.name,
-            created_at=now, updated_at=now,
-        )
-        db.add(document)
-        try:
-            await db.flush()
-            from open_webui.utils.care_queue import enqueue_document
-            await enqueue_document(resident_id, document.id, user, db=db)
-            await db.commit()
-        except IntegrityError:
-            await db.rollback()
-            return document_card(await db.scalar(query))
-        return document_card(document)
+        resident = await get_resident(db, resident_id)
+    return await enqueue_task(request, resident, user, payload.kind)
+
+
+@router.post('/{resident_id}/replies/{message_id}/document')
+async def save_stream_reply(resident_id: str, message_id: str, payload: Generate, user=Depends(member)):
+    from open_webui.utils.care_streaming import save_reply
+    async with get_async_db() as db:
+        resident = await get_resident(db, resident_id)
+    return await save_reply(resident, user, message_id, payload.kind)
 
 
 @router.post('/{resident_id}/documents/{document_id}/adopt')

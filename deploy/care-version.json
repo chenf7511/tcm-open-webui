@@ -1,6 +1,6 @@
 {
   "product": "岐元中医智能体",
-  "version": "2026.12.08.1",
+  "version": "2026.12.09.1",
   "upstream_version": "0.13.5",
-  "scope": "authoritative workflow record display and immutable document evidence; clinical policy unchanged"
+  "scope": "unified native streaming conversation, exact reply review and historical data continuity"
 }
