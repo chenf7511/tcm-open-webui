@@ -30,7 +30,15 @@ GitHub Codespaces的开发容器配置来自仓库，见[GitHub说明](https://d
 
 选择符合 `package.json` engines的Node22，使用 `npm ci`。前端开发为 `npm run dev -- --host 0.0.0.0`；Vite的 `WEBUI_BACKEND_URL` 默认指向同一云端工作区的localhost:8080。转发端口保持私有，不将开发应用直接公开给医院。
 
-完整后台需要另外的应用虚拟环境安装 `backend/requirements.txt`，或使用已有受控应用镜像。轻量测试环境不能替代完整后台依赖。非敏感配置示例在 `.devcontainer/care.env.example`，其中DATA_DIR是开发工作区内的独立目录。完整后台经批准的启动方式见 `backend/start.sh`；直接Uvicorn必须显式注入稳定随机的 `WEBUI_SECRET_KEY`。不要把空开发环境视为已有真实医院账号和知识库。
+完整后台需要另外的应用虚拟环境安装 `backend/requirements.txt`，或使用已有受控应用镜像。轻量测试环境不能替代完整后台依赖。非敏感配置示例在 `.devcontainer/care.env.example`，其中 `DATA_DIR` 和 `STATIC_DIR` 均指向开发工作区内的独立目录（避免覆盖仓库跟踪的静态图标），`CARE_BRAND_NAME=岐元中医智能体` 与发布配置保持一致。完整后台经批准的启动方式见 `backend/start.sh`；直接Uvicorn必须显式注入稳定随机的 `WEBUI_SECRET_KEY`。不要把空开发环境视为已有真实医院账号和知识库。
+
+在已安装完整后台依赖（含Playwright浏览器运行时）与 `npm ci` 的云端开发环境中，可执行完全隔离的桌面Chrome与移动端/微信小程序 `web-view`（含软键盘高度压缩视口 `390×440` 与WebKit `WKWebView` 引擎）端到端回归：
+
+```sh
+bash scripts/care-dev/run_browser_mobile_e2e.sh
+```
+
+该脚本自动创建临时合成SQLite库与本地确定性流式/原生工具桩服务，不连接生产库、短信网关或外部模型供应商。
 
 前端完整构建消耗较大；构建前按交接文档核对内存。上游默认sourcemap和不可变资产校验继续保留。全仓类型检查仍有历史未清问题，不宣称绿色。
 

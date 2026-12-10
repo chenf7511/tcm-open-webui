@@ -64,9 +64,16 @@
 	$: selectedRecord = selectedRecord
 		? (data?.documents.find((document) => document.id === selectedRecord?.id) ?? selectedRecord)
 		: null;
-	$: if (mounted && conversationId && responseDone && conversationId !== seenConversation) {
-		seenConversation = conversationId;
-		void refresh();
+	let wasResponseDone = true;
+	$: if (mounted) {
+		if (
+			(conversationId && responseDone && conversationId !== seenConversation) ||
+			(!wasResponseDone && responseDone)
+		) {
+			seenConversation = conversationId;
+			void refresh();
+		}
+		wasResponseDone = responseDone;
 	}
 	$: selectedDocument = selectedDocument
 		? (data?.documents.find((document) => document.id === selectedDocument?.id) ?? selectedDocument)
@@ -77,7 +84,11 @@
 		void refresh();
 		const focus = () => void refresh();
 		window.addEventListener('focus', focus);
-		return () => window.removeEventListener('focus', focus);
+		window.addEventListener('care:transcript-refresh', focus);
+		return () => {
+			window.removeEventListener('focus', focus);
+			window.removeEventListener('care:transcript-refresh', focus);
+		};
 	});
 	onDestroy(() => {
 		destroyed = true;
@@ -367,7 +378,7 @@
 {/if}
 
 {#if data?.workflow_state && !inlineIntakeVisible}
-	<CareWorkflowState state={data.workflow_state} />
+	<div class="workflow-inline"><CareWorkflowState state={data.workflow_state} /></div>
 {/if}
 
 <Modal
@@ -448,7 +459,7 @@
 								></textarea></label
 							>
 						</details>
-						<label class="checkbox"
+						<label class="check"
 							><input
 								type="checkbox"
 								bind:checked={recordReviewed}
@@ -703,6 +714,7 @@
 	.care-sheet form {
 		display: grid;
 		gap: 0.6rem;
+		padding-bottom: 0.5rem;
 	}
 	.care-sheet label {
 		display: grid;
@@ -711,7 +723,7 @@
 	}
 
 	textarea,
-	input {
+	input:not([type='checkbox']) {
 		padding: 0.55rem 0.65rem;
 		border: 1px solid #b9c9bf;
 		border-radius: 0.55rem;
@@ -726,10 +738,17 @@
 	.check {
 		display: flex !important;
 		align-items: flex-start;
+		gap: 0.55rem;
+		cursor: pointer;
 	}
 	.check input {
-		width: auto;
-		margin-top: 0.2rem;
+		appearance: auto;
+		accent-color: #235d49;
+		width: 1.05rem;
+		height: 1.05rem;
+		padding: 0;
+		margin: 0.2rem 0 0;
+		flex: 0 0 auto;
 	}
 	.document {
 		overflow-wrap: anywhere;
@@ -780,6 +799,37 @@
 		}
 		.form-actions {
 			flex-wrap: wrap;
+		}
+	}
+	@media (max-height: 560px) {
+		.companion {
+			margin: 0.2rem auto;
+			padding: 0.35rem 0.55rem;
+			border-radius: 0.65rem;
+		}
+		.companion-heading {
+			align-items: center;
+			gap: 0.4rem;
+		}
+		.companion strong {
+			font-size: 0.8rem;
+		}
+		.companion-heading .actions {
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			scrollbar-width: none;
+			gap: 0.35rem;
+		}
+		.companion-heading .actions button {
+			flex: none;
+			white-space: nowrap;
+			padding: 0.24rem 0.5rem;
+			font-size: 0.74rem;
+		}
+		.companion > p:not(.error),
+		.companion > .task-link,
+		.workflow-inline {
+			display: none;
 		}
 	}
 </style>
