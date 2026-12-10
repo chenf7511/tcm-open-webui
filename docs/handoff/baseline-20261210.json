@@ -4,6 +4,17 @@
   "repository": "https://github.com/chenf7511/tcm-open-webui.git",
   "handoff_branch": "codex/care-platform-handoff-20261210",
   "source_baseline_commit": "4d50408e271bf0b7a8793b74e6d01c1824e3c142",
+  "development": {
+    "mode": "cloud_git_first",
+    "local_computer_required": false,
+    "guide": "docs/handoff/cloud-development.md",
+    "devcontainer": ".devcontainer/devcontainer.json",
+    "bootstrap": "scripts/care-dev/bootstrap.sh",
+    "environment_example": ".devcontainer/care.env.example",
+    "python": "3.11",
+    "node": "22",
+    "production_access": "authorized_cloud_connection_or_secret_store"
+  },
   "production": {
     "product_version": "2026.12.09.1",
     "url": "https://care.ican.vip",

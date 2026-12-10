@@ -138,6 +138,7 @@ celerybeat.pid
 # Environments
 .env
 .venv
+.venv-care-test/
 env/
 venv/
 ENV/

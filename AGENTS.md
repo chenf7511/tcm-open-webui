@@ -2,6 +2,10 @@
 
 先读 `START_HERE.md`、`docs/handoff/care-platform-handoff-20261210.md` 和 `docs/care-platform-status.md`。带日期的测试文档只代表当次结论；云端 `release.json` 才能确认当前实际制品。
 
+## 云端工作区
+
+默认从GitHub交接分支在云端Linux工作区开发，不依赖原电脑路径、原worktree或 `.private/OPS_LOCAL.md`。先读 `docs/handoff/cloud-development.md`；开发容器和配置模板已入Git。服务器访问通过云端秘密管理或已授权连接注入，源码与离线回归不需要生产凭据。
+
 ## 产品与架构
 
 - 产品为专业医护使用的专家级中医辅助；提供中西医分析、康养与治疗辅助候选，采用、执行和疗效分别由真实业务记录确认。
@@ -12,7 +16,14 @@
 
 ## Testing
 
-Python 3.11、SQLite >= 3.35，轻量依赖为 `test/care-requirements.lock`。准备校验过的公开tokenizer缓存后运行：
+Python 3.11、SQLite >= 3.35，轻量依赖为 `test/care-requirements.lock`。云端Linux运行：
+
+```sh
+bash scripts/care-dev/bootstrap.sh
+TIKTOKEN_CACHE_DIR="$PWD/.cache/care-tiktoken" .venv-care-test/bin/python test/run_care_regressions.py
+```
+
+如另行使用Windows，可按下列方式准备校验过的公开tokenizer缓存后运行：
 
 ```powershell
 $env:TIKTOKEN_CACHE_DIR = Join-Path $PWD '.private/tiktoken'

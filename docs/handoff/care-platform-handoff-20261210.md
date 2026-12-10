@@ -23,13 +23,9 @@
 
 本次交接只增加文档、开发约定和小程序配置示例，不重新部署或改变模型。产品日期版本与上游 `package.json` 的 `0.13.5` 用途不同，不为整理文档修改上游依赖版本。
 
-本机推荐直接打开本次交接worktree：
+默认在云端Linux工作区从上述Git分支克隆，详见[云端开发指南](cloud-development.md)。不需要原电脑、原worktree、Windows目录或本机私人说明；代码、文档、开发容器、准备脚本与配置模板均从Git取得。生产凭据和真实业务数据由已授权的安全云端连接提供。
 
-```text
-C:\Users\guo_y\.codex\worktrees\care-handoff-20261210\tcm-open-webui
-```
-
-工作区根目录 `Documents\中医智能体` 有大量旧项目、资料、临时文件和旧的 `WORKSPACE.md`。那些不是本次新版的入口，不要批量加入Git或删除。原 `tcm-agent` 是旧岐元笔记，当前产品是本仓库。交接时已核对本仓库20个worktree；除旧小程序工具生成的 `project.config.json` 外均无未提交修改。该配置不作为通用源码迁入；新分支提供独立示例，原文件保留在原处。
+原 `tcm-agent` 是旧岐元笔记，当前产品是本仓库。交接时已核对旧开发机上本仓库20个worktree；除旧小程序工具生成的 `project.config.json` 外均无未提交修改。该配置不作为通用源码迁入，新分支提供独立示例。这是整理时的来源审计，不是继续开发所需的本机依赖。
 
 ## 2. 产品已经对齐的要求
 
@@ -77,7 +73,16 @@ C:\Users\guo_y\.codex\worktrees\care-handoff-20261210\tcm-open-webui
 
 后台负责权限、顺序、真实性来源和操作许可，模型负责临床判断与候选。不要引入逐病规则或把医学动作藏在“先试一下再告诉我”的资料采集问句中。首流块、首思考、首正文与客户端渲染时间也不能混为一个TTFT指标。
 
-## 4. 本机启动与测试
+## 4. 云端启动与测试
+
+云端Linux为默认入口，使用Git中的 [bootstrap.sh](../../scripts/care-dev/bootstrap.sh)；`.devcontainer/devcontainer.json` 提供Python3.11/Node22配置，`.devcontainer/care.env.example`提供非敏感应用配置模板。完整说明见[云端开发](cloud-development.md)。
+
+```sh
+bash scripts/care-dev/bootstrap.sh
+TIKTOKEN_CACHE_DIR="$PWD/.cache/care-tiktoken" .venv-care-test/bin/python test/run_care_regressions.py
+```
+
+下面的Windows命令仅供选择Windows开发环境时参考，不是Antigravity接续的必需步骤。
 
 最轻的接手验证先运行离线回归，无需真实模型或短信密钥：
 
@@ -94,7 +99,7 @@ Remove-Item Env:PYTHONPATH
 
 Python需3.11，SQLite需>=3.35。准备tokenizer时会获取校验过的公开词表；测试阶段不需要外部模型。CI见 `.github/workflows/care-regression.yml`，在仅loopback的网络环境运行，发现跳过也失败。上次最终结果391项、0失败、0跳过。
 
-前端：本次本机核对为Node `v24.15.0`，依赖按锁文件安装；先查看 `node --version` 并核对 `package.json` engines。`npm ci` 后运行 `npm run crypto:verify`、`npm run dev -- --host 127.0.0.1` 或 `npm run build`。Vite的 `WEBUI_BACKEND_URL` 默认 `http://localhost:8080`，代理API和WebSocket；需要改端口时用该环境变量，不修改API常量。
+前端云端环境选择Node22，符合 `package.json` engines；旧开发机的Node24不是新环境要求。依赖按锁文件安装，`npm ci` 后运行 `npm run crypto:verify`、`npm run dev -- --host 0.0.0.0` 或 `npm run build`。Vite的 `WEBUI_BACKEND_URL` 默认 `http://localhost:8080`，代理API和WebSocket；需要改端口时用该环境变量，不修改API常量。开发端口通过云端工作区的私有转发访问。
 
 完整后台需要独立环境安装 `backend/requirements.txt`，或者使用现有受控运行镜像。离线测试依赖环境不能启动完整应用。开发运行示意（先完成对应环境与本地配置）：
 
@@ -118,7 +123,7 @@ python -m uvicorn open_webui.main:app --app-dir backend --host 127.0.0.1 --port 
 
 ## 5. 云端、数据、配置与发布
 
-云端访问沿用用户本机既有SSH密钥和安全配置；真实主机地址及私人操作指引在交接目录 `.private/OPS_LOCAL.md`，不提交公开仓库。不要在新工具中上传密钥或将整个运行env输出到聊天。
+生产访问通过云端执行环境的秘密管理或已授权运维连接接入，目标以 `CARE_SSH_TARGET` 等安全配置注入。不存在必须读取原电脑SSH或 `.private/OPS_LOCAL.md` 的步骤。缺少生产连接时仍可读取Git、修改源码和离线验证；只有实际生产核对与发布需要相应权限。配置约定和接入边界见[云端开发指南](cloud-development.md#权限与生产资料接续)，不要输出密钥或整个运行env。
 
 | 内容 | 云端位置/读取方式 |
 | --- | --- |

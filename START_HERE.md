@@ -13,13 +13,17 @@
 2. [Antigravity接续提示词](docs/handoff/ANTIGRAVITY_PROMPT.md)：可以直接复制到新工具的第一条消息。
 3. [当前产品状态](docs/care-platform-status.md)和[机器可读交接基线](docs/handoff/baseline-20261210.json)：区分已部署、已测试和待完成。
 
-本机可以在Antigravity直接打开当前文件所在的仓库目录。其他电脑可克隆：
+**从云端开始，不需要原电脑文件。** 将[Antigravity接续提示词](docs/handoff/ANTIGRAVITY_PROMPT.md)复制到新会话，让它在可用的云端Linux工作区克隆本分支。运行环境、准备脚本和权限说明见[云端开发指南](docs/handoff/cloud-development.md)。
 
-```powershell
+```sh
 git clone --branch codex/care-platform-handoff-20261210 https://github.com/chenf7511/tcm-open-webui.git qiyuan-care
-Set-Location qiyuan-care
+cd qiyuan-care
 git switch -c feature/your-next-task
+bash scripts/care-dev/bootstrap.sh
+TIKTOKEN_CACHE_DIR="$PWD/.cache/care-tiktoken" .venv-care-test/bin/python test/run_care_regressions.py
 ```
+
+仓库已包含开发容器配置（Python3.11/Node22）和非敏感配置模板。可以使用已有云端终端，也可在支持Dev Containers的平台使用这些配置；生产访问通过云端连接授权，不读取原电脑SSH文件。
 
 Git保留代码、迁移脚本、测试和设计文档；真实档案、附件、数据库、短信/模型密钥和运行配置不放进Git。仅有源码不能恢复业务数据。它们的位置及接续方式见交接说明，不要把缺少密钥误判为代码丢失。
 
