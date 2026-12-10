@@ -10,9 +10,12 @@
 		notice = '',
 		remaining = 0;
 	let timer: ReturnType<typeof setInterval>;
+	let cooldownUntilByMobile: Record<string, number> = {};
+	let nowSeconds = Math.floor(Date.now() / 1000);
 	let stage = 'login', verificationToken = '';
 	let application = { name: '', organization: '', department: '' };
 	$: validMobile = /^1[3-9]\d{9}$/.test(mobile);
+	$: remaining = Math.max(0, (cooldownUntilByMobile[mobile] ?? 0) - nowSeconds);
 	onDestroy(() => clearInterval(timer));
 	async function request(path: string, value: Record<string, string>) {
 		const response = await fetch('/api/v1/care-phone-auth/' + path, {
@@ -20,24 +23,33 @@
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify(value)
 		});
-		const result = await response.json();
+		let result: any = {};
+		try {
+			result = await response.json();
+		} catch {
+			throw new Error('认证服务响应异常，请稍后重试');
+		}
 		if (!response.ok)
 			throw new Error(typeof result.detail === 'string' ? result.detail : '认证未完成，请稍后重试');
 		return result;
 	}
 	async function send() {
 		if (sending || busy || remaining || !validMobile) return;
+		const targetMobile = mobile;
 		sending = true;
 		error = '';
 		notice = '';
 		try {
-			const result = await request('code', { mobile });
+			const result = await request('code', { mobile: targetMobile });
 			notice = '验证码已发送至 ' + (result.masked_mobile ?? '账号绑定的手机号');
-			remaining = 60;
+			nowSeconds = Math.floor(Date.now() / 1000);
+			cooldownUntilByMobile = { ...cooldownUntilByMobile, [targetMobile]: nowSeconds + 60 };
 			clearInterval(timer);
 			timer = setInterval(() => {
-				remaining = Math.max(0, remaining - 1);
-				if (!remaining) clearInterval(timer);
+				nowSeconds = Math.floor(Date.now() / 1000);
+				if (!Object.values(cooldownUntilByMobile).some((until) => until > nowSeconds)) {
+					clearInterval(timer);
+				}
 			}, 1000);
 		} catch (value) {
 			error = value instanceof Error ? value.message : '验证码发送未完成';
@@ -85,15 +97,15 @@
 	</header>
 	{#if stage === 'application'}
 		<form on:submit|preventDefault={apply}>
-			<p>手机号已验证，请填写专业资料，由管理员审核并分配机构。</p>
-			<label for="phone-application-name">姓名</label><input id="phone-application-name" bind:value={application.name} required maxlength="80" disabled={busy} />
-			<label for="phone-application-organization">所属机构</label><input id="phone-application-organization" bind:value={application.organization} required maxlength="160" disabled={busy} />
+			<p class="stage-lead">手机号已验证，请填写专业资料，由管理员审核并分配机构。</p>
+			<label for="phone-application-name">姓名</label><input class="field-input" id="phone-application-name" bind:value={application.name} required maxlength="80" disabled={busy} />
+			<label for="phone-application-organization">所属机构</label><input class="field-input" id="phone-application-organization" bind:value={application.organization} required maxlength="160" disabled={busy} />
 			<label for="phone-application-department">科室或岗位</label><input id="phone-application-department" bind:value={application.department} required maxlength="80" disabled={busy} />
-			{#if notice}<p role="status">{notice}</p>{/if}{#if error}<p role="alert" class="error">{error}</p>{/if}
-			<button type="submit" disabled={busy}>{busy ? '正在提交…' : '提交专业账号申请'}</button><button type="button" disabled={busy} on:click={restart}>返回手机号登录</button>
+			{#if notice}<p class="notice" role="status">{notice}</p>{/if}{#if error}<p role="alert" class="error">{error}</p>{/if}
+			<button class="primary" type="submit" disabled={busy}>{busy ? '正在提交…' : '提交专业账号申请'}</button><button class="secondary" type="button" disabled={busy} on:click={restart}>返回手机号登录</button>
 		</form>
 	{:else if stage === 'pending'}
-		<section><h2>申请待审核</h2><p>{application.name}，您的专业账号申请已提交。审核通过并分配机构后，使用原手机号和验证码登录。</p><button on:click={restart}>返回手机号登录</button></section>
+		<section class="pending-card"><h2>申请待审核</h2><p>{application.name}，您的专业账号申请已提交。审核通过并分配机构后，使用原手机号和验证码登录。</p><button class="secondary" type="button" on:click={restart}>返回手机号登录</button></section>
 	{:else}
 	<form on:submit|preventDefault={login}>
 		<label for="legacy-mobile">手机号</label>
@@ -177,6 +189,7 @@
 		margin-bottom: 0.5rem;
 		font-size: 0.85rem;
 		font-weight: 500;
+		text-align: left;
 	}
 	input {
 		display: block;
@@ -195,8 +208,33 @@
 		color: var(--auth-muted);
 		opacity: 0.75;
 	}
-	#legacy-mobile {
+	#legacy-mobile,
+	.field-input {
 		margin-bottom: 1.25rem;
+	}
+	.stage-lead {
+		margin-bottom: 1.25rem;
+		color: var(--auth-muted);
+		font-size: 0.86rem;
+		line-height: 1.6;
+		text-align: left;
+	}
+	.pending-card {
+		text-align: left;
+		border: 1px solid var(--auth-line);
+		border-radius: 0.85rem;
+		padding: 1.25rem;
+		background: var(--auth-surface);
+	}
+	.pending-card h2 {
+		font-size: 1.12rem;
+		font-weight: 650;
+		margin-bottom: 0.65rem;
+	}
+	.pending-card p {
+		font-size: 0.88rem;
+		line-height: 1.65;
+		color: var(--auth-muted);
 	}
 	.code-row {
 		display: flex;
@@ -235,6 +273,21 @@
 	.primary:hover:not(:disabled) {
 		background: #194735;
 	}
+	.secondary {
+		width: 100%;
+		margin-top: 0.75rem;
+		min-height: 2.85rem;
+		padding: 0.55rem 1rem;
+		border: 1px solid var(--auth-line);
+		background: var(--auth-surface);
+		color: var(--auth-ink);
+		border-radius: 0.65rem;
+		font-weight: 500;
+		font-size: 0.9rem;
+	}
+	.secondary:hover:not(:disabled) {
+		background: #f2f7f3;
+	}
 	button:disabled {
 		opacity: 0.5;
 		cursor: default;
@@ -250,6 +303,7 @@
 		font-size: 0.8rem;
 		line-height: 1.5;
 		overflow-wrap: anywhere;
+		text-align: left;
 	}
 	.notice {
 		color: var(--auth-muted);
@@ -266,7 +320,8 @@
 	:global(.dark) .send-code {
 		color: #8fd5b3;
 	}
-	:global(.dark) .send-code:hover:not(:disabled) {
+	:global(.dark) .send-code:hover:not(:disabled),
+	:global(.dark) .secondary:hover:not(:disabled) {
 		background: #293b32;
 	}
 </style>
