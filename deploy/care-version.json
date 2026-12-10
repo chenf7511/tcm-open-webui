@@ -1,6 +1,6 @@
 {
   "product": "岐元中医智能体",
-  "version": "2026.12.09.1",
+  "version": "2026.12.10.1",
   "upstream_version": "0.13.5",
-  "scope": "unified native streaming conversation, exact reply review and historical data continuity"
+  "scope": "mobile soft-keyboard viewport adaptation, desktop/WeChat UX refinements and automated cloud E2E regressions"
 }

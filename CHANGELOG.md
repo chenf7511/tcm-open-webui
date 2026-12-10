@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 岐元移动端与交互就绪 2026.12.10.1 - 2026-12-10
+
+- 优化手机浏览器与微信小程序软键盘弹出视口（`max-height: 500px`）顶栏与队列折叠布局，保持底部输入框与发送区可见。
+- 修复多机构账号首次进入 `/care` 无档案上下文时的预请求 `409`、流式队列后续轮次旧错误横幅清理及流式完成后右侧工作流面板即时刷新。
+- 修正平台受限历史存档详情路径编码、采集同意书复选框样式与机构使用权限申请按钮可读对比度。
+- 新增云端全栈桌面/手机/微信视口自动化端到端回归套件及离线源码守卫（394项离线回归0跳过）。
+
 ## 岐元记录展示 2026.12.08.1 - 2026-12-08
 
 - 档案可直接核对已采用原文、跟进回执及专家意见的临床使用范围，区分任务关闭与治疗完成。
