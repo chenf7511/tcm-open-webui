@@ -21,7 +21,7 @@
 | 实际发布清单 | `/root/customer-care-preview/release.json` |
 | 运行源码/前端目录 | `/root/customer-care-preview/releases/c724c49/source`、同级 `frontend` |
 
-本次交接只增加文档、开发约定和小程序配置示例，不重新部署或改变模型。产品日期版本与上游 `package.json` 的 `0.13.5` 用途不同，不为整理文档修改上游依赖版本。
+本次交接增加文档、开发约定、小程序配置示例及云端开发容器/准备脚本，并让CI验证相同的环境准备链，不重新部署或改变模型。产品日期版本与上游 `package.json` 的 `0.13.5` 用途不同，不为交接修改上游依赖版本。
 
 默认在云端Linux工作区从上述Git分支克隆，详见[云端开发指南](cloud-development.md)。不需要原电脑、原worktree、Windows目录或本机私人说明；代码、文档、开发容器、准备脚本与配置模板均从Git取得。生产凭据和真实业务数据由已授权的安全云端连接提供。
 

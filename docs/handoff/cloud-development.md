@@ -51,3 +51,5 @@ GitHub Codespaces的开发容器配置来自仓库，见[GitHub说明](https://d
 开发代码、文档、配置模板、迁移与测试脚本提交Git并推送。新任务从交接分支建功能分支，保持每轮可审查的小范围提交。真实数据、用量账本、私密测试证据、原件和备份保留在原受控云端；不靠本机唯一副本维持开发。
 
 GitHub回归使用与开发容器相同的 `scripts/care-dev/bootstrap.sh`，测试阶段继续在仅loopback的网络命名空间运行。CI验证环境脚本与391项工程测试；完整Codespaces实例、Antigravity远程接管、完整应用和临床效果是不同验证范围。
+
+本次实际云端CI结果与验证边界见[云端接续验收](cloud-verification-20261210.md)。
