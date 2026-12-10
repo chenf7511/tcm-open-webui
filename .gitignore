@@ -318,3 +318,7 @@ cypress/screenshots
 /artifacts/
 # Private QA artifacts, tokens and clinical evidence must never be committed.
 .private/
+
+# Local WeChat developer-tool account/project state; share the example only.
+mobile/wechat-shell/project.config.json
+mobile/wechat-shell/project.private.config.json

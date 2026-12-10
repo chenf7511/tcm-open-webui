@@ -1,0 +1,45 @@
+{
+  "as_of": "2026-12-10",
+  "timezone": "Asia/Shanghai",
+  "repository": "https://github.com/chenf7511/tcm-open-webui.git",
+  "handoff_branch": "codex/care-platform-handoff-20261210",
+  "source_baseline_commit": "4d50408e271bf0b7a8793b74e6d01c1824e3c142",
+  "production": {
+    "product_version": "2026.12.09.1",
+    "url": "https://care.ican.vip",
+    "frontend_commit": "fe9b28ff08709890aa4f0df9ffa581fcc5e18097",
+    "backend_commit": "c724c4917853d5d6f29e2465a4c7c37f8cfcde46",
+    "clinical_prompt_version": "care-master-20261205-v8",
+    "model_id": "deepseek-v4.1-flash-1017",
+    "runtime_image_id": "sha256:170df0f507bb623b8667a680d1755374f7344ed702ce6189ee39c5fcf9f649db",
+    "release_manifest": "/root/customer-care-preview/release.json",
+    "runtime_container": "customer-care-preview",
+    "loopback_port": 28184,
+    "health_verified": true,
+    "old_platform_shutdown": false,
+    "clinical_quality_certified": false
+  },
+  "previous_acceptance": {
+    "date": "2026-12-09",
+    "offline_tests": 391,
+    "isolated_http_checks": 10,
+    "built_browser_checks": 5,
+    "real_model_fictional_cases": 2,
+    "real_model_turns": 12,
+    "full_repository_typecheck_passed": false,
+    "full_knowledge_images_expert_and_miniapp_retested": false
+  },
+  "data_outside_git": [
+    "production database and original uploads",
+    "retained history and professional knowledge index",
+    "private source preservation packages",
+    "runtime secrets and provider configuration",
+    "original isolated QA usage ledger and clinical evaluation evidence"
+  ],
+  "development_budget": {
+    "original_cumulative_cap_cny": 100,
+    "last_recorded_estimate_cny": 76.0775016,
+    "last_recorded_date": "2026-12-09",
+    "must_query_original_ledger_before_new_paid_tests": true
+  }
+}

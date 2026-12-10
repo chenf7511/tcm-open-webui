@@ -1,5 +1,7 @@
 <h2>Open WebUI</h2>
 
+**岐元中医智能体开发交接（2026-12-10）：请从 [START_HERE.md](START_HERE.md) 开始。** 完整新版在 `codex/care-platform-handoff-20261210` 分支；交接时 `main` 仍为上游基线。接续说明、Antigravity提示词、运行与测试方法均在交接入口中。
+
 This fork powers the 岐元中医智能体 hospital workspace. See the [standalone platform and migration guide](docs/ops/care-standalone-platform-20261205.md) and [standalone verification record](docs/testing/care-standalone-platform-20261205.md), plus the [care workspace usage guide](docs/ops/care-hospital-platform-20261204.md). Upstream attribution and license are retained below.
 
 Engineering release 2026.12.06.1 adds [institution usage and stable expert connection support](docs/ops/care-usage-and-expert-20261206.md), with an [iteration plan](docs/architecture/care-iteration-20261206.md), [next iterations and acceptance gates](docs/architecture/care-next-iterations-20261206.md), [cross-device contract](docs/architecture/care-cross-device-20261206.md), and [production verification evidence and clinical candidate limitations](docs/testing/care-iteration-20261206.md). The unpassed clinical prompt candidate is not part of the production change.
