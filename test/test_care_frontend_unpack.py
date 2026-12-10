@@ -79,6 +79,41 @@ class FrontendUnpackTests(unittest.TestCase):
             (current/'_app/immutable/a.js').write_bytes(b'tampered')
             with self.assertRaisesRegex(ValueError,'differs'):tool.verified_inventory(current)
 
+    def test_cross_checkout_sourcemap_sources_allowed_while_real_collisions_fail(self):
+        import json
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            empty = root / 'empty'; empty.mkdir()
+            old_map = json.dumps({'version': 3, 'file': 'c.js', 'sources': ['../../../../../../../../worktree/node_modules/pkg/a.js'], 'sourcesContent': ['const x = 1;\n'], 'names': ['x'], 'mappings': 'AAAA'}).encode()
+            new_map = json.dumps({'version': 3, 'file': 'c.js', 'sources': ['../../../../../../node_modules/pkg/a.js'], 'sourcesContent': ['const x = 1;\n'], 'names': ['x'], 'mappings': 'AAAA'}).encode()
+            bad_map = json.dumps({'version': 3, 'file': 'c.js', 'sources': ['../../../../../../node_modules/pkg/a.js'], 'sourcesContent': ['const x = 2;\n'], 'names': ['x'], 'mappings': 'AAAA'}).encode()
+
+            a1 = root / '1.tar.gz'
+            self.archive(a1, [('_app/immutable/chunks/c.js', b'const x=1;//# sourceMappingURL=c.js.map', ''), ('_app/immutable/chunks/c.js.map', old_map, ''), ('_app/immutable/chunks/only_old.js', b'old', '')])
+            f1 = root / 'r1/frontend'
+            tool.extract_frontend(a1, f1, empty)
+
+            a2 = root / '2.tar.gz'
+            self.archive(a2, [('_app/immutable/chunks/c.js', b'const x=1;//# sourceMappingURL=c.js.map', ''), ('_app/immutable/chunks/c.js.map', new_map, '')])
+            f2 = root / 'r2/frontend'
+            tool.extract_frontend(a2, f2, f1)
+            self.assertEqual(tool.carry_previous_assets(f1, f2), 1)
+            self.assertTrue(tool.verified_inventory(f2))
+
+            a3 = root / '3.tar.gz'
+            self.archive(a3, [('_app/immutable/chunks/c.js', b'const x=1;//# sourceMappingURL=c.js.map', ''), ('_app/immutable/chunks/c.js.map', bad_map, '')])
+            f3 = root / 'r3/frontend'
+            tool.extract_frontend(a3, f3, f1)
+            with self.assertRaisesRegex(ValueError, 'Immutable asset name collision'):
+                tool.carry_previous_assets(f1, f3)
+
+            a4 = root / '4.tar.gz'
+            self.archive(a4, [('_app/immutable/chunks/c.js', b'const x=2;//# sourceMappingURL=c.js.map', ''), ('_app/immutable/chunks/c.js.map', old_map, '')])
+            f4 = root / 'r4/frontend'
+            tool.extract_frontend(a4, f4, f1)
+            with self.assertRaisesRegex(ValueError, 'Immutable asset name collision'):
+                tool.carry_previous_assets(f1, f4)
+
 
 if __name__ == '__main__':
     unittest.main()
