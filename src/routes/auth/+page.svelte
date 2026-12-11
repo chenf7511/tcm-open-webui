@@ -97,7 +97,7 @@
 					return;
 				}
 			}
-			toast.success($i18n.t(`You're now logged in.`));
+			toast.success(legacyPhoneEnabled ? '已登录' : $i18n.t(`You're now logged in.`));
 			if (sessionUser.token) {
 				localStorage.token = sessionUser.token;
 			}

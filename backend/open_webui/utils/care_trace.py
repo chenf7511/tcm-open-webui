@@ -23,10 +23,13 @@ class Scope(dict):
 
 
 class SSEEnd:
-    def __init__(self):
+    def __init__(self, clock=time.time):
         self.buffer, self.data, self.done = bytearray(), [], False
+        self.clock, self.timings = clock, {}
 
     def feed(self, chunk):
+        if chunk:
+            self.timings.setdefault('first_chunk_at', self.clock())
         self.buffer.extend(chunk)
         while b'\n' in self.buffer:
             line, _, rest = self.buffer.partition(b'\n')
@@ -43,6 +46,15 @@ class SSEEnd:
                     try:
                         value = json.loads(body)
                         self.done = self.done or (isinstance(value, dict) and value.get('type') == 'response.completed')
+                        if isinstance(value, dict):
+                            deltas = [choice.get('delta', {}) for choice in (value.get('choices') or [])
+                                      if isinstance(choice, dict)]
+                            if any(isinstance(delta, dict) and delta.get('content') for delta in deltas) or (
+                                value.get('type') == 'response.output_text.delta' and value.get('delta')):
+                                self.timings.setdefault('first_content_at', self.clock())
+                            if any(isinstance(delta, dict) and delta.get('reasoning_content') for delta in deltas) or (
+                                value.get('type') == 'response.reasoning_summary_text.delta' and value.get('delta')):
+                                self.timings.setdefault('first_reasoning_at', self.clock())
                     except (ValueError, UnicodeDecodeError):
                         pass
 
@@ -290,6 +302,7 @@ class Span:
             exhausted = True
         finally:
             # Finalize independently of the request task; repeated cancellation must not strand a spool.
+            self.record['stream_timing'] = protocol.timings
             finalizer = asyncio.create_task(self.finalize_stream(iterator, compressed, handle, temporary,
                 digest.hexdigest(), length, exhausted, protocol.done,
                 captured, bytes(pending), inflight))

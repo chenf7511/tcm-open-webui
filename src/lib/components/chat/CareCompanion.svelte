@@ -4,9 +4,10 @@
 	import CareIntakeCard from './CareIntakeCard.svelte';
 	import Markdown from '$lib/components/chat/Messages/Markdown.svelte';
 	import CareWorkflowState from './CareWorkflowState.svelte';
+	import { getChatContext } from './context';
 	import {
 		readCare,
-		prepareCareDocument,
+		saveCareReply,
 		adoptCarePlan,
 		updateCareTask,
 		recordCareNote,
@@ -20,6 +21,7 @@
 	export let residentId: string;
 	export let conversationId: string | null = null;
 	export let responseDone = true;
+	const chat = getChatContext();
 	let mounted = false;
 	let seenConversation: string | null = null;
 	let data: CareSnapshot | null = null;
@@ -50,24 +52,39 @@
 	const message = (value: unknown) =>
 		value instanceof Error ? value.message : '操作未完成，请重试';
 
+	let guidanceSubmittedResident = '';
 	$: needsInitial = !data?.collection?.completed && !data?.active_plan;
 	$: inlineIntakeVisible = !!data && needsInitial && !collapsedInitial && mode !== 'intake';
+	$: hasIntakeFacts = Object.values(data?.intake ?? {}).some(
+		(item) => Boolean(item?.value?.trim()) || (item?.state && item.state !== 'reported')
+	);
+	$: needsInitialGuidance =
+		!!data &&
+		!needsInitial &&
+		!data.has_live_conversation &&
+		!data.has_legacy_sources &&
+		hasIntakeFacts &&
+		guidanceSubmittedResident !== residentId;
 	$: pending = (data?.tasks ?? [])
 		.filter((task) => task.status === 'pending')
 		.sort((a, b) => a.due_at - b.due_at);
 	$: due = pending.find((task) => task.due_at <= (data?.server_time ?? 0));
 	$: dueCandidate = data?.followup_candidates?.find((candidate) => candidate.task_id === due?.id);
-	$: guidance = data?.documents.find(
-		(document) => document.kind === 'guidance' && document.id === data?.current_guidance_id
-	);
 	$: latestPlan = data?.documents.find((document) => document.kind === 'wellness');
 	$: latestRecord = data?.documents.find((document) => document.kind === 'intake');
 	$: selectedRecord = selectedRecord
 		? (data?.documents.find((document) => document.id === selectedRecord?.id) ?? selectedRecord)
 		: null;
-	$: if (mounted && conversationId && responseDone && conversationId !== seenConversation) {
-		seenConversation = conversationId;
-		void refresh();
+	let wasResponseDone = true;
+	$: if (mounted) {
+		if (
+			(conversationId && responseDone && conversationId !== seenConversation) ||
+			(!wasResponseDone && responseDone)
+		) {
+			seenConversation = conversationId;
+			void refresh();
+		}
+		wasResponseDone = responseDone;
 	}
 	$: selectedDocument = selectedDocument
 		? (data?.documents.find((document) => document.id === selectedDocument?.id) ?? selectedDocument)
@@ -75,18 +92,25 @@
 
 	onMount(() => {
 		mounted = true;
-		void initialise();
+		void refresh();
 		const focus = () => void refresh();
 		window.addEventListener('focus', focus);
-		return () => window.removeEventListener('focus', focus);
+		window.addEventListener('care:transcript-refresh', focus);
+		return () => {
+			window.removeEventListener('focus', focus);
+			window.removeEventListener('care:transcript-refresh', focus);
+		};
 	});
 	onDestroy(() => {
 		destroyed = true;
 		clearTimeout(timer);
 	});
 
-	async function refresh() {
-		if (refreshPromise) return refreshPromise;
+	async function refresh(force = false) {
+		if (refreshPromise) {
+			await refreshPromise;
+			if (!force || destroyed) return;
+		}
 		refreshPromise = refreshData();
 		try {
 			await refreshPromise;
@@ -111,30 +135,57 @@
 		} finally {
 			loading = false;
 			if (!destroyed) {
-				const generating = data?.documents.some((document) => document.status === 'generating');
+				const generating = !responseDone || data?.generation_pending;
 				timer = setTimeout(() => void refresh(), generating ? 2000 : 20000);
 			}
 		}
 	}
 
-	async function initialise() {
-		await refresh();
-		if (
-			!destroyed &&
-			data?.has_context &&
-			(data.collection?.completed || data.active_plan) &&
-			(!data.has_legacy_sources || data.has_live_conversation)
-		) {
-			try {
-				await prepareCareDocument(residentId, 'guidance');
-				if (!destroyed) await refresh();
-			} catch (value) {
-				if (!destroyed) error = message(value);
+	async function submitTask(careTask: 'intake' | 'wellness') {
+		if (busy) return;
+		busy = true;
+		error = '';
+		mode = null;
+		try {
+			if (!chat.submitPrompt) throw new Error('请在档案会话中发起生成');
+			const result = await chat.submitPrompt(careTask === 'wellness'
+				? '请根据当前档案、历史诊断与方案和本次补充资料，生成完整的中西医诊断与鉴别、康养方案及治疗辅助，供医生审阅。'
+				: '请整理本次新增或更正的资料，形成供医护核对的记录草稿。', { careTask });
+			if (result && typeof result === 'object' && 'status' in result && result.status !== 'submitted') {
+				throw new Error('本次尚未提交，请检查会话状态后重试');
 			}
+			notice = '将在当前会话中逐步输出，完成后可审阅保存；生成期间可以离开再回来查看。';
+			await refresh();
+		} catch (value) {
+			error = message(value);
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function reviewReply() {
+		if (busy || !data?.latest_reply?.can_review) return;
+		busy = true;
+		error = '';
+		try {
+			const kind = data.latest_reply.kind === 'intake' ? 'intake' : 'wellness';
+			const saved = await saveCareReply(residentId, data.latest_reply.id, kind);
+			await refresh();
+			if (kind === 'intake') {
+				selectedRecord = saved;
+				recordReviewed = false;
+				editedRecord = '';
+				mode = 'record';
+			} else openPlan(saved);
+		} catch (value) {
+			error = message(value);
+		} finally {
+			busy = false;
 		}
 	}
 
 	async function openRecord(retry = false) {
+		if (!latestRecord || retry) return submitTask('intake');
 		if (busy) return;
 		busy = true;
 		error = '';
@@ -142,10 +193,7 @@
 		editedRecord = '';
 		mode = 'record';
 		try {
-			selectedRecord =
-				data?.has_unrecorded_conversation || retry
-					? await prepareCareDocument(residentId, 'intake', retry)
-					: (latestRecord ?? null);
+			selectedRecord = latestRecord;
 			await refresh();
 		} catch (value) {
 			error = message(value);
@@ -163,8 +211,6 @@
 			await refresh();
 			mode = null;
 			notice = '本次记录已保存，后续咨询会沿用。可以继续补充，或更新分析与方案。';
-			await prepareCareDocument(residentId, 'guidance');
-			await refresh();
 		} catch (value) {
 			error = message(value);
 		} finally {
@@ -177,21 +223,66 @@
 		mode = 'intake';
 	}
 
-	async function intakeSaved(event: CustomEvent<{ completed: boolean; deferred: boolean }>) {
-		await refresh();
+	const hasRecordedFacts = (snapshot: CareSnapshot | null) =>
+		Object.values(snapshot?.intake ?? {}).some(
+			(item) => Boolean(item?.value?.trim()) || (item?.state && item.state !== 'reported')
+		);
+
+	async function submitGuidance(updated = false) {
+		if (busy || data?.generation_pending) return;
+		busy = true;
+		error = '';
+		mode = null;
+		if (!updated) guidanceSubmittedResident = residentId;
+		try {
+			if (!chat.submitPrompt) throw new Error('请在档案会话中发起问诊引导');
+			for (let attempt = 0; attempt < 25 && (!conversationId || !responseDone) && !destroyed; attempt++) {
+				await new Promise((resolve) => setTimeout(resolve, 120));
+			}
+			const promptText = updated
+				? '已在资料卡片补充更新档案信息，请结合新增资料继续跟进关键问诊或说明对当前判断的影响。'
+				: '已完成首次资料收集，请结合刚录入的资料继续引导关键问诊。';
+			const result = await chat.submitPrompt(promptText);
+			if (result && typeof result === 'object' && 'status' in result && result.status !== 'submitted') {
+				throw new Error('本次尚未提交，请点击上方「开始问诊引导」继续');
+			}
+			notice = '已结合录入资料发起关键问诊引导，可直接按下方问题继续补充或追问。';
+			await refresh(true);
+		} catch (value) {
+			if (!updated) guidanceSubmittedResident = '';
+			error = message(value);
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function intakeSaved(
+		event: CustomEvent<{ completed: boolean; deferred: boolean; changedCount?: number }>
+	) {
+		const wasInitial = needsInitial;
+		await refresh(true);
 		if (event.detail.completed || event.detail.deferred) {
 			mode = null;
 			collapsedInitial = true;
+			window.dispatchEvent(new CustomEvent('care:intake-completed'));
 			notice = event.detail.completed
 				? '本次已知资料已保存，可继续补充或进入分析与方案。'
 				: '已暂存采集进度，可以随时继续。';
 		}
-		if (event.detail.completed) {
-			try {
-				await prepareCareDocument(residentId, 'guidance');
-				await refresh();
-			} catch (value) {
-				error = message(value);
+		if (
+			event.detail.completed &&
+			!event.detail.deferred &&
+			!data?.generation_pending
+		) {
+			const factsReady = hasRecordedFacts(data) || wasInitial;
+			const firstTurnReady =
+				!data?.has_live_conversation && !data?.has_legacy_sources && factsReady;
+			const followupUpdateReady =
+				!!data?.has_live_conversation && (event.detail.changedCount ?? 0) > 0;
+			if (firstTurnReady) {
+				await submitGuidance(false);
+			} else if (followupUpdateReady) {
+				await submitGuidance(true);
 			}
 		}
 	}
@@ -208,19 +299,7 @@
 	}
 
 	async function generatePlan(retry = false) {
-		if (busy) return;
-		busy = true;
-		error = '';
-		try {
-			selectedDocument = await prepareCareDocument(residentId, 'wellness', retry);
-			showOriginalPlan = false;
-			editedPlan = '';
-			await refresh();
-		} catch (value) {
-			error = message(value);
-		} finally {
-			busy = false;
-		}
+		await submitTask('wellness');
 	}
 
 	async function adopt() {
@@ -238,8 +317,6 @@
 			await refresh();
 			mode = null;
 			notice = '方案和跟进安排已保存。到期会在会话中提醒团队。';
-			await prepareCareDocument(residentId, 'guidance');
-			await refresh();
 		} catch (value) {
 			error = message(value);
 		} finally {
@@ -276,10 +353,6 @@
 				action === 'respond'
 					? '已记录这次反馈，可以根据本次变化更新分析与方案。'
 					: '跟进安排已更新。';
-			if (action === 'respond') {
-				await prepareCareDocument(residentId, 'guidance');
-				await refresh();
-			}
 		} catch (value) {
 			error = message(value);
 		} finally {
@@ -317,18 +390,33 @@
 				>
 			{/if}
 			{#if data?.has_unrecorded_conversation || latestRecord}
-				<button type="button" disabled={busy} on:click={() => openRecord()}
-					>{data?.has_unrecorded_conversation ? '整理本次记录' : '查看会话记录'}</button
+				<button type="button" disabled={busy || data?.generation_pending} on:click={() => submitTask('intake')}
+					>整理本次记录</button
 				>
 			{/if}
 			<button type="button" disabled={!data} on:click={openIntake}
 				>{needsInitial ? '继续信息收集' : '补充资料'}</button
 			>
+			{#if needsInitialGuidance}
+				<button
+					type="button"
+					class="primary"
+					disabled={busy || data?.generation_pending || !responseDone}
+					on:click={() => submitGuidance(false)}>开始问诊引导</button
+				>
+			{/if}
 			<button
 				type="button"
-				disabled={!data}
-				on:click={() => openPlan(data?.active_plan ?? latestPlan)}>分析与方案</button
+				disabled={!data || busy || data?.generation_pending}
+				on:click={() => submitTask('wellness')}>生成完整方案</button
 			>
+			{#if data?.latest_reply?.can_review}
+				<button type="button" disabled={busy} on:click={reviewReply}>
+					{data.latest_reply.kind === 'intake' ? '核对本次记录' : '审阅本轮回复'}</button>
+			{/if}
+			{#if latestPlan}
+				<button type="button" on:click={() => openPlan(data?.active_plan ?? latestPlan)}>方案与跟进</button>
+			{/if}
 		</div>
 	</div>
 	{#if loading}
@@ -342,11 +430,13 @@
 		</div>
 	{:else if needsInitial}
 		<p>请先在信息收集卡片记录基本资料、主诉和本次健康目标，再按组补充已知情况。</p>
+	{:else if needsInitialGuidance && !data?.generation_pending && responseDone}
+		<p class="guide-text">
+			首次采集资料已就绪，点击「开始问诊引导」由中医辅助主动发问补齐关键辨证线索，或直接点击「生成完整方案」。
+		</p>
 	{:else}
 		<p class="guide-text">
-			{guidance?.status === 'ready'
-				? guidance.body
-				: '可以继续记录近况，或补充档案信息。我会结合已有记录和采用的方案持续跟进。'}
+			可以直接继续讨论或要求分析与方案。新内容将在会话中逐步输出，历史结果和医生采用记录持续保留。
 		</p>
 		{#if pending[0]}
 			<button class="task-link" type="button" on:click={() => openFollowup(pending[0])}
@@ -367,7 +457,7 @@
 {/if}
 
 {#if data?.workflow_state && !inlineIntakeVisible}
-	<CareWorkflowState state={data.workflow_state} />
+	<div class="workflow-inline"><CareWorkflowState state={data.workflow_state} /></div>
 {/if}
 
 <Modal
@@ -448,15 +538,15 @@
 								></textarea></label
 							>
 						</details>
-						<label class="checkbox"
+						<label class="check"
 							><input
 								type="checkbox"
 								bind:checked={recordReviewed}
 							/>已核对报告来源、未知项及内容</label
 						>
 						<div class="form-actions">
-							<button type="button" disabled={busy} on:click={() => openRecord()}
-								>根据最新资料整理</button
+							<button type="button" disabled={busy} on:click={() => openRecord(true)}
+								>在会话中重新整理</button
 							>
 							<button type="submit" class="primary" disabled={busy || !recordReviewed}
 								>确认保存记录</button
@@ -471,7 +561,7 @@
 					type="button"
 					class="primary"
 					disabled={busy || latestPlan?.status === 'generating'}
-					on:click={() => generatePlan()}>根据最新档案生成</button
+					on:click={() => generatePlan()}>在会话中更新方案</button
 				>
 				{#if data?.active_plan}<button type="button" on:click={() => openPlan(data?.active_plan)}
 						>查看采用的方案</button
@@ -618,9 +708,10 @@
 		display: none;
 	}
 	.companion {
-		margin: 0.7rem auto;
-		width: calc(100% - 2rem);
-		max-width: 54rem;
+		box-sizing: border-box;
+		margin: 0.7rem auto 0.4rem;
+		width: calc(100% - 1rem);
+		max-width: 57rem;
 		border: 1px solid #dce7df;
 		border-radius: 1rem;
 		padding: 0.8rem 1rem;
@@ -628,6 +719,18 @@
 		color: #213c2f;
 		font-size: 0.86rem;
 		flex: none;
+	}
+	.workflow-inline {
+		box-sizing: border-box;
+		width: calc(100% - 1rem);
+		max-width: 57rem;
+		margin: 0 auto 0.35rem;
+		flex: none;
+	}
+	.care-sheet :global(.intake-card) {
+		width: 100%;
+		max-width: none;
+		margin: 0;
 	}
 	.companion-heading,
 	header,
@@ -703,6 +806,7 @@
 	.care-sheet form {
 		display: grid;
 		gap: 0.6rem;
+		padding-bottom: 0.5rem;
 	}
 	.care-sheet label {
 		display: grid;
@@ -711,7 +815,7 @@
 	}
 
 	textarea,
-	input {
+	input:not([type='checkbox']) {
 		padding: 0.55rem 0.65rem;
 		border: 1px solid #b9c9bf;
 		border-radius: 0.55rem;
@@ -726,10 +830,17 @@
 	.check {
 		display: flex !important;
 		align-items: flex-start;
+		gap: 0.55rem;
+		cursor: pointer;
 	}
 	.check input {
-		width: auto;
-		margin-top: 0.2rem;
+		appearance: auto;
+		accent-color: #235d49;
+		width: 1.05rem;
+		height: 1.05rem;
+		padding: 0;
+		margin: 0.2rem 0 0;
+		flex: 0 0 auto;
 	}
 	.document {
 		overflow-wrap: anywhere;
@@ -780,6 +891,37 @@
 		}
 		.form-actions {
 			flex-wrap: wrap;
+		}
+	}
+	@media (max-height: 560px) {
+		.companion {
+			margin: 0.2rem auto;
+			padding: 0.35rem 0.55rem;
+			border-radius: 0.65rem;
+		}
+		.companion-heading {
+			align-items: center;
+			gap: 0.4rem;
+		}
+		.companion strong {
+			font-size: 0.8rem;
+		}
+		.companion-heading .actions {
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			scrollbar-width: none;
+			gap: 0.35rem;
+		}
+		.companion-heading .actions button {
+			flex: none;
+			white-space: nowrap;
+			padding: 0.24rem 0.5rem;
+			font-size: 0.74rem;
+		}
+		.companion > p:not(.error),
+		.companion > .task-link,
+		.workflow-inline {
+			display: none;
 		}
 	}
 </style>

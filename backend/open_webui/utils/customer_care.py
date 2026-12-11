@@ -1,11 +1,9 @@
-from open_webui.utils.care_workspace import workspace_group, workspace_owner, workspace_model
+from open_webui.utils.care_workspace import workspace_owner
 """Customer care context, generation and durable in-chat reminders."""
 
 import hashlib
 import json
-import logging
 import time
-import traceback
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -21,8 +19,6 @@ from open_webui.models.hospital import Feedback, Resident
 from open_webui.utils.care_prompts import (
     BASELINE, SYSTEM, master_prompt, master_evidence, consultation_policy, methodology_context,
 )
-
-log = logging.getLogger(__name__)
 
 INTAKE_SOURCE = json.loads(Path(__file__).with_name('customer_care_intake.json').read_text(encoding='utf-8'))
 
@@ -122,7 +118,7 @@ def material_fingerprint(source):
     # Related-case search is a reference view, not a new event in this archive.
     material={key:value for key,value in source.items() if key not in (
         'material_digest','queue_request_id','accepted_input_digest','reused_document_id','conversation_policy',
-        'context_scope','_display_workflow')}
+        'context_scope','_display_workflow','_stream_generation','_display_latest_reply','_display_generation_pending')}
     if source.get('conversation_material_digest'):
         for key in ('recent_conversation','history_scope','conversation_summary','earlier_report_references'):
             material.pop(key,None)
@@ -132,6 +128,12 @@ def material_fingerprint(source):
 
 
 def material_is_current(saved_source, current_source, legacy_digest):
+    # Added projections duplicate existing records. Old drafts retain their
+    # original evidence comparison rather than requiring a fresh generation.
+    current_source = dict(current_source)
+    for key in ('initial_collection', 'expert_review_delivery_states', 'attachment_context'):
+        if key not in saved_source:
+            current_source.pop(key, None)
     if 'material_digest' in saved_source:
         # Recompute from both frozen snapshots. Existing v1 digests included a
         # derived scope hash of other clients' reference search results; accepting
@@ -155,6 +157,7 @@ def document_card(row):
         'methodology_version': row.source.get('methodology_version'),
         'source_revision': row.source.get('intake_revision'),
         'workflow_state': row.source.get('_display_workflow'),
+        'reply_message_id': (row.source.get('_stream_generation') or {}).get('reply_message_id'),
         **({'source_replies': [message for message in row.source.get('recent_conversation', [])
                              if message.get('role') == 'user'],
             'source_files': [{'id': file['id'], 'name': file['name']}
@@ -311,7 +314,7 @@ async def collect_followup_candidates(resident, pending, user, branch, db):
     return candidates
 
 
-async def source_snapshot(resident, user_id):
+async def source_snapshot(resident, user_id, *, diagnostics=None):
     from open_webui.models.files import Files
     from open_webui.models.users import Users
     from open_webui.utils.access_control.files import has_access_to_file
@@ -333,6 +336,7 @@ async def source_snapshot(resident, user_id):
             'intake_revision': state.revision if state else 1,
             'reported_intake': state.intake if state else {},
             'recorded_notes': await recorded_notes(db, resident.id),
+            'initial_collection': collection_card(await db.get(CareDocument, intake_progress_id(resident.id))),
             'field_labels': LABELS,
             'active_plan': {'id': plan.id, 'body': plan.adopted_body, 'adopted_at': plan.adopted_at,
                             **({'adopted_by_user_id': plan.adopted_by_user_id}
@@ -344,10 +348,29 @@ async def source_snapshot(resident, user_id):
             'care_prompt_contract': master_evidence('wellness'),
             'reasoning_framework': BASELINE['reasoning_framework'],
         }
+        from open_webui.models.care_expert import CareExpertRequest, CareExpertVersion
+        expert_rows = (await db.execute(select(CareExpertRequest.id, CareExpertVersion.version,
+            CareExpertVersion.body_digest, CareExpertVersion.delivered_at, CareExpertVersion.comparison,
+            CareExpertVersion.clinical_use, CareExpertVersion.clinical_note)
+            .join(CareExpertVersion, CareExpertVersion.request_id == CareExpertRequest.id)
+            .where(CareExpertRequest.resident_id == resident.id, CareExpertVersion.delivered_at.is_not(None))
+            .order_by(CareExpertVersion.delivered_at.desc()).limit(10))).all()
+        source['expert_review_delivery_states'] = [dict(row._mapping) for row in expert_rows]
+        from open_webui.models.care_queue import CareChatRequest
+        source['_display_generation_pending'] = bool(await db.scalar(select(CareChatRequest.id).where(
+            CareChatRequest.resident_id == resident.id,
+            CareChatRequest.status.not_in(('completed', 'failed', 'cancelled'))).limit(1)))
     chat = await Chats.get_chat_by_id(resident.chat_id)
     if not chat:
         raise HTTPException(409, '共享会话暂不可用')
     raw_branch = conversation_branch(chat)
+    from open_webui.utils.care_streaming import complete_reply
+    latest = raw_branch[-1] if raw_branch else None
+    source['_display_latest_reply'] = ({'id': latest['id'],
+        'kind': (latest.get('meta') or {}).get('care_result', {}).get('kind'),
+        'can_review': complete_reply(latest)
+        and bool((latest.get('meta') or {}).get('care_stream', {}).get('source_unchanged'))}
+        if latest and latest.get('role') == 'assistant' else None)
     from open_webui.utils.care_context_budget import clinical_conversation_digest
     author_ids = {message.get('user_id') for message in raw_branch if message.get('user_id')}
     authors = {author.id: author.name for author in await Users.get_users_by_user_ids(list(author_ids))}
@@ -388,8 +411,9 @@ async def source_snapshot(resident, user_id):
     source['conversation_digest'] = conversation_digest(branch)
     source['conversation_material_digest'] = clinical_conversation_digest(raw_branch)
     from open_webui.utils.care_legacy import legacy_context
-    source['legacy_sources'] = await legacy_context(resident.id)
-    source['attachment_excerpts'] = (await archive_attachment_context(resident,user_id))['items']
+    source['legacy_sources'] = await legacy_context(resident.id, diagnostics=diagnostics)
+    source['attachment_context'] = await archive_attachment_context(resident,user_id)
+    source['attachment_excerpts'] = source['attachment_context']['items']
     from open_webui.utils.care_context_budget import enabled as budget_enabled, clinical_scope, clinical_history_view, scope_allowed
     if budget_enabled() and scope_allowed(resident.group_id):
         # Use the same facts/version key as ordinary shared chat; avoid a second
@@ -476,125 +500,6 @@ def generation_prompt(kind):
         '资料来源、未知与自述否认按输入保留。草稿未审阅、未采用的说明只在需要处简短写一次。'
         '无需JSON或十辨机械分章；完整正文不做格式重试，不展示内部逐步推理。'
     )
-
-
-async def generate_document(request, document_id, user):
-    from open_webui.utils.chat import generate_chat_completion
-    from open_webui.utils.models import get_all_models
-
-    async with get_async_db() as db:
-        document = await db.get(CareDocument, document_id)
-        if not document or document.status != 'generating':
-            return
-        resident = await db.get(Resident, document.resident_id)
-        if not resident or resident.deleted_at is not None:
-            document.status = 'failed'
-            document.body = '档案已移入回收站，本次整理已停止。'
-            await db.commit()
-            return
-        from open_webui.utils.care_workflow import clinical_source
-        source, kind, attempt_started = clinical_source(document.source), document.kind, document.updated_at
-        resident_id = document.resident_id
-    raw_result = None
-    try:
-        if not request.app.state.MODELS:
-            await get_all_models(request, user=user)
-        if not workspace_model():
-            raise ValueError('缺少工作台模型配置')
-        prompt = generation_prompt(kind)
-        policy = consultation_policy(source.get('recent_conversation', []), {
-            'reported_intake': source.get('reported_intake', {}),
-            'adopted_plan_at': (source.get('active_plan') or {}).get('adopted_at'),
-        },task=kind)
-        source['conversation_policy'] = policy
-        if kind == 'guidance' and policy['mode'] == 'plan_first':
-            prompt += '本轮已到补问预算或客户希望先看建议。不要继续提问，用一段短文引导先基于当前资料生成初步康养方案，缺失资料后补；本任务不直接代替方案正文。'
-        if kind == 'guidance' and not source['recent_conversation'] and not source['active_plan']:
-            prompt += '当前是初次了解情况，尚无历史会话或采用的方案。直接围绕已报告的目标补问。'
-        from open_webui.utils.care_context import manifest_from_envelope
-        from open_webui.utils.care_context_budget import enabled as budget_enabled, scope_allowed
-        payload = {
-            'model': workspace_model(), 'stream': False, 'max_tokens': 24000 if kind == 'wellness' else 12000,
-            'messages': [
-                {'role': 'system', 'content': prompt},
-                {'role': 'user', 'content': json.dumps(source, ensure_ascii=False)},
-            ],
-            'metadata': {'task': 'customer_care_' + kind, 'chat_id': resident.chat_id,
-                         'care_document_id': document_id,
-                         **({'care_budget_scope': source.get('context_scope') or {'hospital_id': resident.group_id,
-                             'resident_id': resident_id, 'source_version': digest(source)}} if budget_enabled() and scope_allowed(resident.group_id) else {}),
-                         'care_context_inventory': {'methodology_injected': True,
-                             'legacy_source_context': [manifest_from_envelope(item) for item in source.get('legacy_sources', [])
-                                                      if isinstance(item, dict) and item.get('coverage_summary')],
-                             'master_prompt': master_evidence(kind), 'conversation_policy': policy,
-                             'methodology_version': BASELINE.get('methodology_version', BASELINE.get('version')),
-                             'source_snapshot_sha256': digest(source),
-                             'attachment_excerpts': [{'id': f['id'], 'excerpt': f['excerpt'], 'characters': len(f['text'])}
-                                                     for f in source.get('attachment_excerpts', [])]}},
-        }
-        from open_webui.utils.care_source_processing import prepare_source_context
-        await prepare_source_context(request, payload, payload['metadata'], user)
-        result = await generate_chat_completion(request, payload, user=user)
-        raw_result = result if isinstance(result, dict) else None
-        if not isinstance(result, dict):
-            raise ValueError('模型未返回完整正文')
-        body = result['choices'][0]['message'].get('content') or ''
-        if not body.strip():
-            raise ValueError('模型返回了空正文')
-        status = 'failed' if result['choices'][0].get('finish_reason') == 'length' else 'ready'
-    except Exception as error:
-        frames = [(Path(frame.filename).name, frame.lineno, frame.name) for frame in traceback.extract_tb(error.__traceback__)]
-        log.warning('Customer care generation failed for %s (%s, frames=%s)', document_id, type(error).__name__, frames)
-        body, status = '本次整理未完成，已保存的信息仍可使用。请稍后重试。', 'failed'
-    async with get_async_db() as db:
-        # A generation accepted before permanent deletion must not recreate
-        # a document/attempt after its customer has been removed.
-        if db.bind.dialect.name == 'sqlite':
-            from sqlalchemy import text
-            await db.execute(text('BEGIN IMMEDIATE'))
-        from open_webui.utils.care_queue_scope import guard_execution
-        await guard_execution(db, resident.chat_id)
-        if await db.scalar(select(Resident.id).where(Resident.id == resident_id).with_for_update()) is None:
-            return
-        if raw_result is not None:
-            db.add(CareDocument(
-                id=str(uuid4()), resident_id=resident_id, kind='generation_attempt',
-                input_digest=str(uuid4()), source={'document_id': document_id, 'started_at': attempt_started},
-                status=status, body=json.dumps(raw_result, ensure_ascii=False),
-                author_id=user.id, author_name=user.name,
-                created_at=int(time.time()), updated_at=int(time.time()),
-            ))
-        await db.execute(update(CareDocument).where(
-            CareDocument.id == document_id, CareDocument.status == 'generating',
-            CareDocument.updated_at == attempt_started,
-        ).values(body=body, status=status, updated_at=int(time.time())))
-        await db.commit()
-
-
-async def companion_context(resident_id):
-    """Supplement normal chat without turning a reported answer into a confirmed fact."""
-    async with get_async_db() as db:
-        state = await db.get(CareState, resident_id)
-        plan = await db.get(CareDocument, state.active_plan_id) if state and state.active_plan_id else None
-        tasks = (await db.scalars(
-            select(CareTask).where(CareTask.resident_id == resident_id)
-            .order_by(CareTask.updated_at.desc()).limit(10)
-        )).all()
-        from open_webui.models.care_expert import CareExpertRequest, CareExpertVersion
-        expert_rows = (await db.execute(select(CareExpertRequest.id, CareExpertVersion.version,
-            CareExpertVersion.body_digest, CareExpertVersion.delivered_at, CareExpertVersion.comparison,
-            CareExpertVersion.clinical_use, CareExpertVersion.clinical_note).join(CareExpertVersion,
-                CareExpertVersion.request_id == CareExpertRequest.id).where(CareExpertRequest.resident_id == resident_id,
-                CareExpertVersion.delivered_at.is_not(None)).order_by(CareExpertVersion.delivered_at.desc()).limit(10))).all()
-        return {
-            'reported_intake': state.intake if state else {}, 'field_labels': LABELS,
-            'initial_collection': collection_card(await db.get(CareDocument, intake_progress_id(resident_id))),
-            'recorded_notes': await recorded_notes(db, resident_id),
-            'adopted_wellness_plan': plan.adopted_body if plan else None,
-            'adopted_plan_at': plan.adopted_at if plan else None,
-            'followups': [task_card(task) for task in tasks],
-            'expert_review_delivery_states': [dict(row._mapping) for row in expert_rows],
-        }
 
 
 async def dispatch_due_followups(app):

@@ -273,10 +273,11 @@
 		color: #d4e2b6;
 	}
 	.legacy-conversation {
-		width: 100%;
-		max-width: 64rem;
+		box-sizing: border-box;
+		width: calc(100% - 1rem);
+		max-width: 57rem;
 		margin: 0 auto;
-		padding: 1.2rem 1.5rem 0;
+		padding: 1rem 0 0;
 		color: #243e34;
 		flex-shrink: 0;
 	}

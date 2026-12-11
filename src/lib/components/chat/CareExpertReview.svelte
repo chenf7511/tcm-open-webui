@@ -58,7 +58,7 @@
 		{#if targets.length}
 			<form on:submit|preventDefault={submit}>
 				<label>邀请专家<select bind:value={targetId}>{#each targets as target}<option value={target.id}>@{target.name}</option>{/each}</select></label>
-				<label>希望专家重点复核什么<textarea bind:value={question} rows="3" maxlength="4000" placeholder="例如：请复核当前辨证、治疗候选与需要补充的关键资料。" /></label>
+				<label>希望专家重点复核什么<textarea bind:value={question} rows="3" maxlength="4000" placeholder="例如：请复核当前辨证、治疗候选与需要补充的关键资料。"></textarea></label>
 				<label class="check"><input type="checkbox" bind:checked={includeAssistant} />同时附上历次智能体回复与分析原文</label>
 				<button class="primary" type="submit" disabled={sending || !question.trim()}>{sending ? '正在提交…' : '提交复核'}</button>
 			</form>
@@ -80,7 +80,7 @@
 							<Markdown content={version.body} />
 							{#if version.delivered_at}
 								<div class="actions"><button type="button" on:click={() => act(item,'match',version)}>与定稿一致</button><button type="button" on:click={() => act(item,'mismatch',version)}>内容需核对</button></div>
-								<label>临床采用记录<textarea bind:value={notes[version.id]} rows="2" placeholder="记录采用哪些意见，或不采用的原因" /></label>
+								<label>临床采用记录<textarea bind:value={notes[version.id]} rows="2" placeholder="记录采用哪些意见，或不采用的原因"></textarea></label>
 								<div class="actions"><button type="button" on:click={() => act(item,'use',version)}>记录采用范围</button><button type="button" on:click={() => act(item,'decline',version)}>记录不采用</button></div>
 								{#if version.clinical_note}<p>{version.clinical_note}</p>{/if}
 							{/if}

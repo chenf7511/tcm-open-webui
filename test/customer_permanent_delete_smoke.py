@@ -182,45 +182,31 @@ async def verify(root):
         assert not retry_path.exists()
         print('PASS durable failed attachment cleanup and later retry')
 
-        # Simulate a model response arriving after the whole case was purged.
-        from open_webui.utils.customer_care import generate_document
+        # A late native reply must not recreate any result after permanent deletion.
+        from fastapi import HTTPException
+        from open_webui.utils.care_streaming import finish_reply
+        from open_webui.utils.care_queue_scope import CareQueueExecution, execution_scope
         generating = await seed(deleted=False)
+        recycled = await client.request('DELETE', f'/api/v1/hospital/residents/{generating.id}', json={
+            'revision': generating.revision, 'number': generating.number,
+        })
+        assert recycled.status_code == 200, recycled.text
+        generating.revision = recycled.json()['resident']['revision']
+        assert (await remove(client, generating, payload(generating))).status_code == 200
+        delayed_reply = {'id': str(uuid4()), 'role': 'assistant', 'done': True,
+                         'content': 'Synthetic delayed native result'}
+        request = SimpleNamespace(state=SimpleNamespace(care_source_snapshot={}))
+        with execution_scope(CareQueueExecution('synthetic-late', generating.id, generating.chat_id, 1)):
+            try:
+                await finish_reply(request, generating, actor, delayed_reply, 'wellness')
+            except HTTPException as error:
+                assert error.status_code in (404, 409, 410)
+            else:
+                raise AssertionError('Deleted archive accepted a late generated result')
         async with get_async_db() as db:
-            document = await db.scalar(select(CareDocument).where(CareDocument.resident_id == generating.id))
-            document.status = 'generating'
-            document_id = document.id
-            await db.commit()
-        started, release = asyncio.Event(), asyncio.Event()
-
-        async def completion(*args, **kwargs):
-            started.set()
-            await release.wait()
-            return {'choices': [{'message': {'content': 'Synthetic delayed full result'}, 'finish_reason': 'stop'}]}
-
-        previous_modules = {name: sys.modules.get(name) for name in ('open_webui.utils.chat', 'open_webui.utils.models')}
-        sys.modules['open_webui.utils.chat'] = SimpleNamespace(generate_chat_completion=completion)
-        sys.modules['open_webui.utils.models'] = SimpleNamespace(get_all_models=None)
-        try:
-            task = asyncio.create_task(generate_document(SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(MODELS={'synthetic': True}))), document_id, actor))
-            await asyncio.wait_for(started.wait(), timeout=5)
-            recycled = await client.request('DELETE', f'/api/v1/hospital/residents/{generating.id}', json={
-                'revision': generating.revision, 'number': generating.number,
-            })
-            assert recycled.status_code == 200, recycled.text
-            generating.revision = recycled.json()['resident']['revision']
-            assert (await remove(client, generating, payload(generating))).status_code == 200
-            release.set()
-            await task
-            async with get_async_db() as db:
-                assert await db.scalar(select(func.count()).select_from(CareDocument).where(CareDocument.resident_id == generating.id)) == 0
-        finally:
-            release.set()
-            for name, original in previous_modules.items():
-                if original is None:
-                    sys.modules.pop(name, None)
-                else:
-                    sys.modules[name] = original
-        print('PASS late generation cannot recreate deleted documents or attempts')
+            assert await db.scalar(select(func.count()).select_from(CareDocument).where(
+                CareDocument.resident_id == generating.id)) == 0
+        print('PASS late streamed result cannot recreate deleted documents')
 
         # Refuse unexpected native folder content atomically.
         occupied = await seed()

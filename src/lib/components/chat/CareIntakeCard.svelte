@@ -13,7 +13,7 @@
 	export let residentId: string;
 	export let data: CareSnapshot;
 	const dispatch = createEventDispatcher<{
-		saved: { completed: boolean; deferred: boolean };
+		saved: { completed: boolean; deferred: boolean; changedCount: number };
 	}>();
 	let answers: Record<string, IntakeAnswer> = {};
 	let original: Record<string, IntakeAnswer> = {};
@@ -238,7 +238,9 @@
 		error = '';
 		try {
 			const target = next ? Math.min(groupIndex + 1, groups.length - 1) : groupIndex;
-			const result = await saveIntake(residentId, revision, changes(), {
+			const pendingChanges = changes();
+			const changedCount = Object.keys(pendingChanges).length;
+			const result = await saveIntake(residentId, revision, pendingChanges, {
 				group_id: groups[target].id,
 				...(completed ? { completed: true } : {})
 			});
@@ -253,7 +255,7 @@
 					sessionStorage.removeItem(draftKey);
 				} catch {}
 			}
-			dispatch('saved', { completed, deferred });
+			dispatch('saved', { completed, deferred, changedCount });
 		} catch (value) {
 			error = value instanceof Error ? value.message : '保存未完成，当前输入仍保留。';
 			conflict = true;
@@ -316,7 +318,14 @@
 				</div>{/if}
 			<div class="fields">
 				{#each section.fields.filter( (field) => visible(field, answers, chiefCount, expanded) ) as field (field.key)}
-					<div class:wide={!field.key.startsWith('profile.')} class="field" data-key={field.key}>
+					<div
+						class:wide={!field.key.startsWith('profile.') ||
+							['profile.current_residence', 'profile.birthplace', 'profile.residence_history'].includes(
+								field.key
+							)}
+						class="field"
+						data-key={field.key}
+					>
 						<div class="field-heading">
 							<label for={'intake-' + residentId + '-' + field.key}>{field.label}</label>
 							<select
@@ -503,9 +512,10 @@
 
 <style>
 	.intake-card {
-		width: calc(100% - 2rem);
-		max-width: 56rem;
-		margin: 1rem auto;
+		box-sizing: border-box;
+		width: calc(100% - 1rem);
+		max-width: 57rem;
+		margin: 0.75rem auto;
 		padding: 1.2rem;
 		border: 1px solid #d8e5de;
 		border-radius: 1rem;
@@ -668,7 +678,8 @@
 		font-size: 0.9rem;
 	}
 	.field-heading {
-		align-items: flex-start;
+		align-items: center;
+		min-height: 1.9rem;
 		margin-bottom: 0.4rem;
 	}
 	.field-heading select {

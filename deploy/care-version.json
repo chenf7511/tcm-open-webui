@@ -1,6 +1,6 @@
 {
   "product": "岐元中医智能体",
-  "version": "2026.12.08.1",
+  "version": "2026.12.11.1",
   "upstream_version": "0.13.5",
-  "scope": "authoritative workflow record display and immutable document evidence; clinical policy unchanged"
+  "scope": "widescreen and intake card alignment, proactive post-intake TCM follow-up guidance, and accurate legacy archive detection"
 }

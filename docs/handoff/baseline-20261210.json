@@ -1,0 +1,57 @@
+{
+  "as_of": "2026-12-11",
+  "timezone": "Asia/Shanghai",
+  "repository": "https://github.com/chenf7511/tcm-open-webui.git",
+  "handoff_branch": "codex/care-platform-handoff-20261210",
+  "source_baseline_commit": "0f6f2e7c4f6f47e42ce67f7a7f23cbf457ad04ac",
+  "development": {
+    "mode": "cloud_git_first",
+    "local_computer_required": false,
+    "guide": "docs/handoff/cloud-development.md",
+    "devcontainer": ".devcontainer/devcontainer.json",
+    "bootstrap": "scripts/care-dev/bootstrap.sh",
+    "environment_example": ".devcontainer/care.env.example",
+    "python": "3.11",
+    "node": "22",
+    "production_access": "authorized_cloud_connection_or_secret_store"
+  },
+  "production": {
+    "product_version": "2026.12.11.1",
+    "url": "https://care.ican.vip",
+    "frontend_commit": "0f6f2e7c4f6f47e42ce67f7a7f23cbf457ad04ac",
+    "backend_commit": "0f6f2e7c4f6f47e42ce67f7a7f23cbf457ad04ac",
+    "clinical_prompt_version": "care-master-20261205-v8",
+    "model_id": "deepseek-v4.1-flash-1017",
+    "runtime_image_id": "sha256:170df0f507bb623b8667a680d1755374f7344ed702ce6189ee39c5fcf9f649db",
+    "release_manifest": "/root/customer-care-preview/release.json",
+    "runtime_container": "customer-care-preview",
+    "loopback_port": 28184,
+    "health_verified": true,
+    "old_platform_shutdown": false,
+    "clinical_quality_certified": false
+  },
+  "previous_acceptance": {
+    "date": "2026-12-11",
+    "offline_tests": 396,
+    "isolated_http_checks": 10,
+    "built_browser_checks": 5,
+    "cloud_e2e_desktop_mobile_checks": 7,
+    "real_model_fictional_cases": 2,
+    "real_model_turns": 12,
+    "full_repository_typecheck_passed": false,
+    "full_knowledge_images_expert_and_miniapp_retested": false
+  },
+  "data_outside_git": [
+    "production database and original uploads",
+    "retained history and professional knowledge index",
+    "private source preservation packages",
+    "runtime secrets and provider configuration",
+    "original isolated QA usage ledger and clinical evaluation evidence"
+  ],
+  "development_budget": {
+    "original_cumulative_cap_cny": 100,
+    "last_recorded_estimate_cny": 76.0775016,
+    "last_recorded_date": "2026-12-09",
+    "must_query_original_ledger_before_new_paid_tests": true
+  }
+}
