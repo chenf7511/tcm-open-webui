@@ -111,14 +111,20 @@
 		void loadResident(selectedId);
 	}
 
+	function clearInitialNotice() {
+		if (notice === '已建档，可以开始记录。') notice = '';
+	}
+
 	onMount(() => {
 		void platformRequest('/me').then(result => platformAdmin = result.is_platform_admin).catch(() => {});
 		void initializeHospitals();
+		window.addEventListener('care:intake-completed', clearInitialNotice);
 		directoryPoll = setInterval(() => {
 			if (hospitalReady && document.visibilityState === 'visible' && !loadingDirectory) void refreshDirectory(query);
 		}, 15000);
 	});
 	onDestroy(() => {
+		if (browser) window.removeEventListener('care:intake-completed', clearInitialNotice);
 		clearInterval(directoryPoll);
 		clearTimeout(searchTimer);
 		directoryEpoch++;
@@ -1071,10 +1077,11 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 0.6rem;
-		padding: 0.5rem 1rem;
+		padding: 0.5rem 1.35rem;
 		font-size: 0.82rem;
 		background: var(--care-soft);
 		color: var(--care-accent);
+		border-bottom: 1px solid var(--care-line);
 	}
 	.notice button {
 		font-size: 1.2rem;

@@ -374,6 +374,100 @@ def run_suite(base_url: str, manifest: dict, output_dir: Path) -> dict:
                 {'composer_bottom_at_430': round(wx_composer['y'] + wx_composer['height'], 1)},
             )
             ctx_wx.close()
+
+            # 7. Widescreen Desktop (1920x1080): Brand-new archive ("合成新客·果果") 3-step intake
+            #    field alignment, post-intake column alignment (.companion / .workflow-inline / composer),
+            #    stale creation banner auto-clear, and automatic proactive TCM follow-up questioning!
+            ctx_wide = browser.new_context(viewport={'width': 1920, 'height': 1080})
+            wide_page = ctx_wide.new_page()
+            wide_page.on('pageerror', lambda err: summary['page_errors'].append(f'widescreen:{err}'))
+            login_with_phone(wide_page, base_url, accounts['doctor']['mobile'], sms_code)
+            wide_page.wait_for_url('**/care**', timeout=20000)
+
+            wide_page.get_by_role('button', name='新建档案').first.click()
+            create_dialog = wide_page.get_by_role('dialog', name='新建档案')
+            create_dialog.wait_for(state='visible', timeout=10000)
+            create_dialog.get_by_label('姓名', exact=True).fill('合成新客·果果')
+            create_dialog.get_by_role('button', name='查重并建档', exact=True).click()
+
+            intake_card = wide_page.locator('.intake-card')
+            intake_card.wait_for(state='visible', timeout=20000)
+
+            # Verify Step 1 paired inputs share identical vertical baseline and residence spans full width
+            sex_select = intake_card.locator('[data-key="profile.sex"] > select')
+            birth_input = intake_card.locator('[data-key="profile.birth_date"] .birth-date-control input').first
+            res_field = intake_card.locator('[data-key="profile.current_residence"]')
+            fields_grid = intake_card.locator('.fields').first
+            sex_box = sex_select.bounding_box()
+            birth_box = birth_input.bounding_box()
+            res_box = res_field.bounding_box()
+            grid_box = fields_grid.bounding_box()
+            assert sex_box and birth_box and abs(sex_box['y'] - birth_box['y']) <= 2.5, (
+                f'Step 1 paired inputs misaligned vertically: sex={sex_box}, birth={birth_box}'
+            )
+            assert res_box and grid_box and res_box['width'] >= grid_box['width'] * 0.95, (
+                f'Residence field did not span full 2-column grid width: res={res_box}, grid={grid_box}'
+            )
+
+            sex_select.select_option('female')
+            birth_input.fill('1992-08-18')
+            intake_card.locator('[data-key="profile.calendar_type"] > select').select_option('solar')
+            intake_card.get_by_role('combobox', name='常居地省／直辖市', exact=True).select_option(label='山东省')
+            intake_card.get_by_role('combobox', name='常居地市', exact=True).select_option(label='滨州市')
+            intake_card.get_by_role('combobox', name='常居地区／县', exact=True).select_option(label='博兴县')
+            wide_page.screenshot(path=str(output_dir / '07a-widescreen-intake-step1-aligned.png'))
+            intake_card.get_by_role('button', name='保存并继续', exact=True).click()
+
+            # Step 2: Chief complaint & safety screening
+            chief_ta = intake_card.locator('[data-key="chief_complaint.1"] textarea')
+            chief_ta.wait_for(state='visible', timeout=15000)
+            chief_ta.fill('近两周入睡较慢、多梦易醒，希望调理睡眠节律（纯虚构测试）。')
+            intake_card.get_by_role('button', name='以上情况均无', exact=True).click()
+            intake_card.get_by_role('button', name='保存并继续', exact=True).click()
+
+            # Step 3: Complete first-time collection -> must auto-trigger proactive TCM follow-up!
+            finish_btn = intake_card.get_by_role('button', name='完成本次采集', exact=True)
+            finish_btn.wait_for(state='visible', timeout=15000)
+            finish_btn.click()
+
+            # Stale '已建档，可以开始记录。' top banner must auto-dismiss
+            wide_page.wait_for_function(
+                "() => !Array.from(document.querySelectorAll('.notice')).some(n => n.textContent.includes('已建档，可以开始记录'))",
+                timeout=10000,
+            )
+            # Proactive TCM follow-up question must stream automatically without user typing anything!
+            wide_page.get_by_text('为进一步辅助辨证，请补充：近两周通常几点上床').first.wait_for(timeout=20000)
+            wide_page.locator('.companion button:has-text("整理本次记录"):not([disabled])').wait_for(
+                state='visible', timeout=15000
+            )
+
+            # Brand-new archive must NOT show a bogus '历史诊断与方案' button or leftover '开始问诊引导'
+            assert wide_page.locator('.companion').get_by_role('button', name='历史诊断与方案').count() == 0, (
+                'Brand-new archive should not display 历史诊断与方案 button when no legacy archives exist'
+            )
+            assert wide_page.locator('.companion').get_by_role('button', name='开始问诊引导').count() == 0, (
+                'Auto-guided archive should not display 开始问诊引导 after first guidance turn streamed'
+            )
+
+            # Verify strict column alignment at 1920x1080 across .companion and .workflow-inline
+            wide_comp = wide_page.locator('.companion').bounding_box()
+            wide_wf = wide_page.locator('.workflow-inline').bounding_box()
+            assert wide_comp and wide_wf, f'Missing companion or workflow-inline box: {wide_comp}, {wide_wf}'
+            assert abs(wide_comp['x'] - wide_wf['x']) <= 2 and abs(wide_comp['width'] - wide_wf['width']) <= 2, (
+                f'Post-intake column alignment mismatch between companion and workflow-inline: comp={wide_comp}, wf={wide_wf}'
+            )
+            assert wide_wf['x'] > 400, f'workflow-inline stretched full-bleed instead of centering: {wide_wf}'
+            wide_page.screenshot(path=str(output_dir / '07b-widescreen-post-intake-proactive-guidance.png'))
+            record(
+                'widescreen_1920_new_archive_intake_alignment_and_proactive_guidance',
+                {
+                    'companion_x': round(wide_comp['x'], 1),
+                    'companion_width': round(wide_comp['width'], 1),
+                    'workflow_x': round(wide_wf['x'], 1),
+                    'workflow_width': round(wide_wf['width'], 1),
+                },
+            )
+            ctx_wide.close()
         finally:
             browser.close()
 

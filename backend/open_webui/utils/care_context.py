@@ -298,3 +298,21 @@ def read_source_page(sections, ref, *, offset=0, limit=12000, expected_sha256=''
             'complete': end == len(content), 'returned_full_source': offset == 0 and end == len(content),
             'total_characters': len(content), 'section_sha256': checksum,
             'coverage_note': 'complete indicates end of source, not proof that preceding pages entered inference'}
+
+
+def has_legacy_archives(legacy_sources) -> bool:
+    """Return True only when at least one migrated legacy archive or source record exists."""
+    if not legacy_sources:
+        return False
+    if isinstance(legacy_sources, dict):
+        if 'archives' in legacy_sources:
+            return bool(
+                legacy_sources.get('archives')
+                or legacy_sources.get('sources')
+                or legacy_sources.get('catalog')
+            )
+        return True
+    if isinstance(legacy_sources, (list, tuple)):
+        return any(has_legacy_archives(item) for item in legacy_sources)
+    return bool(legacy_sources)
+

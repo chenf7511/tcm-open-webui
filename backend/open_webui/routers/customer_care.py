@@ -166,6 +166,8 @@ async def read_care(resident_id: str, user=Depends(member)):
         ).order_by(CareDocument.adopted_at.desc(), CareDocument.id.desc()).limit(1))
         progress = await db.get(CareDocument, intake_progress_id(resident_id))
         candidates = await followup_candidates(resident, tasks, user)
+        from open_webui.utils.care_context import has_legacy_archives
+        has_legacy = has_legacy_archives(source.get('legacy_sources'))
         return {
             'revision': state.revision, 'intake': state.intake, 'catalogue': catalogue(),
             'client': source['client'], 'collection': collection_card(progress),
@@ -174,8 +176,8 @@ async def read_care(resident_id: str, user=Depends(member)):
             'active_plan_id': state.active_plan_id,
             'active_plan': document_card(active) if active else None,
             'workflow_state': await workflow_records(db, resident_id),
-            'has_context': bool(state.intake or resident.summary or has_history or source.get('legacy_sources')),
-            'has_legacy_sources': bool(source.get('legacy_sources')), 'has_live_conversation': has_history,
+            'has_context': bool(state.intake or resident.summary or has_history or has_legacy),
+            'has_legacy_sources': has_legacy, 'has_live_conversation': has_history,
             'documents': [document_card(row) for row in documents],
             'tasks': [task_card(row) for row in tasks], 'server_time': int(time.time()),
             'followup_candidates': candidates,

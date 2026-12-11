@@ -52,8 +52,19 @@
 	const message = (value: unknown) =>
 		value instanceof Error ? value.message : '操作未完成，请重试';
 
+	let guidanceSubmittedResident = '';
 	$: needsInitial = !data?.collection?.completed && !data?.active_plan;
 	$: inlineIntakeVisible = !!data && needsInitial && !collapsedInitial && mode !== 'intake';
+	$: hasIntakeFacts = Object.values(data?.intake ?? {}).some(
+		(item) => Boolean(item?.value?.trim()) || (item?.state && item.state !== 'reported')
+	);
+	$: needsInitialGuidance =
+		!!data &&
+		!needsInitial &&
+		!data.has_live_conversation &&
+		!data.has_legacy_sources &&
+		hasIntakeFacts &&
+		guidanceSubmittedResident !== residentId;
 	$: pending = (data?.tasks ?? [])
 		.filter((task) => task.status === 'pending')
 		.sort((a, b) => a.due_at - b.due_at);
@@ -95,8 +106,11 @@
 		clearTimeout(timer);
 	});
 
-	async function refresh() {
-		if (refreshPromise) return refreshPromise;
+	async function refresh(force = false) {
+		if (refreshPromise) {
+			await refreshPromise;
+			if (!force || destroyed) return;
+		}
 		refreshPromise = refreshData();
 		try {
 			await refreshPromise;
@@ -209,14 +223,67 @@
 		mode = 'intake';
 	}
 
-	async function intakeSaved(event: CustomEvent<{ completed: boolean; deferred: boolean }>) {
-		await refresh();
+	const hasRecordedFacts = (snapshot: CareSnapshot | null) =>
+		Object.values(snapshot?.intake ?? {}).some(
+			(item) => Boolean(item?.value?.trim()) || (item?.state && item.state !== 'reported')
+		);
+
+	async function submitGuidance(updated = false) {
+		if (busy || data?.generation_pending) return;
+		busy = true;
+		error = '';
+		mode = null;
+		if (!updated) guidanceSubmittedResident = residentId;
+		try {
+			if (!chat.submitPrompt) throw new Error('请在档案会话中发起问诊引导');
+			for (let attempt = 0; attempt < 25 && (!conversationId || !responseDone) && !destroyed; attempt++) {
+				await new Promise((resolve) => setTimeout(resolve, 120));
+			}
+			const promptText = updated
+				? '已在资料卡片补充更新档案信息，请结合新增资料继续跟进关键问诊或说明对当前判断的影响。'
+				: '已完成首次资料收集，请结合刚录入的资料继续引导关键问诊。';
+			const result = await chat.submitPrompt(promptText);
+			if (result && typeof result === 'object' && 'status' in result && result.status !== 'submitted') {
+				throw new Error('本次尚未提交，请点击上方「开始问诊引导」继续');
+			}
+			notice = '已结合录入资料发起关键问诊引导，可直接按下方问题继续补充或追问。';
+			await refresh(true);
+		} catch (value) {
+			if (!updated) guidanceSubmittedResident = '';
+			error = message(value);
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function intakeSaved(
+		event: CustomEvent<{ completed: boolean; deferred: boolean; changedCount?: number }>
+	) {
+		const wasInitial = needsInitial;
+		await refresh(true);
 		if (event.detail.completed || event.detail.deferred) {
 			mode = null;
 			collapsedInitial = true;
+			window.dispatchEvent(new CustomEvent('care:intake-completed'));
 			notice = event.detail.completed
 				? '本次已知资料已保存，可继续补充或进入分析与方案。'
 				: '已暂存采集进度，可以随时继续。';
+		}
+		if (
+			event.detail.completed &&
+			!event.detail.deferred &&
+			!data?.generation_pending
+		) {
+			const factsReady = hasRecordedFacts(data) || wasInitial;
+			const firstTurnReady =
+				!data?.has_live_conversation && !data?.has_legacy_sources && factsReady;
+			const followupUpdateReady =
+				!!data?.has_live_conversation && (event.detail.changedCount ?? 0) > 0;
+			if (firstTurnReady) {
+				await submitGuidance(false);
+			} else if (followupUpdateReady) {
+				await submitGuidance(true);
+			}
 		}
 	}
 
@@ -330,6 +397,14 @@
 			<button type="button" disabled={!data} on:click={openIntake}
 				>{needsInitial ? '继续信息收集' : '补充资料'}</button
 			>
+			{#if needsInitialGuidance}
+				<button
+					type="button"
+					class="primary"
+					disabled={busy || data?.generation_pending || !responseDone}
+					on:click={() => submitGuidance(false)}>开始问诊引导</button
+				>
+			{/if}
 			<button
 				type="button"
 				disabled={!data || busy || data?.generation_pending}
@@ -355,6 +430,10 @@
 		</div>
 	{:else if needsInitial}
 		<p>请先在信息收集卡片记录基本资料、主诉和本次健康目标，再按组补充已知情况。</p>
+	{:else if needsInitialGuidance && !data?.generation_pending && responseDone}
+		<p class="guide-text">
+			首次采集资料已就绪，点击「开始问诊引导」由中医辅助主动发问补齐关键辨证线索，或直接点击「生成完整方案」。
+		</p>
 	{:else}
 		<p class="guide-text">
 			可以直接继续讨论或要求分析与方案。新内容将在会话中逐步输出，历史结果和医生采用记录持续保留。
@@ -629,9 +708,10 @@
 		display: none;
 	}
 	.companion {
-		margin: 0.7rem auto;
-		width: calc(100% - 2rem);
-		max-width: 54rem;
+		box-sizing: border-box;
+		margin: 0.7rem auto 0.4rem;
+		width: calc(100% - 1rem);
+		max-width: 57rem;
 		border: 1px solid #dce7df;
 		border-radius: 1rem;
 		padding: 0.8rem 1rem;
@@ -639,6 +719,18 @@
 		color: #213c2f;
 		font-size: 0.86rem;
 		flex: none;
+	}
+	.workflow-inline {
+		box-sizing: border-box;
+		width: calc(100% - 1rem);
+		max-width: 57rem;
+		margin: 0 auto 0.35rem;
+		flex: none;
+	}
+	.care-sheet :global(.intake-card) {
+		width: 100%;
+		max-width: none;
+		margin: 0;
 	}
 	.companion-heading,
 	header,

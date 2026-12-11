@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 岐元首诊对齐与主动问诊引导 2026.12.11.1 - 2026-12-11
+
+- 统一宽屏工作区 `中医辅助` 卡片、信息收集卡片、`当前采用与跟进记录` 折叠条、历史会话及消息与输入框列的水平网格边界（`max-width: 57rem`），并让首诊卡片「常居地 / 出生地 / 长期生活地」三级联动下拉占满两列以消除左右基线错位。
+- 首次信息收集点击「完成本次采集」后自动衔接原生流式会话，由中医辅助结合刚录入的资料主动发起关键辨证追问（并自动收起「已建档，可以开始记录」旧提示）；对已完成采集但尚未开启对话的既有零轮次档案提供一键「开始问诊引导」入口。
+- 修正 `CARE_SOURCE_CONTEXT_POLICY=v1` 下空历史包裹导致新客档案误判 `has_legacy_sources=true` 的问题，新建无迁入记录档案不再误显「历史诊断与方案」按钮，同时保持 `source_snapshot` 与 `material_fingerprint` 原有哈希不变。
+- 补充 `1920×1080` 宽屏新客建档、三级首诊对齐与采集后自动主动追问的全链路浏览器 E2E 用例（7/7 通过，396 项离线回归 0 跳过）。
+
 ## 岐元移动端与交互就绪 2026.12.10.1 - 2026-12-10
 
 - 优化手机浏览器与微信小程序软键盘弹出视口（`max-height: 500px`）顶栏与队列折叠布局，保持底部输入框与发送区可见。

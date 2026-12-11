@@ -126,6 +126,45 @@ class CloudE2EGuardsTest(unittest.TestCase):
         self.assertIn('input:not([type=checkbox]),select,textarea{', manage_page)
         self.assertNotIn('<section class="editor" role="dialog"', manage_page)
 
+        # Column alignment & proactive post-intake guidance guards
+        self.assertIn('async function submitGuidance(', companion)
+        self.assertIn('开始问诊引导', companion)
+        self.assertIn('.workflow-inline {', companion)
+        self.assertIn('max-width: 57rem;', companion)
+        intake_card = (ROOT / 'src/lib/components/chat/CareIntakeCard.svelte').read_text(encoding='utf-8')
+        self.assertIn('max-width: 57rem;', intake_card)
+        self.assertIn("'profile.current_residence'", intake_card)
+        self.assertIn('changedCount', intake_card)
+        legacy_conv = (ROOT / 'src/lib/components/chat/CareLegacyConversation.svelte').read_text(encoding='utf-8')
+        self.assertIn('max-width: 57rem;', legacy_conv)
+
+    def test_has_legacy_archives_distinguishes_empty_v1_envelope(self):
+        from open_webui.utils.care_context import has_legacy_archives
+
+        self.assertFalse(has_legacy_archives(None))
+        self.assertFalse(has_legacy_archives([]))
+        empty_v1 = [
+            {
+                'policy_version': 'care-source-context-v1',
+                'archives': [],
+                'sources': [],
+                'catalog': [],
+                'coverage_summary': {'full_sources': 0},
+            }
+        ]
+        self.assertFalse(has_legacy_archives(empty_v1))
+        populated_v1 = [
+            {
+                'policy_version': 'care-source-context-v1',
+                'archives': [{'id': 'arch-001', 'source_case_id': 'case-001'}],
+                'sources': [],
+                'catalog': [],
+            }
+        ]
+        self.assertTrue(has_legacy_archives(populated_v1))
+        self.assertTrue(has_legacy_archives([{'source_case_id': 'legacy-row-1', 'sections': {}}]))
+
 
 if __name__ == '__main__':
     unittest.main()
+

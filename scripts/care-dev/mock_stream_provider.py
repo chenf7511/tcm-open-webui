@@ -48,6 +48,11 @@ CONVERSATION_TEXT = """【纯虚构流式验收样本】已结合当前档案资
 2. **信息缺口保留**：目前舌象、脉象及过敏史核验仍为**未知状态**，建议下次当面随访时优先补齐四诊记录与用药核对。
 3. **下一步配合**：如需形成可审阅文书，可点击上方「生成完整方案」或「整理本次记录」，系统将在同一会话流式输出供直接审阅修订。"""
 
+FOCUSED_GUIDANCE_TEXT = (
+    "【纯虚构流式验收样本】已结合刚录入的首次采集资料梳理主诉与基本情况，目前自述无所列急症表现，暂按睡眠与作息调理方向跟进。\n\n"
+    "为进一步辅助辨证，请补充：近两周通常几点上床、每晚实际约能睡几小时？目前舌象（舌质、苔色）与平时怕冷或易出汗情况如何？"
+)
+
 
 def build_reply_text(payload: dict, latest_user: str, has_tool_output: bool) -> str:
     full_text = json.dumps(payload.get('messages', []), ensure_ascii=False)
@@ -62,6 +67,8 @@ def build_reply_text(payload: dict, latest_user: str, has_tool_output: bool) -> 
         return INTAKE_TEXT
     if '当前任务：wellness' in full_text or '生成完整的中西医诊断与鉴别' in latest_user or '完整方案' in latest_user:
         return WELLNESS_TEXT
+    if '已完成首次资料收集' in latest_user or '引导关键问诊' in latest_user:
+        return FOCUSED_GUIDANCE_TEXT
     return CONVERSATION_TEXT
 
 
