@@ -3,7 +3,7 @@
   "timezone": "Asia/Shanghai",
   "repository": "https://github.com/chenf7511/tcm-open-webui.git",
   "handoff_branch": "codex/care-platform-handoff-20261210",
-  "source_baseline_commit": "8e6e1b896913f583ea9414de79b7c576118b5172",
+  "source_baseline_commit": "df4d5cbdabf2f81c7059bb4c9888475a13422c70",
   "development": {
     "mode": "cloud_git_first",
     "local_computer_required": false,
@@ -16,10 +16,10 @@
     "production_access": "authorized_cloud_connection_or_secret_store"
   },
   "production": {
-    "product_version": "2026.12.17.1",
+    "product_version": "2026.12.17.2",
     "url": "https://care.ican.vip",
-    "frontend_commit": "8e6e1b896913f583ea9414de79b7c576118b5172",
-    "backend_commit": "8e6e1b896913f583ea9414de79b7c576118b5172",
+    "frontend_commit": "df4d5cbdabf2f81c7059bb4c9888475a13422c70",
+    "backend_commit": "df4d5cbdabf2f81c7059bb4c9888475a13422c70",
     "clinical_prompt_version": "care-master-20261205-v8",
     "model_id": "deepseek-v4.1-flash-1017",
     "runtime_image_id": "sha256:170df0f507bb623b8667a680d1755374f7344ed702ce6189ee39c5fcf9f649db",
@@ -32,7 +32,7 @@
   },
   "previous_acceptance": {
     "date": "2026-12-17",
-    "offline_tests": 397,
+    "offline_tests": 400,
     "isolated_http_checks": 10,
     "built_browser_checks": 5,
     "cloud_e2e_desktop_mobile_checks": 7,
