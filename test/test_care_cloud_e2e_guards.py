@@ -195,6 +195,8 @@ class CloudE2EGuardsTest(unittest.TestCase):
                     ('k1', '针药结合治失眠--证型配穴解析--失眠分型', '针对心脾两虚、痰热扰心等失眠证型进行辨证与配穴解析', 'v1', '2026-12-01'),
                     ('k2', '归脾汤(十四五方剂学)', '益气补血，健脾养心。主治心脾气血两虚证，失眠多梦，心悸怔忡', 'v1', '2026-12-01'),
                     ('k3', '感冒辨证论治总纲', '风寒与风热感冒的辨证论治要点，与睡眠无关', 'v1', '2026-12-01'),
+                    ('k4', '归脾汤(圣济总录)', '益气补血，健脾养心。主治心脾气血两虚证，失眠多梦，心悸怔忡，轻粉、朱砂丸剂总重', 'v1', '2026-12-01'),
+                    ('k5', '失眠临床经验讲座第3讲', '视频元数据（暂不可播放），当前不可播放', 'v1', '2026-12-01'),
                 ]
                 for kid, title, summary, vid, uat in sample_rows:
                     gz = gzip.compress(summary.encode('utf-8'))
@@ -212,17 +214,141 @@ class CloudE2EGuardsTest(unittest.TestCase):
             mod = importlib.util.module_from_spec(spec)
             with patch.dict(sys.modules, {'open_webui.env': SimpleNamespace(DATA_DIR=Path(tmp))}):
                 spec.loader.exec_module(mod)
+                # Empty query excludes unplayable video metadata stubs (k5)
+                catalog_all = mod.search('', page=1, size=20)
+                self.assertEqual(catalog_all['total'], 4)
+                self.assertNotIn('k5', [item['id'] for item in catalog_all['items']])
+
                 res = mod.search('不寐 失眠 辨证论治', page=1, size=5)
-                self.assertEqual(res['total'], 2)
+                self.assertEqual(res['total'], 3)
                 self.assertEqual(res['items'][0]['id'], 'k1')
                 self.assertNotIn('k3', [item['id'] for item in res['items']])
+                self.assertNotIn('k5', [item['id'] for item in res['items']])
 
+                # Modern textbook (k2) outranks ancient encyclopedia entry (k4) with identical clinical keywords
                 res_formula = mod.search('归脾汤 心脾两虚 失眠', page=1, size=5)
-                self.assertGreaterEqual(res_formula['total'], 2)
                 self.assertEqual(res_formula['items'][0]['id'], 'k2')
+                self.assertEqual(res_formula['items'][0]['source_tier'], 'modern_clinical')
+                ancient_hit = next(item for item in res_formula['items'] if item['id'] == 'k4')
+                self.assertEqual(ancient_hit['source_tier'], 'ancient_reference')
+                self.assertIn('古籍文献记录', ancient_hit['source_notice'])
+
+                ancient_read = mod.read('k4')
+                self.assertEqual(ancient_read['source_tier'], 'ancient_reference')
+                self.assertIn('不可直接作现代单日处方剂量', ancient_read['source_notice'])
+
+    def test_complete_semantic_plan_autosave_and_stale_draft_refresh_ui_and_per_herb_check(self):
+        import ast
+        import asyncio
+        import json
+        from contextlib import asynccontextmanager
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import AsyncMock
+        from uuid import uuid4
+        from open_webui.utils.care_prompts import (
+            is_complete_clinical_plan_draft,
+            master_evidence,
+        )
+        from open_webui.utils import care_streaming as stream
+        from open_webui.utils.care_queue_scope import CareQueueExecution, execution_scope
+
+        # Locked v8 master prompt hash remains intact while hospital.py carries per-herb medication check
+        self.assertEqual(
+            master_evidence('conversation')['sha256'],
+            'de0c4e0b9490e0c6ee344eae7c45be098237e9d3733b89118d3255c6a777afbb',
+        )
+        hospital_src = (ROOT / 'backend/open_webui/models/hospital.py').read_text(encoding='utf-8')
+        self.assertIn('每味饮片逐一核对客户当前在用西药', hospital_src)
+
+        short_q = '夜里醒后伴随口干口苦吗？方便拍一张自然光舌面照发在对话里参考吗？'
+        full_plan = (
+            '## 一、中西医判断\n'
+            + '结合主诉入睡困难、舌淡苔薄白、纳差神疲，中医首先考虑心脾两虚证，西医考虑慢性失眠障碍。' * 5
+            + '\n## 二、康养方案（供参考，可执行）\n'
+            + '晚间22:30前熄灯安神，午后避免浓茶咖啡，睡前温水泡脚15分钟并配合神门穴轻柔按揉。' * 5
+            + '\n## 三、治疗辅助（供医生审阅）\n'
+            + '候选治法以益气健脾、养血安神为主，可由经治医生面诊核实后参考归脾汤方向化裁。' * 5
+        )
+        self.assertFalse(is_complete_clinical_plan_draft(short_q))
+        self.assertTrue(is_complete_clinical_plan_draft(full_plan))
+
+        # Verify finish_reply on a 'conversation' turn auto-saves full_plan as wellness CareDocument
+        # while leaving short_q unsaved
+        cc_path = ROOT / 'backend/open_webui/utils/customer_care.py'
+        nodes = [
+            n for n in ast.parse(cc_path.read_text(encoding='utf-8')).body
+            if isinstance(n, ast.FunctionDef) and n.name in {'digest', 'material_fingerprint'}
+        ]
+        clinical = {'json': json, 'hashlib': hashlib}
+        exec(compile(ast.Module(nodes, type_ignores=[]), str(cc_path), 'exec'), clinical)
+
+        stored_docs = {}
+
+        class FakeCareDocument:
+            def __init__(self, **kwargs):
+                self.__dict__.update(kwargs)
+
+        class FakeDB:
+            async def get(self, model, key):
+                return stored_docs.get(key)
+
+            def add(self, obj):
+                stored_docs[obj.id] = obj
+
+            async def commit(self):
+                pass
+
+        @asynccontextmanager
+        async def fake_get_async_db():
+            yield FakeDB()
+
+        def mod(name, **fields):
+            m = ModuleType(name)
+            m.__dict__.update(fields)
+            return m
+
+        frozen = {'reported_intake': {'concern': '失眠1月'}, 'recent_conversation': [], 'conversation_material_digest': 'd1'}
+        current = {'reported_intake': {'concern': '失眠1月'}, 'recent_conversation': [], 'conversation_material_digest': 'd2'}
+        resident = SimpleNamespace(id='res-1', chat_id='chat-1')
+        user = SimpleNamespace(id='doc-1', name='测试医生')
+        request = SimpleNamespace(state=SimpleNamespace(care_source_snapshot=frozen))
+        persisted = AsyncMock()
+
+        async def run_case():
+            with patch.dict(sys.modules, {
+                'open_webui.internal.db': mod('open_webui.internal.db', get_async_db=fake_get_async_db),
+                'open_webui.models.customer_care': mod('open_webui.models.customer_care', CareDocument=FakeCareDocument),
+                'open_webui.models.chat_messages': mod('open_webui.models.chat_messages', ChatMessages=SimpleNamespace(upsert_message=persisted)),
+                'open_webui.utils.customer_care': mod('open_webui.utils.customer_care', source_snapshot=AsyncMock(return_value=current), **clinical),
+                'open_webui.utils.care_workflow': mod('open_webui.utils.care_workflow', load=AsyncMock(return_value={'version': 'v1'})),
+            }), patch('open_webui.utils.care_queue_scope.guard_execution', new=AsyncMock()), \
+                execution_scope(CareQueueExecution('req-1', 'res-1', 'chat-1', 1)):
+                q_msg = {'id': str(uuid4()), 'role': 'assistant', 'done': True, 'content': short_q, 'meta': {}}
+                await stream.finish_reply(request, resident, user, q_msg, 'conversation')
+                self.assertEqual(len(stored_docs), 0)
+
+                plan_msg = {'id': str(uuid4()), 'role': 'assistant', 'done': True, 'content': full_plan, 'meta': {}}
+                await stream.finish_reply(request, resident, user, plan_msg, 'conversation')
+                expected_id = stream.document_id(plan_msg['id'], 'wellness', resident_id='res-1')
+                self.assertIn(expected_id, stored_docs)
+                self.assertEqual(stored_docs[expected_id].kind, 'wellness')
+                self.assertEqual(stored_docs[expected_id].body, full_plan)
+                saved_meta = persisted.await_args.args[3]['meta']
+                self.assertEqual(saved_meta['care_stream']['task'], 'conversation')
+                self.assertEqual(saved_meta['care_result'], {'document_id': expected_id, 'kind': 'wellness'})
+
+        import sys
+        asyncio.run(run_case())
+
+        companion_src = (ROOT / 'src/lib/components/chat/CareCompanion.svelte').read_text(encoding='utf-8')
+        self.assertIn('selectedDocument.is_current === false', companion_src)
+        self.assertIn('基于最新资料更新方案', companion_src)
+        self.assertIn('selectedRecord.is_current === false', companion_src)
+        self.assertIn('基于最新对话重新整理记录', companion_src)
 
 
 if __name__ == '__main__':
     unittest.main()
+
 
 

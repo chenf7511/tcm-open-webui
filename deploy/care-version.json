@@ -1,6 +1,6 @@
 {
   "product": "岐元中医智能体",
-  "version": "2026.12.17.1",
+  "version": "2026.12.17.2",
   "upstream_version": "0.13.5",
-  "scope": "semantic Q&A convergence without fixed round limits, tokenized TCM knowledge search, review button gating, and clinical tool whitelist"
+  "scope": "knowledge denoising and modern-clinical ranking priority, per-herb medication self-check, automatic preservation and smooth refresh of multi-turn clinical plan drafts, and off-host encrypted backup exporter"
 }

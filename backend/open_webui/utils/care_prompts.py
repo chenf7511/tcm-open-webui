@@ -145,6 +145,16 @@ def is_delivered_plan_content(content) -> bool:
     )
 
 
+def is_complete_clinical_plan_draft(content) -> bool:
+    return bool(
+        is_delivered_plan_content(content)
+        and len(content) >= 450
+        and re.search(r'中西医|诊断|辨证', content)
+        and re.search(r'康养(?:方案|安排|建议)|生活调护|起居饮食', content)
+        and re.search(r'治疗(?:辅助|候选|建议|路径)|方药|外治|针灸|穴位', content)
+    )
+
+
 def _is_unavailable_reply(text: str) -> bool:
     return (text or '').strip(' 。！!，,？?') in UNAVAILABLE_ANSWERS
 

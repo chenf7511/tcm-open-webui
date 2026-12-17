@@ -38,6 +38,7 @@ export type CareDocument = {
 	methodology_version: string;
 	source_revision: number;
 	workflow_state?: CareWorkflowState | null;
+	is_current?: boolean;
 	source_replies?: { id: string; content: string; author: string; timestamp: number }[];
 	source_files?: { id: string; name: string }[];
 };

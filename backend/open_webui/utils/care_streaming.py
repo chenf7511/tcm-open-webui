@@ -75,22 +75,27 @@ async def finish_reply(request, resident, user, reply, kind):
         'conversation_sha256': current.get('conversation_material_digest'),
         'source_unchanged': business_fingerprint(frozen) == business_fingerprint(current),
         'body_sha256': digest(reply['content'])}
+    from open_webui.utils.care_prompts import is_complete_clinical_plan_draft
+    effective_kind = (
+        kind if kind in PROMPTS
+        else ('wellness' if is_complete_clinical_plan_draft(reply.get('content')) else kind)
+    )
     async with get_async_db() as db:
         await guard_execution(db, resident.chat_id)
-        if kind in PROMPTS:
-            identifier = document_id(reply['id'], kind, resident_id=resident.id)
+        if effective_kind in PROMPTS:
+            identifier = document_id(reply['id'], effective_kind, resident_id=resident.id)
             document = await db.get(CareDocument, identifier)
-            if document and (document.resident_id != resident.id or document.kind != kind):
+            if document and (document.resident_id != resident.id or document.kind != effective_kind):
                 raise HTTPException(409, '生成结果归属不匹配')
             if document is None:
                 now = int(time.time())
                 source['_display_workflow'] = await workflow_snapshot(db, resident.id)
-                document = CareDocument(id=identifier, resident_id=resident.id, kind=kind,
+                document = CareDocument(id=identifier, resident_id=resident.id, kind=effective_kind,
                     input_digest=digest({'reply_message_id': reply['id']}), source=source,
                     status='ready', body=reply['content'], author_id=user.id, author_name=user.name,
                     created_at=now, updated_at=now)
                 db.add(document)
-            meta['care_result'] = {'document_id': identifier, 'kind': kind}
+            meta['care_result'] = {'document_id': identifier, 'kind': effective_kind}
         await ChatMessages.upsert_message(reply['id'], resident.chat_id, reply.get('user_id') or user.id,
                                          {'meta': meta}, db=db)
         await db.commit()

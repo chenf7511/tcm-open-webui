@@ -415,7 +415,15 @@
 					{data.latest_reply.kind === 'intake' ? '核对本次记录' : '审阅本轮回复'}</button>
 			{/if}
 			{#if latestPlan}
-				<button type="button" on:click={() => openPlan(data?.active_plan ?? latestPlan)}>方案与跟进</button>
+				<button
+					type="button"
+					on:click={() =>
+						openPlan(
+							latestPlan?.is_current && !latestPlan?.adopted_at
+								? latestPlan
+								: (data?.active_plan ?? latestPlan)
+						)}>方案与跟进</button
+				>
 			{/if}
 		</div>
 	</div>
@@ -525,6 +533,14 @@
 					<p class="muted">
 						{selectedRecord.adopted_by} · {formatDate(selectedRecord.adopted_at)} 核对保存
 					</p>
+				{:else if selectedRecord.is_current === false}
+					<div class="stale-draft-notice" role="status">
+						<p>生成此条记录草稿后，会话或档案已有新补充（上方草稿仍保留供查阅）。</p>
+						<p class="muted">为避免漏记后续沟通内容，请基于最新对话重新整理后再确认保存。</p>
+						<button type="button" class="primary" disabled={busy} on:click={() => openRecord(true)}
+							>基于最新对话重新整理记录</button
+						>
+					</div>
 				{:else}
 					<form on:submit|preventDefault={saveRecord}>
 						<details>
@@ -622,6 +638,17 @@
 					<p class="muted">
 						{selectedDocument.adopted_by} · {formatDate(selectedDocument.adopted_at)} 记录采用
 					</p>
+				{:else if selectedDocument.is_current === false}
+					<div class="stale-draft-notice" role="status">
+						<p>生成此版方案草稿后，会话或档案已有新补充（上方完整草稿仍保留供查阅参考）。</p>
+						<p class="muted">为确保正式采用并安排跟进的方案覆盖最新情况，请基于最新资料更新方案后再复核采用。</p>
+						<button
+							type="button"
+							class="primary"
+							disabled={busy || latestPlan?.status === 'generating'}
+							on:click={() => generatePlan(true)}>基于最新资料更新方案</button
+						>
+					</div>
 				{:else}
 					<form on:submit|preventDefault={adopt}>
 						<details>
@@ -861,6 +888,19 @@
 	.source-reply p {
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
+	}
+	.stale-draft-notice {
+		border: 1px solid #d5e3da;
+		border-radius: 0.75rem;
+		padding: 0.85rem 1rem;
+		background: #f5f9f6;
+		display: grid;
+		gap: 0.45rem;
+		justify-items: start;
+	}
+	:global(.dark) .stale-draft-notice {
+		background: #1b2821;
+		border-color: #3b5445;
 	}
 	.error {
 		color: #b23e31;

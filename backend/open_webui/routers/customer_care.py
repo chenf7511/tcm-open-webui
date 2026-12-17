@@ -174,11 +174,13 @@ async def read_care(resident_id: str, user=Depends(member)):
             'generation_pending': source.get('_display_generation_pending', False),
             'latest_reply': source.get('_display_latest_reply'),
             'active_plan_id': state.active_plan_id,
-            'active_plan': document_card(active) if active else None,
+            'active_plan': ({**card, 'is_current': material_is_current(active.source, source, active.input_digest)}
+                            if active and (card := document_card(active)) is not None else None),
             'workflow_state': await workflow_records(db, resident_id),
             'has_context': bool(state.intake or resident.summary or has_history or has_legacy),
             'has_legacy_sources': has_legacy, 'has_live_conversation': has_history,
-            'documents': [document_card(row) for row in documents],
+            'documents': [({**card, 'is_current': material_is_current(row.source, source, row.input_digest)}
+                           if (card := document_card(row)) is not None else None) for row in documents],
             'tasks': [task_card(row) for row in tasks], 'server_time': int(time.time()),
             'followup_candidates': candidates,
             'current_guidance_id': next((row.id for row in documents
