@@ -1,9 +1,9 @@
 {
-  "as_of": "2026-12-11",
+  "as_of": "2026-12-17",
   "timezone": "Asia/Shanghai",
   "repository": "https://github.com/chenf7511/tcm-open-webui.git",
   "handoff_branch": "codex/care-platform-handoff-20261210",
-  "source_baseline_commit": "0f6f2e7c4f6f47e42ce67f7a7f23cbf457ad04ac",
+  "source_baseline_commit": "8e6e1b896913f583ea9414de79b7c576118b5172",
   "development": {
     "mode": "cloud_git_first",
     "local_computer_required": false,
@@ -16,10 +16,10 @@
     "production_access": "authorized_cloud_connection_or_secret_store"
   },
   "production": {
-    "product_version": "2026.12.11.1",
+    "product_version": "2026.12.17.1",
     "url": "https://care.ican.vip",
-    "frontend_commit": "0f6f2e7c4f6f47e42ce67f7a7f23cbf457ad04ac",
-    "backend_commit": "0f6f2e7c4f6f47e42ce67f7a7f23cbf457ad04ac",
+    "frontend_commit": "8e6e1b896913f583ea9414de79b7c576118b5172",
+    "backend_commit": "8e6e1b896913f583ea9414de79b7c576118b5172",
     "clinical_prompt_version": "care-master-20261205-v8",
     "model_id": "deepseek-v4.1-flash-1017",
     "runtime_image_id": "sha256:170df0f507bb623b8667a680d1755374f7344ed702ce6189ee39c5fcf9f649db",
@@ -31,13 +31,13 @@
     "clinical_quality_certified": false
   },
   "previous_acceptance": {
-    "date": "2026-12-11",
-    "offline_tests": 396,
+    "date": "2026-12-17",
+    "offline_tests": 397,
     "isolated_http_checks": 10,
     "built_browser_checks": 5,
     "cloud_e2e_desktop_mobile_checks": 7,
-    "real_model_fictional_cases": 2,
-    "real_model_turns": 12,
+    "real_model_fictional_cases": 7,
+    "real_model_turns": 32,
     "full_repository_typecheck_passed": false,
     "full_knowledge_images_expert_and_miniapp_retested": false
   },
@@ -50,8 +50,8 @@
   ],
   "development_budget": {
     "original_cumulative_cap_cny": 100,
-    "last_recorded_estimate_cny": 76.0775016,
-    "last_recorded_date": "2026-12-09",
+    "last_recorded_estimate_cny": 76.301886,
+    "last_recorded_date": "2026-12-17",
     "must_query_original_ledger_before_new_paid_tests": true
   }
 }
