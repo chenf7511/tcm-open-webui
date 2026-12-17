@@ -365,11 +365,14 @@ async def source_snapshot(resident, user_id, *, diagnostics=None):
         raise HTTPException(409, '共享会话暂不可用')
     raw_branch = conversation_branch(chat)
     from open_webui.utils.care_streaming import complete_reply
+    from open_webui.utils.care_prompts import is_delivered_plan_content
     latest = raw_branch[-1] if raw_branch else None
+    latest_kind = (latest.get('meta') or {}).get('care_result', {}).get('kind') if latest else None
     source['_display_latest_reply'] = ({'id': latest['id'],
-        'kind': (latest.get('meta') or {}).get('care_result', {}).get('kind'),
+        'kind': latest_kind,
         'can_review': complete_reply(latest)
-        and bool((latest.get('meta') or {}).get('care_stream', {}).get('source_unchanged'))}
+        and bool((latest.get('meta') or {}).get('care_stream', {}).get('source_unchanged'))
+        and bool(latest_kind in ('intake', 'wellness') or is_delivered_plan_content(latest.get('content')))}
         if latest and latest.get('role') == 'assistant' else None)
     from open_webui.utils.care_context_budget import clinical_conversation_digest
     author_ids = {message.get('user_id') for message in raw_branch if message.get('user_id')}

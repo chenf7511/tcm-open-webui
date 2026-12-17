@@ -448,6 +448,9 @@ def run_suite(base_url: str, manifest: dict, output_dir: Path) -> dict:
             assert wide_page.locator('.companion').get_by_role('button', name='开始问诊引导').count() == 0, (
                 'Auto-guided archive should not display 开始问诊引导 after first guidance turn streamed'
             )
+            assert wide_page.locator('.companion').get_by_role('button', name='审阅本轮回复').count() == 0, (
+                'Short diagnostic follow-up question should not display 审阅本轮回复 plan adoption button'
+            )
 
             # Verify strict column alignment at 1920x1080 across .companion and .workflow-inline
             wide_comp = wide_page.locator('.companion').bounding_box()

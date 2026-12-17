@@ -241,7 +241,7 @@
 			}
 			const promptText = updated
 				? '已在资料卡片补充更新档案信息，请结合新增资料继续跟进关键问诊或说明对当前判断的影响。'
-				: '已完成首次资料收集，请结合刚录入的资料继续引导关键问诊。';
+				: '已完成首次资料收集，请开始问诊引导。';
 			const result = await chat.submitPrompt(promptText);
 			if (result && typeof result === 'object' && 'status' in result && result.status !== 'submitted') {
 				throw new Error('本次尚未提交，请点击上方「开始问诊引导」继续');

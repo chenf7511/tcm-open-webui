@@ -1,6 +1,6 @@
 {
   "product": "岐元中医智能体",
-  "version": "2026.12.11.1",
+  "version": "2026.12.17.1",
   "upstream_version": "0.13.5",
-  "scope": "widescreen and intake card alignment, proactive post-intake TCM follow-up guidance, and accurate legacy archive detection"
+  "scope": "semantic Q&A convergence without fixed round limits, tokenized TCM knowledge search, review button gating, and clinical tool whitelist"
 }

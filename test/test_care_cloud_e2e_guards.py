@@ -164,7 +164,65 @@ class CloudE2EGuardsTest(unittest.TestCase):
         self.assertTrue(has_legacy_archives(populated_v1))
         self.assertTrue(has_legacy_archives([{'source_case_id': 'legacy-row-1', 'sections': {}}]))
 
+    def test_tokenized_source_knowledge_search_and_review_button_and_tool_whitelist_guards(self):
+        import gzip
+        import sqlite3
+        import sys
+        from types import SimpleNamespace
+        from open_webui.utils.care_prompts import is_delivered_plan_content
+
+        # Short diagnostic follow-up questions must not be classified as delivered reviewable plans
+        self.assertFalse(is_delivered_plan_content('起病约1个月，夜里醒来后一般能再睡着吗，大约需要多久？'))
+        self.assertTrue(is_delivered_plan_content('## 一、中西医判断\n' + '临床证据分析与康养安排。' * 30))
+        self.assertTrue(is_delivered_plan_content('**一、中西医判断**\n' + '临床分析。\n**二、康养方案（供参考，可执行）**\n' * 15))
+
+        # Hospital resident chat must whitelist clinical/time/file tools and exclude generic mutating tools
+        tools_src = (ROOT / 'backend/open_webui/utils/tools.py').read_text(encoding='utf-8')
+        self.assertIn('care_allowed_builtins = {', tools_src)
+        self.assertIn("'search_source_knowledge'", tools_src)
+
+        # Verify multi-keyword TCM knowledge query ('不寐 失眠 辨证论治') hits and ranks entries properly
+        with tempfile.TemporaryDirectory(prefix='care-knowledge-test-') as tmp:
+            rh = Path(tmp) / 'retained_history'
+            rh.mkdir(parents=True)
+            kdb = rh / 'knowledge.sqlite'
+            with sqlite3.connect(kdb) as db:
+                db.execute(
+                    'CREATE TABLE knowledge (id TEXT PRIMARY KEY, title TEXT, summary TEXT, '
+                    'version_id TEXT, updated_at TEXT, sha256 TEXT, payload BLOB)'
+                )
+                sample_rows = [
+                    ('k1', '针药结合治失眠--证型配穴解析--失眠分型', '针对心脾两虚、痰热扰心等失眠证型进行辨证与配穴解析', 'v1', '2026-12-01'),
+                    ('k2', '归脾汤(十四五方剂学)', '益气补血，健脾养心。主治心脾气血两虚证，失眠多梦，心悸怔忡', 'v1', '2026-12-01'),
+                    ('k3', '感冒辨证论治总纲', '风寒与风热感冒的辨证论治要点，与睡眠无关', 'v1', '2026-12-01'),
+                ]
+                for kid, title, summary, vid, uat in sample_rows:
+                    gz = gzip.compress(summary.encode('utf-8'))
+                    sha = hashlib.sha256(summary.encode('utf-8')).hexdigest()
+                    db.execute(
+                        'INSERT INTO knowledge VALUES (?,?,?,?,?,?,?)',
+                        (kid, title, summary, vid, uat, sha, gz),
+                    )
+                db.commit()
+
+            spec = importlib.util.spec_from_file_location(
+                'care_source_knowledge_isolated',
+                ROOT / 'backend/open_webui/utils/care_source_knowledge.py',
+            )
+            mod = importlib.util.module_from_spec(spec)
+            with patch.dict(sys.modules, {'open_webui.env': SimpleNamespace(DATA_DIR=Path(tmp))}):
+                spec.loader.exec_module(mod)
+                res = mod.search('不寐 失眠 辨证论治', page=1, size=5)
+                self.assertEqual(res['total'], 2)
+                self.assertEqual(res['items'][0]['id'], 'k1')
+                self.assertNotIn('k3', [item['id'] for item in res['items']])
+
+                res_formula = mod.search('归脾汤 心脾两虚 失眠', page=1, size=5)
+                self.assertGreaterEqual(res_formula['total'], 2)
+                self.assertEqual(res_formula['items'][0]['id'], 'k2')
+
 
 if __name__ == '__main__':
     unittest.main()
+
 
