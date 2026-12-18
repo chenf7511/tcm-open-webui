@@ -11,7 +11,7 @@
 
 先读这四份：
 
-1. **[2026-12-18 迁回 Codex 接续说明](docs/handoff/CODEX_RETURN_HANDOFF_20261218.md)**：12 月 10 日至 18 日已上线 4 个版本、产品决策边界、服务器增量同步状态与小程序打包发布待办。
+1. **[2026-12-18 迁回 Codex 接续说明](docs/handoff/CODEX_RETURN_HANDOFF_20261218.md)** 与 **[迁回 Codex 长期主开发提示词](docs/handoff/CODEX_RETURN_PROMPT.md)**：12 月 10 日至 18 日已上线 4 个版本、长期架构与产品边界、服务器增量同步状态、小程序打包与后续智能体迭代主线。
 2. [当前产品状态](docs/care-platform-status.md)和[机器可读交接基线](docs/handoff/baseline-20261210.json)：区分已部署、已测试和待完成。
 3. [完整架构与代码定位说明](docs/handoff/care-platform-handoff-20261210.md)：产品边界、架构、代码定位、运行与数据、测试规范（注：文中第 1 节表格为 12 月 10 日初始快照，当前生产提交以 `baseline-20261210.json` 为准）。
 4. [云端开发指南](docs/handoff/cloud-development.md) / [Antigravity历史接续提示词](docs/handoff/ANTIGRAVITY_PROMPT.md)。
