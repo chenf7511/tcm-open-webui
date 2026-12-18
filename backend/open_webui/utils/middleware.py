@@ -2151,8 +2151,13 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     chat = await Chats.get_chat_metadata_by_id(chat_id) if is_saved_chat_id(chat_id) else None
     from open_webui.models.hospital import get_resident_context
 
-    resident_context = await get_resident_context(chat_id, user.id, diagnostics=metadata) if chat else None
+    resident_context = await get_resident_context(chat_id, user.id, diagnostics=metadata,
+        task=getattr(request.state, 'care_task', 'conversation')) if chat else None
     if resident_context:
+        request.state.care_source_snapshot = metadata.pop('_care_source_snapshot', None)
+        metadata['care_stream_task'] = getattr(request.state, 'care_task', 'conversation')
+        if metadata['care_stream_task'] in ('wellness', 'intake'):
+            metadata['task'] = 'customer_care_' + metadata['care_stream_task']
         metadata['hospital_resident_chat'] = True
         from open_webui.utils.care_trace import scope_for
         metadata['care_turn_trace_id'] = str(uuid4())
@@ -5851,7 +5856,13 @@ async def streaming_chat_response_handler(response, ctx):
                                     )
                                 reasoning_item['status'] = 'completed'
 
-                    incomplete = finish_reason in {'length', 'content_filter', 'incomplete', 'failed'}
+                    incomplete = finish_reason in {'length', 'content_filter', 'incomplete', 'failed'} or (
+                        metadata.get('hospital_resident_chat') and finish_reason is None)
+                    if incomplete and metadata.get('hospital_resident_chat'):
+                        request.state.care_incomplete_reason = finish_reason
+                        for item in output:
+                            if item.get('type') == 'message':
+                                item['status'] = 'incomplete'
                     if (
                         not response_tool_calls
                         and not incomplete
@@ -6697,6 +6708,9 @@ async def streaming_chat_response_handler(response, ctx):
                     'title': title,
                     **({'usage': usage} if usage else {}),
                 }
+                care_incomplete = getattr(request.state, 'care_incomplete_reason', None)
+                if care_incomplete:
+                    data['error'] = {'content': '本次回复未完整生成，已保留部分正文，请重新发起；不能作为完整方案采用。'}
 
                 if save_to_chat:
                     # Save final output once. The delta path keeps in-progress
@@ -6709,6 +6723,7 @@ async def streaming_chat_response_handler(response, ctx):
                             'meta': {'response_ended_at': time.time()},
                             'output': current_output,
                             **({'usage': usage} if usage else {}),
+                            **({'error': data['error']} if care_incomplete else {}),
                         },
                     )
 

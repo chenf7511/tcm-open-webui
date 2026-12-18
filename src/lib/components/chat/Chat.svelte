@@ -229,7 +229,7 @@
 		models,
 		temporary: temporaryChat,
 		audioQueue,
-		submitPrompt: (prompt) => submitHandler(prompt),
+		submitPrompt: (prompt, options) => submitHandler(prompt, options),
 		getCurrentDirectory: (machineId) => tabs?.getCurrentDirectory(machineId)
 	});
 	export let embeddedTitle = '';
@@ -4347,7 +4347,8 @@
 	const submitPrompt = async (
 		inputContent: string,
 		inputFiles: any[],
-		bridgeRequest: { userMessageId: string; modelId: string } | null = null
+		bridgeRequest: { userMessageId: string; modelId: string } | null = null,
+		careTask: 'intake' | 'wellness' | null = null
 	) => {
 		if (selectedModels.includes('')) throw new Error($i18n.t('Model not selected'));
 		if ($selectedFolder && !$chatId && !bridgeRequest) {
@@ -4391,6 +4392,7 @@
 			user: { id: $user?.id, name: $user?.name },
 			user_id: $user?.id,
 			content: inputContent,
+			...(careTask ? { care_task: careTask } : {}),
 			files: _files.length > 0 ? _files : undefined,
 			timestamp: Math.floor(Date.now() / 1000), // Unix epoch
 			models: selectedModels,
@@ -4799,8 +4801,10 @@
 		userPrompt: string,
 		{
 			_raw = false,
-			bridge: bridgeRequest = null
-		}: { _raw?: boolean; bridge?: { userMessageId: string; modelId: string } | null } = {}
+			bridge: bridgeRequest = null,
+			careTask = null
+		}: { _raw?: boolean; bridge?: { userMessageId: string; modelId: string } | null;
+			careTask?: 'intake' | 'wellness' | null } = {}
 	): Promise<BridgeSubmission> => {
 		if (embedded && onBeforeNoteSubmit) {
 			try {
@@ -4999,7 +5003,7 @@
 		messageInput?.setText('');
 
 		return (
-			(await submitPrompt(userPrompt, _files, bridgeRequest)) ?? {
+			(await submitPrompt(userPrompt, _files, bridgeRequest, careTask)) ?? {
 				status: 'rejected'
 			}
 		);
@@ -5432,6 +5436,7 @@
 				id: responseMessageId,
 				...(messageIdsList ? { message_ids: messageIdsList } : {}),
 				parent_id: userMessage?.parentId ?? null,
+				...(userMessage?.care_task ? { care_task: userMessage.care_task } : {}),
 				...(userMessage?.meta?.status === 'pending' ? { queue: true } : {}),
 				// Whether a message is queued is the backend's call, not a status the browser sends.
 				user_message:

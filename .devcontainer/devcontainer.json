@@ -1,0 +1,14 @@
+{
+  "name": "Qiyuan Care Cloud Development",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.11-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/node:2.1.2": { "version": "22" }
+  },
+  "remoteUser": "vscode",
+  "postCreateCommand": "bash scripts/care-dev/bootstrap.sh",
+  "forwardPorts": [5173, 8080],
+  "portsAttributes": {
+    "5173": { "label": "Care frontend", "onAutoForward": "silent" },
+    "8080": { "label": "Care development backend", "onAutoForward": "silent" }
+  }
+}

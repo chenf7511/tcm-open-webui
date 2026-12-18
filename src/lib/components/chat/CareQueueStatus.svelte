@@ -15,7 +15,24 @@
 				const state=JSON.stringify(result.items.map(row=>[row.id,row.status,row.updated_at]));
 				if (lastState && lastState!==state) window.dispatchEvent(new Event('care:transcript-refresh'));
 				lastState=state;
-				active = result.active; failures = result.items.filter(row => row.status === 'failed' && row.created_at > Date.now()/1000-900).slice(-2); error = '';
+				const latestCompletedSeq = result.items.reduce(
+					(max, row) => (row.status === 'completed' ? Math.max(max, Number((row as any).sequence ?? 0)) : max),
+					0
+				);
+				const latestCompletedAt = result.items.reduce(
+					(max, row) => (row.status === 'completed' ? Math.max(max, row.updated_at || row.created_at || 0) : max),
+					0
+				);
+				active = result.active;
+				failures = result.items
+					.filter((row) => {
+						if (row.status !== 'failed' || row.created_at <= Date.now() / 1000 - 900) return false;
+						const seq = Number((row as any).sequence ?? 0);
+						if (seq > 0 && latestCompletedSeq > 0) return seq > latestCompletedSeq;
+						return (row.updated_at || row.created_at) > latestCompletedAt;
+					})
+					.slice(-2);
+				error = '';
 			}
 		} catch (e) { if (!disposed) error = '排队状态暂未同步，已发送内容会保留，请稍后刷新查看。'; }
 		finally { loading = false; }

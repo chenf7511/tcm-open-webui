@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { createEventDispatcher, onMount } from 'svelte';
 	import { readHospitalKnowledge, proposeHospitalKnowledge, changeHospitalKnowledge,
 		hospitalRequest, type HospitalKnowledge } from '$lib/apis/hospital';
 	export let hospitalId: string;
+	const dispatch = createEventDispatcher<{ close: void }>();
 	let entries: HospitalKnowledge[] = [];
 	let canPublish = false;
 	let title = '', body = '', conditions = '', kind = 'instruction', error = '', notice = '';
@@ -47,7 +48,10 @@
 </script>
 
 <section class="hospital-knowledge">
-	<h2>医院说明与经验</h2>
+	<div class="heading">
+		<h2>医院说明与经验</h2>
+		<button type="button" class="close-button" aria-label="关闭" on:click={() => dispatch('close')}>×</button>
+	</div>
 	<a href={'/care/knowledge?hospital='+encodeURIComponent(hospitalId)}>查阅知识资料库 →</a>
 	<p class="hint">供本院共享使用。保留适用条件和来源，个别客户的情况仍留在对应档案。</p>
 	{#if error}<p role="alert">{error}</p>{/if}
@@ -84,5 +88,5 @@
 </section>
 
 <style>
-	.hospital-knowledge{padding:1.5rem;color:#223d34;max-height:80vh;overflow:auto}h2{font-size:1.3rem;font-weight:650;margin-bottom:.6rem}.hint,small{color:#6b7f76;font-size:.9rem}.hint{margin-bottom:1rem}form{display:grid;gap:.8rem;margin:1rem 0 1.5rem}label{display:grid;gap:.35rem;font-size:.95rem}input,textarea,select{border:1px solid #cddbd4;border-radius:.7rem;padding:.65rem;background:white;color:#203b32;width:100%}.fields{display:grid;grid-template-columns:1fr 2fr;gap:.8rem}button{border:1px solid #b9cfc3;border-radius:.7rem;padding:.6rem .9rem;background:#edf4ef;color:#235846}button:disabled{opacity:.5}article{padding:1rem 0;border-top:1px solid #e2ebe5}.entry-heading{display:flex;gap:.8rem;align-items:baseline;justify-content:space-between}.entry-heading h3{font-weight:650}.entry-heading span{font-size:.8rem;color:#6b7f76}.body{white-space:pre-wrap;margin:.6rem 0}.actions{margin-top:.8rem}@media(max-width:600px){.fields{grid-template-columns:1fr}.entry-heading{display:block}}
+	.hospital-knowledge{padding:1.5rem 1.5rem 2rem;color:#223d34;max-height:80vh;overflow:auto}.heading{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin-bottom:.6rem}h2{font-size:1.3rem;font-weight:650;margin-bottom:0}.close-button{padding:.25rem .6rem;font-size:1.15rem;line-height:1}.hint,small{color:#6b7f76;font-size:.9rem}.hint{margin-bottom:1rem}form{display:grid;gap:.8rem;margin:1rem 0 1.5rem}label{display:grid;gap:.35rem;font-size:.95rem}input,textarea,select{border:1px solid #cddbd4;border-radius:.7rem;padding:.65rem;background:white;color:#203b32;width:100%}.fields{display:grid;grid-template-columns:1fr 2fr;gap:.8rem}button{border:1px solid #b9cfc3;border-radius:.7rem;padding:.6rem .9rem;background:#edf4ef;color:#235846}button:disabled{opacity:.5}article{padding:1rem 0;border-top:1px solid #e2ebe5}.entry-heading{display:flex;gap:.8rem;align-items:baseline;justify-content:space-between}.entry-heading h3{font-weight:650}.entry-heading span{font-size:.8rem;color:#6b7f76}.body{white-space:pre-wrap;margin:.6rem 0}.actions{margin-top:.8rem}@media(max-width:600px){.fields{grid-template-columns:1fr}.entry-heading{display:block}}
 </style>

@@ -117,13 +117,61 @@ def temporal_evidence(intake, today):
                     '同日记录也须核对实际采样、透析前后、适用场景与后续变化。'}
 
 
+AUTO_GUIDANCE_PROMPTS = frozenset({
+    '已完成首次资料收集，请结合刚录入的资料继续引导关键问诊。',
+    '已完成首次资料收集，请开始问诊引导。',
+    '已在资料卡片补充更新档案信息，请结合新增资料继续跟进关键问诊或说明对当前判断的影响。',
+})
+
+UNAVAILABLE_ANSWERS = frozenset({
+    '不知道', '不清楚', '记不清', '没印象', '没有印象',
+    '暂时不知道', '不太清楚', '想不起来', '忘了',
+})
+
+
+def is_delivered_plan_content(content) -> bool:
+    return bool(
+        isinstance(content, str)
+        and len(content) >= 300
+        and re.search(
+            r'#{1,4}[^\n]*(?:方案|诊断|判断|辨证|康养|治疗)'
+            r'|^\s*(?:\*\*)?[一二三四1-4][、.．\s][^\n]{0,20}(?:方案|诊断|判断|辨证|康养|治疗)'
+            r'|\*\*\s*(?:中西医判断|中西医诊断|康养方案|治疗辅助)'
+            r'|(?:初步|完整|具体|参考).{0,6}(?:康养|治疗).{0,4}方案'
+            r'|(?:康养方案|治疗辅助).{0,3}[：:（(]',
+            content,
+            flags=re.MULTILINE,
+        )
+    )
+
+
+def is_complete_clinical_plan_draft(content) -> bool:
+    return bool(
+        is_delivered_plan_content(content)
+        and len(content) >= 450
+        and re.search(r'中西医|诊断|辨证', content)
+        and re.search(r'康养(?:方案|安排|建议)|生活调护|起居饮食', content)
+        and re.search(r'治疗(?:辅助|候选|建议|路径)|方药|外治|针灸|穴位', content)
+    )
+
+
+def _is_unavailable_reply(text: str) -> bool:
+    return (text or '').strip(' 。！!，,？?') in UNAVAILABLE_ANSWERS
+
+
 def safety_reference_context(intake, branch):
     # Lexical recall only: a mention (even a negated/historical one) is not a diagnosis.
     texts = [str(row.get('value', '')) for row in intake.values()
              if isinstance(row, dict) and row.get('state', 'reported') == 'reported']
     texts.extend(item['content'] for item in branch if item.get('role') == 'user' and isinstance(item.get('content'), str))
     text = '\n'.join(texts).lower()
-    renal_mention = any(term in text for term in ('透析', '肾衰', '肾功能', '肾病', 'ckd', 'egfr'))
+    renal_mention = any(
+        term in text
+        for term in (
+            '透析', '肾衰', '肾功能', '肾功', '肾病', '肾损', '肾不全', '尿毒',
+            '肌酐', '滤过率', '高钾', '高血钾', 'ckd', 'egfr', 'esrd',
+        )
+    )
     if not renal_mention:
         return None
     refs = [item for item in SAFETY['references'] if any(term in text for term in item['terms'])
@@ -142,8 +190,14 @@ def consultation_policy(branch, care, *, task='conversation'):
     spec = selected_system()
     cutoff = care.get('adopted_plan_at') or 0
     turns = [item for item in branch if item.get('role') == 'user' and (item.get('timestamp') or 0) >= cutoff]
+    clinical_turns = [
+        item for item in turns
+        if str(item.get('content') or '').strip() not in AUTO_GUIDANCE_PROMPTS
+    ]
     latest = turns[-1].get('content', '') if turns else ''
     latest = latest if isinstance(latest, str) else ''
+    latest_stripped = latest.strip()
+    is_auto_kickoff = latest_stripped in AUTO_GUIDANCE_PROMPTS
     treatment_request = any(re.search(pattern, latest) for pattern in (
         r'(?:请|麻烦|能否|可否|能不能|可以|希望|想要|需要).{0,12}(?:中西医诊断|诊断分析|诊断|治疗方案|治疗辅助|康养方案|诊疗方案|健康管理方案|参考方案|辨证|方药|处方|扮演医生)',
         r'(?:^|[，。！？!?])\s*(?:你)?给(?:我|我们|个|一个|一份|出).{0,10}(?:治疗|康养|诊疗|健康管理|参考方案|诊断|辨证|方药|处方)',
@@ -151,30 +205,83 @@ def consultation_policy(branch, care, *, task='conversation'):
         r'(?:怎么|如何|用什么|有什么|有哪些|有没有).{0,8}(?:治疗|诊断|辨证|方药|处方|药|方案)',
         r'(?:治疗方案|治疗辅助|康养方案|诊疗方案|健康管理方案|诊断|辨证).{0,8}(?:吗|呢|怎么|如何|什么)',
     ))
-    explicit = treatment_request or bool(re.search(r'(?:先|直接|现在).{0,4}(?:给|出|看).{0,8}(?:方案|建议)|(?:不要|别|不再).{0,3}(?:问|追问)|(?:方案|建议).{0,5}(?:详细|具体|展开)', latest))
-    unavailable = latest.strip(' 。！!') in ('不知道', '不清楚', '记不清', '暂时不知道')
-    try:
-        maximum = max(0, int(os.getenv('CARE_MAX_FOLLOWUP_ROUNDS', str(spec['default_max_followup_rounds']))))
-    except ValueError:
-        maximum = spec['default_max_followup_rounds']
-    today = datetime.now(timezone(timedelta(hours=8))).date()
+    stop_questioning = bool(re.search(
+        r'(?:先|直接|现在).{0,4}(?:给|出|看).{0,8}(?:方案|建议|分析|结论)'
+        r'|(?:不要|别|不再|不用).{0,3}(?:问|追问)'
+        r'|(?:方案|建议).{0,5}(?:详细|具体|展开)'
+        r'|(?:目前|暂时|大概|差不多)?就这些(?:情况|了)?[。！!，,\s]*$'
+        r'|(?:其他|别的).{0,4}(?:没有|没了|没印象|不清楚|记不清|不知道)'
+        r'|^(?:没别的了|没有更多了)[。！!，,\s]*$',
+        latest,
+    ))
+    explicit = treatment_request or stop_questioning
     intake = care.get('reported_intake', {})
+    if not candidate:
+        unavailable = latest.strip(' 。！!') in ('不知道', '不清楚', '记不清', '暂时不知道')
+        try:
+            maximum = max(0, int(os.getenv('CARE_MAX_FOLLOWUP_ROUNDS', str(spec['default_max_followup_rounds']))))
+        except ValueError:
+            maximum = spec['default_max_followup_rounds']
+        over_round_cap = len(turns) > maximum
+    else:
+        raw_max = os.getenv('CARE_MAX_FOLLOWUP_ROUNDS', '').strip()
+        if raw_max and raw_max.lower() not in ('0', 'none', 'semantic', 'auto'):
+            try:
+                maximum = max(0, int(raw_max))
+            except ValueError:
+                maximum = None
+        else:
+            maximum = None
+        over_round_cap = (maximum is not None) and (len(clinical_turns) > maximum)
+        consecutive_unavailable = (
+            len(clinical_turns) >= 2
+            and _is_unavailable_reply(str(clinical_turns[-1].get('content') or ''))
+            and _is_unavailable_reply(str(clinical_turns[-2].get('content') or ''))
+        )
+        no_intake_unavailable = (not intake) and len(clinical_turns) == 1 and _is_unavailable_reply(latest)
+        unavailable = consecutive_unavailable or no_intake_unavailable
+
+    today = datetime.now(timezone(timedelta(hours=8))).date()
     risk = intake.get('risk_screening', {})
     screening = screening_status(risk)
     screening_original = screening
     if candidate and screening == 'reported_none' and observation_date(risk) != today:
         screening = 'unknown'
     prior_plan = bool(care.get('adopted_plan_at')) or any(
-        item.get('role') == 'assistant' and item.get('done') is not False and not item.get('error') and isinstance(item.get('content'), str)
-        and len(item['content']) >= 300
-        and re.search(r'#{1,4}[^\n]*(?:方案|诊断|康养|治疗)|(?:初步|完整|具体|参考).{0,6}(?:康养|治疗).{0,4}方案|(?:康养方案|治疗辅助).{0,3}[：:]', item['content'])
-        for item in branch)
-    mode = 'safety_review' if screening == 'reported_positive' else 'plan_first' if explicit or unavailable or len(turns) > maximum else 'focused_followup'
-    intent = ('safety_review' if mode == 'safety_review' else 'clinical_plan' if explicit else
-              'answer_question' if '?' in latest or '？' in latest else 'brief_update' if prior_plan else
-              'clinical_plan' if mode == 'plan_first' else 'focused_question')
-    if task=='wellness' and screening!='reported_positive':
-        mode='plan_first';intent='clinical_plan'
+        item.get('role') == 'assistant' and item.get('done') is not False and not item.get('error')
+        and is_delivered_plan_content(item.get('content'))
+        for item in branch
+    )
+    user_question = (
+        '?' in latest
+        or '？' in latest
+        or bool(
+            candidate
+            and not is_auto_kickoff
+            and re.search(
+                r'(?:吗|呢|么)[。！!\s]*$|^(?:为什么|怎么回事|是不是|需不需要|不需要|要不要|能不能|可不可以|哪个更)',
+                latest_stripped,
+            )
+        )
+    )
+    if screening == 'reported_positive':
+        mode = 'safety_review'
+        intent = 'safety_review'
+    elif explicit or unavailable or over_round_cap:
+        mode = 'plan_first'
+        intent = 'clinical_plan'
+    elif prior_plan:
+        mode = 'plan_first'
+        intent = 'answer_question' if user_question else 'brief_update'
+    elif not candidate or len(clinical_turns) == 0 or maximum is not None:
+        mode = 'focused_followup'
+        intent = 'answer_question' if user_question else 'focused_question'
+    else:
+        mode = 'semantic_consultation'
+        intent = 'answer_question' if user_question else 'semantic_consultation'
+    if task == 'wellness' and screening != 'reported_positive':
+        mode = 'plan_first'
+        intent = 'clinical_plan'
     age = None
     if (intake.get('profile.calendar_type') or {}).get('value') == 'solar':
         try:
@@ -183,11 +290,16 @@ def consultation_policy(branch, care, *, task='conversation'):
                 age = today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
         except (ValueError, TypeError):
             pass
-    return {'version': 'care-convergence-20261205-v4' if candidate else 'care-convergence-20261204-v3', 'user_turns': len(turns),
+    return {'version': 'care-convergence-20261217-v5' if candidate else 'care-convergence-20261204-v3',
+            'user_turns': len(turns),
+            **({'clinical_user_turns': len(clinical_turns),
+                'convergence_mode': 'explicit_round_cap' if maximum is not None else 'semantic_clinical_sufficiency'}
+               if candidate else {}),
             'max_followup_rounds': maximum, 'explicit_plan_request': explicit,
-            'mode': mode, 'reply_intent': intent, 'screening_status': screening,'task_scope':task,
+            'mode': mode, 'reply_intent': intent, 'screening_status': screening, 'task_scope': task,
             **({'screening_original_report': screening_original,
                 'screening_observation_date': (observation_date(risk).isoformat() if observation_date(risk) else None),
                 'safety_reference_context': safety_reference_context(intake, branch),
                 'temporal_evidence': temporal_evidence(intake, today)} if candidate else {}),
             'assessment_date': today.isoformat(), 'age_years_from_reported_solar_birth': age}
+

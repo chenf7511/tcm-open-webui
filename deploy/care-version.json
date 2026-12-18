@@ -1,6 +1,6 @@
 {
   "product": "岐元中医智能体",
-  "version": "2026.12.08.1",
+  "version": "2026.12.17.2",
   "upstream_version": "0.13.5",
-  "scope": "authoritative workflow record display and immutable document evidence; clinical policy unchanged"
+  "scope": "knowledge denoising and modern-clinical ranking priority, per-herb medication self-check, automatic preservation and smooth refresh of multi-turn clinical plan drafts, and off-host encrypted backup exporter"
 }

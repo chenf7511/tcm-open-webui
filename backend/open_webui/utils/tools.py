@@ -1001,6 +1001,24 @@ async def get_builtin_tools(
 
         builtin_functions = [func for func in builtin_functions if func.__name__ not in MUTATING_MEMORY_TOOLS]
 
+    if metadata.get('hospital_resident_chat'):
+        care_allowed_builtins = {
+            'get_current_timestamp',
+            'calculate_timestamp',
+            'search_hospital_context',
+            'read_care_archive_history',
+            'search_source_knowledge',
+            'list_chat_files',
+            'query_chat_files',
+            'grep_chat_files',
+            'view_file',
+            'display_file',
+            'view_skill',
+            'read_skill_file',
+            'grep_skill_files',
+        }
+        builtin_functions = [func for func in builtin_functions if func.__name__ in care_allowed_builtins]
+
     for func in builtin_functions:
         callable = await get_async_tool_function_and_apply_extra_params(
             func,

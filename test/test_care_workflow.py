@@ -149,7 +149,7 @@ class WorkflowDatabase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([v['version'] for v in snapshot['expert_reviews']], [2, 1])
         self.assertNotIn('FOREIGN TASK', json.dumps(snapshot))
 
-    async def test_queue_persists_fresh_evidence_but_reuse_never_backfills_history(self):
+    async def test_retired_jobs_never_regenerate_or_backfill_history(self):
         # Run the real worker entry point and document SQL; replace transport/auth only.
         import asyncio, logging
         from fastapi import HTTPException
@@ -217,30 +217,20 @@ class WorkflowDatabase(unittest.IsolatedAsyncioTestCase):
                                     **({'_display_workflow':historical} if mode=='frozen-reuse' else {})},
                                 status='ready',body='original model draft',author_id=user.id,
                                 author_name=user.name,created_at=4,updated_at=4))
-                        if mode=='invalid-current':
-                            current=await db.get(self.models.CareState,'own');current.active_plan_id='foreign'
                         await db.commit()
                     job={'id':'job-'+mode,'actor_id':user.id,'session_stamp':'session','hospital_id':'hospital',
-                        'resident_id':'own','fence':1,'kind':'document','payload':{'document_id':mode}}
-                    if mode=='invalid-current':
-                        with self.assertLogs(__name__,level='ERROR'):
-                            await namespace['execute'](SimpleNamespace(),job)
-                        finish.assert_awaited_with(job,'failed','生成未完成，请查看诊断记录后重试')
-                        async with sessions() as db:
-                            saved=await db.get(self.models.CareDocument,mode)
-                            self.assertEqual(saved.source,{})
-                            self.assertEqual(saved.body,'')
-                        continue
+                         'resident_id':'own','fence':1,'kind':'document','payload':{'document_id':mode}}
                     await namespace['execute'](SimpleNamespace(),job)
-                    finish.assert_awaited_with(job,'completed',None)
+                    finish.assert_awaited_with(job,'failed','旧后台生成任务已停用，请在会话中重新发起')
                     async with sessions() as db:
                         saved=await db.get(self.models.CareDocument,mode)
-                        self.assertEqual(saved.source['queue_request_id'],job['id'])
-                        self.assertEqual(saved.source['accepted_input_digest'],mode)
-                        self.assertEqual(saved.body,'fresh model draft' if mode=='fresh' else 'original model draft')
-                        if mode=='fresh':self.assertEqual(saved.source['_display_workflow'],await load(db,'own'))
-                        else:self.assertEqual(saved.source['_display_workflow'],historical if mode=='frozen-reuse' else None)
-            self.assertEqual(generation.await_count,1)
+                        self.assertEqual(saved.source,{})
+                        self.assertEqual(saved.body,'')
+                        if mode in ('frozen-reuse','legacy-reuse'):
+                            prior=await db.get(self.models.CareDocument,mode+'-prior')
+                            self.assertEqual(prior.body,'original model draft')
+                            self.assertEqual(prior.source.get('_display_workflow'),historical if mode=='frozen-reuse' else None)
+            generation.assert_not_awaited()
 
     async def test_archive_read_checks_access_before_loading_workflow_and_returns_exact_snapshot(self):
         import time
@@ -288,56 +278,51 @@ class WorkflowDatabase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(reused.source['_display_workflow'],before)
             self.assertIsNone(await for_document(db,'own',SimpleNamespace(source={})))
 
-    async def test_actual_document_generation_sends_original_clinical_json_without_display_snapshot(self):
-        # Execute the actual generation entry point, stubbing transport only.
-        from open_webui.utils import care_prompts
+    async def test_streamed_plan_preserves_exact_prose_and_frozen_evidence_without_inference(self):
+        from open_webui.utils import care_streaming as stream
+        from open_webui.utils.care_queue_scope import CareQueueExecution, execution_scope
         from uuid import uuid4
-        import time, hashlib, logging, traceback
+        import hashlib
         path=ROOT/'backend/open_webui/utils/customer_care.py'
-        wanted={'generate_document','digest','generation_prompt'}
         nodes=[n for n in ast.parse(path.read_text(encoding='utf8')).body
-               if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and n.name in wanted]
-        original={'recent_conversation':[{'role':'user','content':'纯虚构原文'}], 'active_plan':None,
-                  'reported_intake':{},'legacy_sources':[],'attachment_excerpts':[]}
-        document=SimpleNamespace(source={**deepcopy(original),'_display_workflow':await self.read()},
-            kind='wellness',status='generating',updated_at=4,resident_id='own')
-        resident=SimpleNamespace(id='own',deleted_at=None,group_id='hospital',chat_id='chat')
-        Resident=SimpleNamespace(id=sa.column('id'))
-        class Database:
-            bind=SimpleNamespace(dialect=SimpleNamespace(name='postgresql'))
-            async def get(inner,model,identifier):return resident if model is Resident else document
-            async def scalar(inner,query):return 'own'
-            async def execute(inner,query):pass
-            async def commit(inner):pass
-            def add(inner,value):pass
+               if isinstance(n,ast.FunctionDef) and n.name in {'digest','material_fingerprint'}]
+        clinical={'json':json,'hashlib':hashlib}
+        exec(compile(ast.Module(nodes,type_ignores=[]),str(path),'exec'),clinical)
+        frozen={'reported_intake':{'concern':'原始资料'},'recent_conversation':[],
+                'conversation_material_digest':'before'}
+        current={**deepcopy(frozen),'reported_intake':{'concern':'生成期间新增资料'},
+                 'recent_conversation':[{'content':'原始问询'}],'conversation_material_digest':'completed'}
+        reply={'id':str(uuid4()),'role':'assistant','done':True,'content':'## 原始分析\n中文与单位 1.25 mL\n', 'meta':{}}
+        resident=SimpleNamespace(id='own',chat_id='chat')
+        user=SimpleNamespace(id='doctor-id',name='同名操作者')
+        request=SimpleNamespace(state=SimpleNamespace(care_source_snapshot=frozen))
+        sessions=self.sessions
         @asynccontextmanager
-        async def database():yield Database()
-        captured=[]
-        async def completion(request,payload,user):
-            captured.append(deepcopy(payload))
-            return {'choices':[{'message':{'content':'未修改的模型正文'},'finish_reason':'stop'}]}
-        async def no_op(*args,**kwargs):pass
+        async def database():
+            async with sessions() as db:yield db
         def module(name,**fields):
             item=ModuleType(name);item.__dict__.update(fields);return item
-        namespace={'json':json,'hashlib':hashlib,'time':time,'uuid4':uuid4,'traceback':traceback,
-            'Path':Path,'log':logging.getLogger(__name__),'get_async_db':database,
-            'CareDocument':self.models.CareDocument,'Resident':Resident,'select':sa.select,'update':sa.update,
-            'workspace_model':lambda:'fictional-model','consultation_policy':lambda *a,**k:{'mode':'plan_first'},
-            'master_prompt':care_prompts.master_prompt,'master_evidence':lambda kind:{'version':'v8'},'BASELINE':{}}
-        exec(compile(ast.Module(nodes,type_ignores=[]),str(path),'exec'),namespace)
+        persisted=AsyncMock()
         with patch.dict(sys.modules,{
-            'open_webui.utils.chat':module('open_webui.utils.chat',generate_chat_completion=completion),
-            'open_webui.utils.models':module('open_webui.utils.models',get_all_models=no_op),
-            'open_webui.utils.care_source_processing':module('open_webui.utils.care_source_processing',prepare_source_context=no_op),
-            'open_webui.utils.care_queue_scope':module('open_webui.utils.care_queue_scope',guard_execution=no_op)}):
-            await namespace['generate_document'](SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(MODELS={'ready':True}))),
-                'report',SimpleNamespace(id='doctor',name='医生'))
-        self.assertEqual(len(captured),1)
-        expected={**original,'conversation_policy':{'mode':'plan_first'}}
-        self.assertEqual(captured[0]['messages'][1]['content'],json.dumps(expected,ensure_ascii=False))
-        self.assertEqual(captured[0]['messages'][0]['content'],namespace['generation_prompt']('wellness'))
-        self.assertIn('_display_workflow',document.source)
-        self.assertNotIn('conversation_policy',document.source)
+            'open_webui.internal.db':module('open_webui.internal.db',get_async_db=database),
+            'open_webui.models.customer_care':self.models,
+            'open_webui.models.chat_messages':module('open_webui.models.chat_messages',ChatMessages=SimpleNamespace(upsert_message=persisted)),
+            'open_webui.utils.customer_care':module('open_webui.utils.customer_care',source_snapshot=AsyncMock(return_value=current),**clinical)}), \
+            patch('open_webui.utils.care_queue_scope.guard_execution', new=AsyncMock()), \
+            execution_scope(CareQueueExecution('stream-request', 'own', 'chat', 1)):
+            for _ in range(2):await stream.finish_reply(request,resident,user,reply,'wellness')
+        identifier=stream.document_id(reply['id'],'wellness',resident_id='own')
+        async with sessions() as db:
+            saved=await db.get(self.models.CareDocument,identifier)
+            self.assertEqual(saved.body,reply['content'])
+            self.assertEqual(saved.source['reported_intake'],frozen['reported_intake'])
+            self.assertEqual(saved.source['conversation_material_digest'],'completed')
+            self.assertEqual(saved.source['_display_workflow'],await load(db,'own'))
+            self.assertEqual(saved.source['_stream_generation']['reply_message_id'],reply['id'])
+            self.assertEqual(saved.status,'ready')
+        meta=persisted.await_args.args[3]['meta']
+        self.assertFalse(meta['care_stream']['source_unchanged'])
+        self.assertEqual(meta['care_result']['document_id'],identifier)
 
 
 class DisplayBoundary(unittest.TestCase):

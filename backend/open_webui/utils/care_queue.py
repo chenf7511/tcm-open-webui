@@ -1,6 +1,5 @@
 """One durable generation lane per archive, shared by every account and device."""
 import asyncio
-from contextlib import nullcontext
 import copy
 import hashlib
 import json
@@ -215,6 +214,13 @@ async def enqueue_native(request,payload,user):
     except (ValueError,TypeError,AttributeError):
         raise HTTPException(422,'请求编号无效')
     values=native_payload(payload)
+    from open_webui.utils.care_streaming import task_kind
+    values['care_task'] = task_kind(values.get('care_task'))
+    values['stream'] = True
+    values.pop('background_tasks', None)
+    if values['care_task'] in ('wellness', 'intake'):
+        values['params'] = {**(values.get('params') or {}),
+                            'max_tokens': 24000 if values['care_task'] == 'wellness' else 12000}
     values['queue']=False
     # Hospital knowledge is shared and versioned separately from personal memory.
     values['features'] = {**(values.get('features') or {}), 'memory': False}
@@ -241,6 +247,7 @@ async def enqueue_native(request,payload,user):
     if len(json.dumps(values,ensure_ascii=False).encode())>4*1024*1024:
         raise HTTPException(413,'本次内容过大，请通过档案附件上传')
     stable={'model':values.get('model'),'content':message.get('content'),'files':message.get('files'),
+        'care_task': values['care_task'],
         'params':values.get('params'),'features':values.get('features'),'tool_ids':values.get('tool_ids')}
     digest=hashlib.sha256(json.dumps(stable,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     auth=await Auths.get_auth_by_id(user.id)
@@ -327,36 +334,6 @@ async def claim(resident_id):
             'session_stamp':row.session_stamp,'payload':copy.deepcopy(row.payload),'kind':row.kind,'fence':row.fence}
 
 
-async def enqueue_document(resident_id,document_id,user,db=None):
-    from open_webui.models.auths import Auths
-    from open_webui.models.customer_care import CareDocument
-    auth=await Auths.get_auth_by_id(user.id)
-    now=int(time.time())
-    owns_transaction = db is None
-    async with nullcontext(db) if db is not None else get_async_db() as db:
-        if owns_transaction and db.bind.dialect.name=='sqlite':
-            await db.execute(text('BEGIN IMMEDIATE'))
-        resident=await db.get(Resident,resident_id)
-        document=await db.get(CareDocument,document_id)
-        if not resident or resident.deleted_at is not None or not document or document.resident_id!=resident_id:
-            raise HTTPException(404,'档案或生成任务不可用')
-        if not await db.get(CareChatLane,resident_id):
-            db.add(CareChatLane(resident_id=resident_id,active_request_id=None,fence=0,heartbeat=0))
-        identifier=str(uuid4())
-        document.source={**document.source,'queue_request_id':identifier}
-        db.add(CareChatRequest(id=identifier,resident_id=resident_id,hospital_id=resident.group_id,actor_id=user.id,
-            actor_name=user.name,session_stamp=auth.session_stamp if auth else None,kind='document',
-            payload={'document_id':document_id,'document_kind':document.kind},input_digest=document.input_digest,
-            status='queued',fence=0,created_at=now,updated_at=now))
-        if owns_transaction:
-            await db.commit()
-        else:
-            await db.flush()
-    if owns_transaction:
-        await notify(resident.chat_id)
-    return identifier
-
-
 async def finish(job,status,error=None):
     async with get_async_db() as db:
         lane=await db.scalar(select(CareChatLane).where(CareChatLane.resident_id==job['resident_id']).with_for_update())
@@ -407,6 +384,8 @@ async def execute(app,job):
         scope=CareQueueExecution(job['id'],resident.id,chat_id,job['fence'])
         request.state.care_queue_execution=scope
         payload=job['payload']
+        from open_webui.utils.care_streaming import task_kind
+        request.state.care_task = task_kind(payload.get('care_task'))
         if job['kind'] == 'expert_delivery':
             from open_webui.utils.care_expert import deliver_opinion
             with hospital_scope(workspace), execution_scope(scope):
@@ -414,39 +393,7 @@ async def execute(app,job):
             await finish(job, 'completed')
             return
         if job['kind']=='document':
-            from open_webui.utils.customer_care import generate_document, source_snapshot, material_fingerprint
-            from open_webui.models.customer_care import CareDocument
-            with hospital_scope(workspace),execution_scope(scope):
-                refreshed = await source_snapshot(resident, user.id)
-                async with get_async_db() as db:
-                    from open_webui.utils.care_queue_scope import guard_execution
-                    await guard_execution(db, chat_id)
-                    document = await db.get(CareDocument, payload['document_id'])
-                    if not document or document.status != 'generating':
-                        raise HTTPException(409, '生成任务状态已变化')
-                    material_digest = material_fingerprint(refreshed)
-                    reused = await db.scalar(select(CareDocument).where(CareDocument.resident_id == resident.id,
-                        CareDocument.kind == document.kind, CareDocument.id != document.id, CareDocument.status == 'ready',
-                        CareDocument.source['material_digest'].as_string() == material_digest).limit(1))
-                    refreshed['material_digest'] = material_digest
-                    refreshed['queue_request_id'] = job['id']
-                    refreshed['accepted_input_digest'] = document.input_digest
-                    if reused:
-                        refreshed['reused_document_id'] = reused.id
-                        document.status = 'ready'; document.body = reused.body
-                    from open_webui.utils.care_workflow import for_document
-                    # A reused body retains its own original display evidence.
-                    # Older reports without a snapshot must never inherit today's state.
-                    refreshed['_display_workflow'] = await for_document(db, resident.id, reused)
-                    document.source = refreshed
-                    await db.commit()
-                if not reused:
-                    await generate_document(request,payload['document_id'],user)
-            async with get_async_db() as db:
-                document=await db.get(CareDocument,payload['document_id'])
-                complete=bool(document and document.status=='ready')
-            await finish(job,'completed' if complete else 'failed',None if complete else '本次分析未完成，请查看草稿状态')
-            return
+            raise HTTPException(409, '旧后台生成任务已停用，请在会话中重新发起')
         approval = payload.pop('_approval', None)
         if approval:
             from open_webui.utils.tool_approval import resolve_tool_call_output, ResolveToolCallForm, build_tool_approval_resume_payload
@@ -466,7 +413,6 @@ async def execute(app,job):
         payload['session_id']=payload.get('session_id') or 'care-worker-'+job['id']
         with hospital_scope(workspace),execution_scope(scope):
             await chat_completion(request,payload,user)
-        response_ids=payload.get('message_ids')
         # The native handler consumes form keys, so inspect the committed branch instead.
         latest=await Chats.get_chat_by_id(chat_id)
         history=(latest.chat or {}).get('history',{}) if latest else {}
@@ -476,6 +422,9 @@ async def execute(app,job):
         elif reply.get('error'):
             await finish(job,'failed','本次生成未完成，请查看会话中的错误提示')
         elif reply.get('role')=='assistant' and reply.get('done'):
+            from open_webui.utils.care_streaming import finish_reply
+            with hospital_scope(workspace), execution_scope(scope):
+                await finish_reply(request, resident, user, reply, request.state.care_task)
             await finish(job,'completed')
         else:
             await finish(job,'failed','未收到完整回复，可核对后重试')

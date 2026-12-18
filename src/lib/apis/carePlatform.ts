@@ -6,7 +6,14 @@ export async function platformRequest(path: string, method = 'GET', body?: unkno
 			...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
 		body: body === undefined ? undefined : JSON.stringify(body)
 	});
-	const result = await response.json();
-	if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : '请检查填写内容');
+	let result: any;
+	try {
+		result = await response.json();
+	} catch {
+		throw new Error('服务暂时无法返回完整数据，请稍后重试。');
+	}
+	if (!response.ok) {
+		throw new Error(typeof result?.detail === 'string' ? result.detail : '请检查填写内容');
+	}
 	return result;
 }

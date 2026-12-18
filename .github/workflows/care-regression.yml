@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main, dev, 'codex/**']
-    paths: ['backend/**', 'deploy/**', 'scripts/care-migration/**', 'test/**', 'evaluation/**', '.github/workflows/care-regression.yml']
+    paths: ['backend/**', 'deploy/**', 'scripts/care-migration/**', 'scripts/care-dev/**', '.devcontainer/**', 'test/**', 'evaluation/**', '.github/workflows/care-regression.yml']
   pull_request:
-    paths: ['backend/**', 'deploy/**', 'scripts/care-migration/**', 'test/**', 'evaluation/**', '.github/workflows/care-regression.yml']
+    paths: ['backend/**', 'deploy/**', 'scripts/care-migration/**', 'scripts/care-dev/**', '.devcontainer/**', 'test/**', 'evaluation/**', '.github/workflows/care-regression.yml']
 
 concurrency:
   group: care-regression-${{ github.ref }}
@@ -28,13 +28,10 @@ jobs:
           python-version: '3.11'
           cache: pip
           cache-dependency-path: test/care-requirements.lock
-      - name: Install isolated regression dependencies
-        run: python -m pip install -r test/care-requirements.lock
-      - name: Prepare verified public tokenizer
-        run: |
-          PYTHONPATH=deploy python -c 'import os; from care_tokenizer_cache import ensure_cache; ensure_cache(os.environ["TIKTOKEN_CACHE_DIR"])'
+      - name: Prepare the same cloud developer environment
+        run: bash scripts/care-dev/bootstrap.sh
       - name: Run regressions without external network
         # Local SMS worker tests need loopback. A fresh network namespace has
         # loopback only; neither model providers nor clinical systems are reachable.
         run: |
-          sudo unshare --net sh -c 'ip link set lo up; TIKTOKEN_CACHE_DIR="$2" exec "$1" test/run_care_regressions.py' sh "$(command -v python)" "$TIKTOKEN_CACHE_DIR"
+          sudo unshare --net sh -c 'ip link set lo up; TIKTOKEN_CACHE_DIR="$2" exec "$1" test/run_care_regressions.py' sh "$PWD/.venv-care-test/bin/python" "$TIKTOKEN_CACHE_DIR"

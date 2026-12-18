@@ -1,9 +1,12 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { sveltekit } from '@sveltejs/kit/vite';
-import { defineConfig } from 'vite';
+import { defineConfig, searchForWorkspaceRoot } from 'vite';
 import { resolveBuildInfo } from './scripts/build-info.js';
 
 import { viteStaticCopy } from 'vite-plugin-static-copy';
 
+const repoRoot = path.dirname(fileURLToPath(import.meta.url));
 const backendTarget = process.env.WEBUI_BACKEND_URL || 'http://localhost:8080';
 const buildInfo = resolveBuildInfo();
 
@@ -52,6 +55,18 @@ export default defineConfig({
 		esbuildOptions: { target: 'es2022' }
 	},
 	server: {
+		fs: {
+			allow: [searchForWorkspaceRoot(repoRoot), path.join(repoRoot, 'deploy')]
+		},
+		watch: {
+			ignored: [
+				'**/.venv/**',
+				'**/.venv-*/**',
+				'**/.private/**',
+				'**/.cache/**',
+				'**/backend/**'
+			]
+		},
 		proxy: {
 			'/api': {
 				target: backendTarget,
@@ -67,6 +82,14 @@ export default defineConfig({
 				changeOrigin: true
 			},
 			'/oauth': {
+				target: backendTarget,
+				changeOrigin: true
+			},
+			'/expert-review': {
+				target: backendTarget,
+				changeOrigin: true
+			},
+			'/.well-known': {
 				target: backendTarget,
 				changeOrigin: true
 			},

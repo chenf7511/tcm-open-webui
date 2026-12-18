@@ -1,0 +1,8 @@
+{
+  "appid": "YOUR_MINIPROGRAM_APPID",
+  "projectname": "qiyuan-care-web-shell",
+  "compileType": "miniprogram",
+  "miniprogramRoot": "./",
+  "libVersion": "latest",
+  "setting": { "urlCheck": true, "es6": true, "enhance": true, "minified": true }
+}

@@ -103,6 +103,27 @@ def verified_inventory(frontend):
     return value['files']
 
 
+def _equivalent_sourcemap(name, source, target, previous, destination):
+    """Accept sourcemaps across different checkout depths only when the paired
+    runtime chunk is byte-identical and all non-path sourcemap fields match."""
+    if not name.endswith('.map'):
+        return False
+    asset = name[:-4]
+    old_asset, new_asset = previous / asset, destination / asset
+    if not (old_asset.is_file() and new_asset.is_file()) or old_asset.read_bytes() != new_asset.read_bytes():
+        return False
+    try:
+        left = json.loads(source.read_text(encoding='utf-8'))
+        right = json.loads(target.read_text(encoding='utf-8'))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(left, dict) or not isinstance(right, dict):
+        return False
+    if not isinstance(left.get('sources'), list) or not isinstance(right.get('sources'), list) or len(left['sources']) != len(right['sources']):
+        return False
+    return {k: v for k, v in left.items() if k != 'sources'} == {k: v for k, v in right.items() if k != 'sources'}
+
+
 def carry_previous_assets(previous, destination):
     """Keep one original generation for open tabs, without recursively carrying history."""
     previous, destination = Path(previous), Path(destination)
@@ -114,7 +135,7 @@ def carry_previous_assets(previous, destination):
             continue
         source, target = previous / name, destination / name
         if target.exists():
-            if source.read_bytes() != target.read_bytes():
+            if source.read_bytes() != target.read_bytes() and not _equivalent_sourcemap(name, source, target, previous, destination):
                 raise ValueError('Immutable asset name collision')
             continue
         target.parent.mkdir(parents=True, exist_ok=True)

@@ -257,10 +257,28 @@ def route_locked(primary=False):
     if not (ROOT / 'backups/Caddyfile-before').exists():
         private_file(ROOT / 'backups/Caddyfile-before', original)
     hosts = DOMAIN + ', ' + ALIAS if primary else ALIAS
+    wechat_dir = Path('/var/www/care-wechat-verification')
+    wechat_files = sorted(p.name for p in wechat_dir.glob('*.txt') if p.is_file() and not p.is_symlink()) if wechat_dir.is_dir() else []
+    wechat_block = (
+        '    @wechat_verification path ' + ' '.join('/' + name for name in wechat_files) + '\n'
+        '    handle @wechat_verification {\n'
+        '        root * /var/www/care-wechat-verification\n'
+        '        header Content-Type "text/plain; charset=utf-8"\n'
+        '        header X-Content-Type-Options "nosniff"\n'
+        '        file_server\n'
+        '    }\n'
+        '    handle {\n'
+        '        redir / /care 302\n'
+        '        reverse_proxy 127.0.0.1:' + str(PORT) + '\n'
+        '    }\n'
+    ) if wechat_files else (
+        '    redir / /care 302\n'
+        '    reverse_proxy 127.0.0.1:' + str(PORT) + '\n'
+    )
     fragment.write_text(marker + hosts + ' {\n'
                         '    tls {\n        alpn http/1.1\n    }\n    header -Alt-Svc\n'
-                        '    redir / /care 302\n'
-                        '    reverse_proxy 127.0.0.1:' + str(PORT) + '\n    encode gzip\n'
+                        + wechat_block +
+                        '    encode gzip\n'
                         '    header X-Robots-Tag "noindex, nofollow, noarchive"\n'
                         '    header X-Content-Type-Options nosniff\n}\n')
     if 'import ' + str(fragment) not in original:

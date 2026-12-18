@@ -173,7 +173,8 @@
 			class="account"
 			bind:this={accountRoot}
 			on:focusout={(event) => {
-				if (!accountRoot.contains(event.relatedTarget as Node)) accountOpen = false;
+				if (event.relatedTarget instanceof Node && !accountRoot.contains(event.relatedTarget))
+					accountOpen = false;
 			}}
 		>
 			{#if accountOpen}
