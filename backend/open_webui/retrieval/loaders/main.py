@@ -353,6 +353,10 @@ class DoclingLoader:
 
 class Loader:
     def __init__(self, config: dict):
+        from open_webui.utils.care_privacy import protected
+        if protected():
+            # Original files must stay within the business runtime. No remote OCR.
+            config = {**config, 'rag.content_extraction_engine': '', 'rag.pdf_extract_images': False}
         self.config = config
         self.engine = config['rag.content_extraction_engine']
         self.user = None

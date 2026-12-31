@@ -1,6 +1,6 @@
 {
   "product": "岐元中医智能体",
-  "version": "2026.12.31.1",
+  "version": "2026.12.31.2",
   "upstream_version": "0.13.5",
-  "scope": "Current institution archive total in the care directory, independent of search and list limits, excluding recycled records"
+  "scope": "Text-only clinical model and expert review, local original evidence and minimal diagnostics"
 }

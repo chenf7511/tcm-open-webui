@@ -127,7 +127,7 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
         run('docker', 'update', '--restart', 'no', old_name)
         env = cloud.environment(env_path)
         env.update(APP_BUILD_HASH=backend, WEBUI_BUILD_HASH=backend, CARE_BRAND_NAME='岐元中医智能体',
-                   CARE_TRACE_ENABLED='true', CARE_TRACE_DIR='/app/backend/data/care_diagnostics',
+                   CARE_TRACE_ENABLED='false', CARE_TEXT_ONLY='1', ENABLE_FORWARD_USER_INFO_HEADERS='false', CARE_TRACE_DIR='/app/backend/data/care_diagnostics',
                    CARE_TRACE_RETENTION_DAYS='30', CARE_TRACE_MAX_BYTES=str(512 * 1024 * 1024),
                    CARE_MAX_FOLLOWUP_ROUNDS='2', AUDIT_LOG_LEVEL='METADATA', AUDIT_EXCLUDED_PATHS='/folders')
         env.update(pilot)

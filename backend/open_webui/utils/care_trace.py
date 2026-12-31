@@ -67,7 +67,8 @@ def _process_token(pid):
 
 
 def enabled():
-    return os.getenv('CARE_TRACE_ENABLED', '').lower() in ('true', '1')
+    from open_webui.utils.care_privacy import protected
+    return not protected() and os.getenv('CARE_TRACE_ENABLED', '').lower() in ('true', '1')
 
 
 def has_storage():
@@ -389,6 +390,9 @@ async def file_event(user, file_id, stage, body, **details):
 
 
 def read_events(resident_id, limit=100, before=None, file_ids=()):
+    from open_webui.utils.care_privacy import protected
+    if protected():
+        return []
     with _lock:
         directory = root()
         _prune(directory)
@@ -430,6 +434,9 @@ def purge(kind, identifier):
 
 
 def read_blob(identifier):
+    from open_webui.utils.care_privacy import protected
+    if protected():
+        raise FileNotFoundError('Clinical diagnostic bodies are offline')
     if len(identifier) != 64 or any(c not in '0123456789abcdef' for c in identifier):
         raise ValueError('Invalid blob identifier')
     with gzip.open(root() / 'blobs' / (identifier + '.gz'), 'rb') as handle:

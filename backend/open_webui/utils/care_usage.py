@@ -169,6 +169,8 @@ class UsageStore:
                 revision INTEGER NOT NULL, updated_at REAL NOT NULL, actor_id TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, created_at REAL NOT NULL,
                 actor_id TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, details TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS privacy_receipts(
+                call_id TEXT PRIMARY KEY, policy TEXT NOT NULL, payload_sha256 TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS redacted_residents(resident_id TEXT PRIMARY KEY);
         ''')
@@ -183,7 +185,7 @@ class UsageStore:
             self.path.chmod(0o600)
             self.path.parent.chmod(0o700)
 
-    def start(self, scope, *, provider, model, task='conversation', identifier=None, started_at=None, reserve_nano=0):
+    def start(self, scope, *, provider, model, task='conversation', identifier=None, started_at=None, reserve_nano=0, receipt=None):
         identifier, started_at = identifier or str(uuid4()), time.time() if started_at is None else started_at
         environment = os.getenv('CARE_USAGE_ENVIRONMENT', 'unknown')
         default = os.getenv('CARE_USAGE_DEFAULT_CATEGORY', 'unclassified')
@@ -209,6 +211,8 @@ class UsageStore:
             if scope.get('resident_id') and db.execute('SELECT 1 FROM redacted_residents WHERE resident_id=?',(scope['resident_id'],)).fetchone():
                 fields.update(resident_id=None,chat_id=None,queue_request_id=None)
             db.execute('INSERT INTO calls(' + ','.join(fields) + ') VALUES (' + ','.join(':'+k for k in fields) + ')', fields)
+            if receipt:
+                db.execute('INSERT INTO privacy_receipts VALUES (?,?,?)', (identifier, *receipt))
         return identifier
 
     def redact_resident(self, resident_id):
@@ -427,6 +431,11 @@ async def begin(metadata, user, payload, endpoint):
                 +output*Decimal(price['output_per_million']))*1000)
         elif provider.endswith('.aliyuncs.com') or provider=='api.openai.com':
             raise ValueError('A test price is required before paid model access')
+    from open_webui.utils.care_privacy import protected, POLICY
+    import hashlib
+    receipt = None
+    if protected() or (metadata or {}).get('hospital_resident_chat'):
+        receipt = (POLICY, hashlib.sha256(payload.encode() if isinstance(payload, str) else payload).hexdigest())
     identifier = await asyncio.to_thread(store.start, scope, provider=provider,
-        model=model, task=(metadata or {}).get('task') or 'conversation',reserve_nano=reserve)
+        model=model, task=(metadata or {}).get('task') or 'conversation',reserve_nano=reserve,receipt=receipt)
     return UsageCall(store, identifier)

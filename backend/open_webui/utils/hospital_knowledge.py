@@ -52,6 +52,7 @@ async def search_hospital_cases(hospital_id, user_id, query, *, exclude_resident
             stmt = stmt.where(Resident.id != exclude_resident)
         score=sum(case((match,1),else_=0) for match in matches)
         rows = (await db.execute(stmt.order_by(score.desc(),ChatMessage.created_at.desc()).limit(50))).all()
+    from open_webui.utils.care_privacy import Projection
     found, seen = [], set()
     for resident, message in rows:
         if resident.id in seen or not user or not await Chats.has_chat_access(resident.chat_id, user, permission='read'):
@@ -59,6 +60,7 @@ async def search_hospital_cases(hospital_id, user_id, query, *, exclude_resident
         seen.add(resident.id)
         content = message.content if isinstance(message.content,str) else '\n'.join(
             block.get('text','') for block in message.content or [] if isinstance(block,dict))
+        content = Projection({'client': {'name': resident.name, 'number': resident.number}}).text(content)
         found.append({'resident_id': resident.id, 'message_id': message.id, 'hospital_id': hospital_id,
             'source_type': 'other_client_report_not_current_fact' if message.role=='user' else 'other_client_expert_feedback_not_general_rule', 'author_id': message.user_id,
             'created_at': message.created_at, 'excerpt': content[:1600], 'excerpted': len(content) > 1600})
@@ -68,17 +70,18 @@ async def search_hospital_cases(hospital_id, user_id, query, *, exclude_resident
         from open_webui.models.care_legacy import CareLegacyArchive
         index=CareLegacyArchive.sections['reported_source_index'].as_string()
         async with get_async_db() as db:
-            statement=select(Resident.id,CareLegacyArchive.id,CareLegacyArchive.source_digest,
+            statement=select(Resident.id,Resident.name,Resident.number,CareLegacyArchive.id,CareLegacyArchive.source_digest,
                 CareLegacyArchive.source_updated_at,index).join(Resident,Resident.id==CareLegacyArchive.resident_id).where(
                     CareLegacyArchive.hospital_id==hospital_id,Resident.deleted_at.is_(None),
                     or_(*(index.ilike('%'+term.replace('%','\\%').replace('_','\\_')+'%',escape='\\') for term in terms)))
             if exclude_resident:
                 statement=statement.where(Resident.id!=exclude_resident)
             historical=(await db.execute(statement.order_by(CareLegacyArchive.source_updated_at.desc()).limit(10))).all()
-        for resident_id,archive_id,source_digest,updated_at,content in historical:
+        for resident_id,name,number,archive_id,source_digest,updated_at,content in historical:
             if resident_id in seen:
                 continue
             seen.add(resident_id)
+            content = Projection({'client': {'name': name, 'number': number}}).text(content)
             position=min((content.lower().find(term.lower()) for term in terms if term.lower() in content.lower()),default=0)
             start=max(0,position-160)
             found.append({'resident_id':resident_id,'hospital_id':hospital_id,'legacy_archive_id':archive_id,

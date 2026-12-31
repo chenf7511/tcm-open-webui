@@ -1,6 +1,6 @@
-"""Lossless expert-review transport; clinical text is never rewritten here."""
+"""Preserve the local snapshot and exact opinion. External reads receive a text-only view."""
 import asyncio
-import base64
+from open_webui.utils.care_privacy import Projection, MEDIA
 import hashlib
 import json
 import os
@@ -206,8 +206,19 @@ async def pending_reviews(user, cursor='', limit=25, include_delivered=False):
         if cursor:
             stmt = stmt.where(CareExpertRequest.id > cursor)
         rows = (await db.execute(stmt.order_by(CareExpertRequest.id).limit(limit+1))).all()
-        return {'items': [{**card(row), 'client_name': resident.name, 'client_number': resident.number}
+        return {'items': [Projection({'client': {'name': resident.name, 'number': resident.number}},
+            card(row)).clean({**card(row), 'client_name': '患者本人', 'client_number': '复核单-' + row.id[:8]})
             for row, resident in rows[:limit]], 'next_cursor': rows[limit-1][0].id if len(rows)>limit else None}
+
+
+def external_sections(row):
+    sections = row.snapshot['sections']
+    view = Projection(sections, card(row))
+    # Only extracted text. No storage metadata, raw attachment bytes or local paths.
+    attachments = [{'id': item['id'], 'original_available': False, 'boundary': MEDIA,
+                    'text': (item.get('extracted') or {}).get('content') or ''}
+                   for item in sections.get('attachments', [])]
+    return view, view.clean({**sections, 'attachments': attachments})
 
 
 async def manifest(identifier, user):
@@ -215,8 +226,10 @@ async def manifest(identifier, user):
         row, _ = await load_review(db, identifier, user, expert=True)
         versions = (await db.scalars(select(CareExpertVersion).where(CareExpertVersion.request_id == identifier)
             .order_by(CareExpertVersion.version))).all()
-        return {**card(row), 'sections': [{'ref': key, 'characters': len(canonical(value)), 'sha256': sha(canonical(value))}
-            for key, value in row.snapshot['sections'].items()], 'versions': [version_card(item) for item in versions]}
+        view, sections = external_sections(row)
+        return {**view.clean(card(row)), 'sections': [
+            {'ref': key, 'characters': len(canonical(value)), 'sha256': sha(canonical(value))}
+            for key, value in sections.items()], 'versions': [view.clean(version_card(item)) for item in versions]}
 
 
 async def read_section(identifier, section, expected_digest, offset, limit, user):
@@ -226,7 +239,8 @@ async def read_section(identifier, section, expected_digest, offset, limit, user
             raise HTTPException(409, '原始资料版本不匹配，请重新读取清单')
         if section not in row.snapshot['sections']:
             raise HTTPException(404, '未找到原始资料分段')
-        value = canonical(row.snapshot['sections'][section])
+        _, sections = external_sections(row)
+        value = canonical(sections[section])
         if not 0 <= offset <= len(value):
             raise HTTPException(422, '分段位置无效')
         end = min(len(value), offset + limit)
@@ -243,18 +257,11 @@ async def read_attachment(identifier, file_id, expected_digest, user):
         if row.snapshot_digest != expected_digest:
             raise HTTPException(409, '原始资料版本不匹配')
         item = next((item for item in row.snapshot['sections']['attachments'] if item['id'] == file_id), None)
-        if not item or not item.get('original_available'):
-            raise HTTPException(404, '原始附件暂不可用；提取结果不等于原件')
-        raw = await asyncio.to_thread((snapshot_root()/row.resident_id/row.id/item['snapshot_file']).read_bytes)
-        if sha(raw) != item['sha256']:
-            raise HTTPException(409, '原始附件完整性校验未通过')
-        mime = item['metadata'].get('content_type', 'application/octet-stream')
-        audit_read(db,row,user,'original',{'file_id':file_id,'sha256':sha(raw),'bytes':len(raw),'mime':mime})
+        if not item:
+            raise HTTPException(404, '未找到该附件')
+        audit_read(db, row, user, 'attachment_text', {'file_id': file_id})
         await db.commit()
-        if mime in ('image/png', 'image/jpeg', 'image/webp', 'image/gif'):
-            return {'type': 'image', 'data': base64.b64encode(raw).decode(), 'mimeType': mime}
-        return {'type': 'resource', 'resource': {'uri': 'care-review://'+row.id+'/'+file_id, 'mimeType': mime,
-            'blob': base64.b64encode(raw).decode()}}
+        return {'type': 'text', 'text': MEDIA + '请分段读取 attachments 中的脱敏文字。'}
 
 
 def audit_read(db,row,user,kind,details):

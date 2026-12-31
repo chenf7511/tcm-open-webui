@@ -128,6 +128,7 @@
 	import Note from '../icons/Note.svelte';
 	import AskUserCard from './AskUserCard.svelte';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/stores';
 	import InputModal from '../common/InputModal.svelte';
 	import Skeleton from './Messages/Skeleton.svelte';
 	import Expand from '../icons/Expand.svelte';
@@ -2278,6 +2279,11 @@
 							{/if}
 
 							{#if files.length > 0}
+								{#if $page.url.pathname.startsWith('/care')}
+									<p role="status" class="mx-3 mt-2 text-xs leading-5 text-gray-600 dark:text-gray-300">
+										原图仅存档，模型只读脱敏文字。请补充舌象、检查结果等关键信息，省略姓名和证件号。
+									</p>
+								{/if}
 								<div
 									class="mx-2 mt-2 pb-1 flex items-center flex-wrap gap-1.5"
 									dir={$settings?.chatDirection ?? 'auto'}

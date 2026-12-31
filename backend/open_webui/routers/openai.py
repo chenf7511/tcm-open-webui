@@ -456,6 +456,8 @@ async def get_anthropic_request_target(request: Request, form_data: dict, user: 
 
 async def count_anthropic_tokens(request: Request, form_data: dict, user: UserModel) -> int:
     """Forward an Anthropic token-count request through an OpenAI-compatible connection."""
+    from open_webui.utils.care_privacy import forbid_direct
+    forbid_direct()
     requested_model, payload, url, key, headers, cookies = await get_anthropic_request_target(request, form_data, user)
     request_url = f'{url.rstrip("/")}/messages/count_tokens'
     response = None
@@ -562,6 +564,8 @@ async def update_config(request: Request, form_data: OpenAIConfigForm, user=Depe
 
 @router.post('/audio/speech')
 async def speech(request: Request, user=Depends(get_verified_user)):
+    from open_webui.utils.care_privacy import forbid_direct
+    forbid_direct()
     if user.role != 'admin' and not await has_permission(user.id, 'chat.tts', await Config.get('user.permissions')):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -1638,6 +1642,17 @@ async def generate_chat_completion(
         if urlsplit(request_url).hostname in ('dashscope.aliyuncs.com', 'api.openai.com'):
             payload.setdefault('stream_options', {})['include_usage'] = True
 
+    from open_webui.utils.care_privacy import protected, provider_payload
+    snapshot = getattr(request.state, 'care_source_snapshot', None)
+    private_call = protected() or snapshot is not None or (metadata or {}).get('hospital_resident_chat')
+    if private_call:
+        try:
+            payload, headers = provider_payload(payload, headers, snapshot, user)
+            cookies = {}
+        except Exception as exc:
+            log.error('Care privacy projection blocked request (%s)', type(exc).__name__)
+            raise HTTPException(422, '资料隐私处理未完成，本次未发送给模型。请核对资料后重试。') from None
+
     payload = JSONCodec.dumps(payload)
 
     r = None
@@ -1692,6 +1707,8 @@ async def generate_chat_completion(
             if r.status >= 400:
                 retry_headers = {k: v for k, v in r.headers.items() if k.lower() in ('retry-after', 'retry-after-ms')}
                 error_body = await r.text()
+                if private_call:
+                    error_body = '{"error":{"message":"模型服务暂不可用，请稍后重试"}}'
                 if usage_call:
                     await usage_call.body(error_body, status='provider_error')
                 if trace:
@@ -1743,10 +1760,12 @@ async def generate_chat_completion(
             try:
                 response = await r.json(loads=JSONCodec.loads)
             except Exception as e:
-                log.error(e)
+                log.error('Model response decoding failed (%s)', type(e).__name__)
                 response = await r.text()
 
             if r.status >= 400:
+                if private_call:
+                    response = {'error': {'message': '模型服务暂不可用，请稍后重试'}}
                 retry_headers = {k: v for k, v in r.headers.items() if k.lower() in ('retry-after', 'retry-after-ms')}
                 await publish_model_provider_request_failed(
                     request,
@@ -1778,12 +1797,11 @@ async def generate_chat_completion(
         if trace:
             await trace.save(state='provider_error', capture_complete=False,
                              exception_type=type(e).__name__, ended_at=time.time())
-        log.exception(e)
-
+        log.error('Model request failed (%s)', type(e).__name__)
         raise HTTPException(
             status_code=r.status if r else 500,
             detail=ERROR_MESSAGES.SERVER_CONNECTION_ERROR,
-        )
+        ) from None
     finally:
         if not streaming:
             await cleanup_response(r, relay)
@@ -1801,6 +1819,8 @@ async def embeddings(request: Request, form_data: dict, user):
     Returns:
         dict: OpenAI-compatible embeddings response.
     """
+    from open_webui.utils.care_privacy import forbid_direct
+    forbid_direct()
     idx = 0
     # Find correct backend url/key based on model
     model_id = form_data.get('model')
@@ -1928,6 +1948,8 @@ async def responses(
     Forward requests to the OpenAI Responses API endpoint.
     Routes to the correct upstream backend based on the model field.
     """
+    from open_webui.utils.care_privacy import forbid_direct
+    forbid_direct()
     payload = form_data.model_dump(exclude_none=True)
     is_streaming_request = bool(payload.get('stream', False))
 
@@ -2038,6 +2060,8 @@ async def proxy(path: str, request: Request, user=Depends(get_verified_user)):
     Disabled by default. Set ENABLE_OPENAI_API_PASSTHROUGH=True to enable.
     """
 
+    from open_webui.utils.care_privacy import forbid_direct
+    forbid_direct()
     if not ENABLE_OPENAI_API_PASSTHROUGH:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

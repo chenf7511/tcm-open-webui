@@ -54,7 +54,7 @@
 <Modal bind:show size="lg">
 	<div class="expert-panel">
 		<div class="heading"><h2>专家复核</h2><button type="button" aria-label="关闭" on:click={() => show=false}>✕</button></div>
-		<p class="description">选择本院专家，固定提交时的原始档案、已记录资料与附件。专家意见会完整回到当前会话；等待期间可继续咨询。</p>
+		<p class="description">提交时保留原始档案和附件，外部复核仅提供脱敏文字。请补充必要的图像描述。专家意见会回到当前会话。</p>
 		{#if targets.length}
 			<form on:submit|preventDefault={submit}>
 				<label>邀请专家<select bind:value={targetId}>{#each targets as target}<option value={target.id}>@{target.name}</option>{/each}</select></label>
