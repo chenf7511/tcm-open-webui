@@ -23,10 +23,13 @@ class Scope(dict):
 
 
 class SSEEnd:
-    def __init__(self):
+    def __init__(self, clock=time.time):
         self.buffer, self.data, self.done = bytearray(), [], False
+        self.clock, self.timings = clock, {}
 
     def feed(self, chunk):
+        if chunk:
+            self.timings.setdefault('first_chunk_at', self.clock())
         self.buffer.extend(chunk)
         while b'\n' in self.buffer:
             line, _, rest = self.buffer.partition(b'\n')
@@ -43,6 +46,15 @@ class SSEEnd:
                     try:
                         value = json.loads(body)
                         self.done = self.done or (isinstance(value, dict) and value.get('type') == 'response.completed')
+                        if isinstance(value, dict):
+                            deltas = [choice.get('delta', {}) for choice in (value.get('choices') or [])
+                                      if isinstance(choice, dict)]
+                            if any(isinstance(delta, dict) and delta.get('content') for delta in deltas) or (
+                                value.get('type') == 'response.output_text.delta' and value.get('delta')):
+                                self.timings.setdefault('first_content_at', self.clock())
+                            if any(isinstance(delta, dict) and delta.get('reasoning_content') for delta in deltas) or (
+                                value.get('type') == 'response.reasoning_summary_text.delta' and value.get('delta')):
+                                self.timings.setdefault('first_reasoning_at', self.clock())
                     except (ValueError, UnicodeDecodeError):
                         pass
 
@@ -55,7 +67,8 @@ def _process_token(pid):
 
 
 def enabled():
-    return os.getenv('CARE_TRACE_ENABLED', '').lower() in ('true', '1')
+    from open_webui.utils.care_privacy import protected
+    return not protected() and os.getenv('CARE_TRACE_ENABLED', '').lower() in ('true', '1')
 
 
 def has_storage():
@@ -290,6 +303,7 @@ class Span:
             exhausted = True
         finally:
             # Finalize independently of the request task; repeated cancellation must not strand a spool.
+            self.record['stream_timing'] = protocol.timings
             finalizer = asyncio.create_task(self.finalize_stream(iterator, compressed, handle, temporary,
                 digest.hexdigest(), length, exhausted, protocol.done,
                 captured, bytes(pending), inflight))
@@ -376,6 +390,9 @@ async def file_event(user, file_id, stage, body, **details):
 
 
 def read_events(resident_id, limit=100, before=None, file_ids=()):
+    from open_webui.utils.care_privacy import protected
+    if protected():
+        return []
     with _lock:
         directory = root()
         _prune(directory)
@@ -417,6 +434,9 @@ def purge(kind, identifier):
 
 
 def read_blob(identifier):
+    from open_webui.utils.care_privacy import protected
+    if protected():
+        raise FileNotFoundError('Clinical diagnostic bodies are offline')
     if len(identifier) != 64 or any(c not in '0123456789abcdef' for c in identifier):
         raise ValueError('Invalid blob identifier')
     with gzip.open(root() / 'blobs' / (identifier + '.gz'), 'rb') as handle:

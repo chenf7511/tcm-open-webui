@@ -230,7 +230,17 @@ class TikaLoader:
         content_key = 'tk:content' if self.server_version == '4' else 'X-TIKA:content'
         endpoint = f'{self.url.rstrip("/")}/{endpoint_path}'
 
-        r = requests.put(endpoint, data=data, headers=headers, verify=REQUESTS_VERIFY, timeout=(10, 120))
+        from open_webui.utils.care_privacy import protected, LOCAL_TIKA
+        if protected():
+            if self.url != LOCAL_TIKA:
+                raise ValueError('仅允许业务系统内置的文件解析服务')
+            with requests.Session() as local:
+                local.trust_env = False
+                r = local.put(endpoint, data=data, headers=headers, allow_redirects=False, timeout=(10, 120))
+                if not 200 <= r.status_code < 300:
+                    raise ValueError('本地资料提取失败，请补充文字')
+        else:
+            r = requests.put(endpoint, data=data, headers=headers, verify=REQUESTS_VERIFY, timeout=(10, 120))
 
         if r.ok:
             raw_metadata = r.json()
@@ -239,7 +249,7 @@ class TikaLoader:
             if 'Content-Type' in raw_metadata:
                 headers['Content-Type'] = raw_metadata['Content-Type']
 
-            log.debug('Tika extracted text: %s', text)
+            log.debug('Tika extracted %d characters', len(text))
 
             return [Document(page_content=text, metadata=headers)]
         else:
@@ -353,6 +363,9 @@ class DoclingLoader:
 
 class Loader:
     def __init__(self, config: dict):
+        from open_webui.utils.care_privacy import protected, local_extraction_config
+        if protected():
+            config = local_extraction_config(config)
         self.config = config
         self.engine = config['rag.content_extraction_engine']
         self.user = None

@@ -896,12 +896,13 @@ def generate_openai_batch_embeddings(
     user: UserModel = None,
 ) -> list[list[float]]:
     log.debug('generate_openai_batch_embeddings:model %s batch size: %s', model, len(texts))
-    json_data = {'input': texts, 'model': model}
+    from open_webui.utils.care_privacy import protected, embedding_input
+    json_data = {'input': embedding_input(texts, user), 'model': model}
     if isinstance(RAG_EMBEDDING_PREFIX_FIELD_NAME, str) and isinstance(prefix, str):
         json_data[RAG_EMBEDDING_PREFIX_FIELD_NAME] = prefix
 
     headers = get_json_bearer_headers(key)
-    if ENABLE_FORWARD_USER_INFO_HEADERS and user:
+    if ENABLE_FORWARD_USER_INFO_HEADERS and user and not protected():
         headers = include_user_info_headers(headers, user)
 
     r = requests.post(
@@ -926,12 +927,13 @@ async def agenerate_openai_batch_embeddings(
     user: UserModel = None,
 ) -> list[list[float]]:
     log.debug('agenerate_openai_batch_embeddings:model %s batch size: %s', model, len(texts))
-    form_data = {'input': texts, 'model': model}
+    from open_webui.utils.care_privacy import protected, embedding_input
+    form_data = {'input': embedding_input(texts, user), 'model': model}
     if isinstance(RAG_EMBEDDING_PREFIX_FIELD_NAME, str) and isinstance(prefix, str):
         form_data[RAG_EMBEDDING_PREFIX_FIELD_NAME] = prefix
 
     headers = get_json_bearer_headers(key)
-    if ENABLE_FORWARD_USER_INFO_HEADERS and user:
+    if ENABLE_FORWARD_USER_INFO_HEADERS and user and not protected():
         headers = include_user_info_headers(headers, user)
 
     async with aiohttp.ClientSession(

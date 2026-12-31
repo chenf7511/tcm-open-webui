@@ -1137,7 +1137,7 @@ async def chat_completion_tools_handler(
         response = await generate_chat_completion(request, form_data=payload, user=user)
         log.debug('response=%r', response)
         content = await get_content_from_response(response)
-        log.debug('content=%r', content)
+        log.debug('Tool content type=%s', type(content).__name__)
 
         if not content:
             return body, {}
@@ -1879,6 +1879,10 @@ async def chat_completion_files_handler(
 
 
 async def convert_url_images_to_base64(form_data, user=None):
+    from open_webui.utils.care_privacy import protected
+    if protected():
+        # Keep internal references for evidence binding. Do not resolve URLs.
+        return form_data
     messages = form_data.get('messages', [])
 
     for message in messages:
@@ -2151,9 +2155,17 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     chat = await Chats.get_chat_metadata_by_id(chat_id) if is_saved_chat_id(chat_id) else None
     from open_webui.models.hospital import get_resident_context
 
-    resident_context = await get_resident_context(chat_id, user.id, diagnostics=metadata) if chat else None
+    resident_context = await get_resident_context(chat_id, user.id, diagnostics=metadata,
+        task=getattr(request.state, 'care_task', 'conversation')) if chat else None
     if resident_context:
+        request.state.care_source_snapshot = metadata.pop('_care_source_snapshot', None)
+        metadata['care_stream_task'] = getattr(request.state, 'care_task', 'conversation')
+        if metadata['care_stream_task'] in ('wellness', 'intake'):
+            metadata['task'] = 'customer_care_' + metadata['care_stream_task']
         metadata['hospital_resident_chat'] = True
+        form_data.pop('tools', None)
+        form_data.pop('tool_choice', None)
+        payload_tools = None
         from open_webui.utils.care_trace import scope_for
         metadata['care_turn_trace_id'] = str(uuid4())
         metadata['care_http_request_id'] = getattr(request.state, 'audit_request_id', None)
@@ -2490,7 +2502,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     if resident_context:
         features['memory'] = False
     if metadata.get('hospital_resident_chat'):
-        features['memory'] = False
+        features.update(memory=False, web_search=False, image_generation=False, code_interpreter=False, voice=False)
     extra_params['__features__'] = features
     if features:
         if 'voice' in features and features['voice']:
@@ -2560,6 +2572,8 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     machine_id = form_data.pop('machine_id', None)
     legacy_machine_id = form_data.pop('terminal_id', None)  # former name
     machine_id = machine_id or legacy_machine_id
+    if resident_context:
+        tool_ids, machine_id = [], None
     if not ENABLE_TOOL_SERVERS:
         if machine_id:
             log.debug('Excluded external plugins disabled by plugin configuration')
@@ -2965,6 +2979,9 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                 elif name == 'display_file' and tools_dict[name].get('type') == 'terminal':
                     tools_dict[name] = {**tools_dict[name], 'file_tool': tool_dict}
 
+        if resident_context:
+            # Only server-selected archive and clinical tools, never user-defined remote tools.
+            tools_dict = dict(builtin_tools) if use_builtin_tools else {}
         await filter_user_terminal_tools(request, user, tools_dict, metadata, extra_params)
 
         # Providers reject tool names over 64 characters
@@ -5851,7 +5868,13 @@ async def streaming_chat_response_handler(response, ctx):
                                     )
                                 reasoning_item['status'] = 'completed'
 
-                    incomplete = finish_reason in {'length', 'content_filter', 'incomplete', 'failed'}
+                    incomplete = finish_reason in {'length', 'content_filter', 'incomplete', 'failed'} or (
+                        metadata.get('hospital_resident_chat') and finish_reason is None)
+                    if incomplete and metadata.get('hospital_resident_chat'):
+                        request.state.care_incomplete_reason = finish_reason
+                        for item in output:
+                            if item.get('type') == 'message':
+                                item['status'] = 'incomplete'
                     if (
                         not response_tool_calls
                         and not incomplete
@@ -6488,7 +6511,7 @@ async def streaming_chat_response_handler(response, ctx):
                             break
                     except Exception as e:
                         error_content = get_message_error_content(e)
-                        log.exception('Tool-call continuation failed: %s', error_content)
+                        log.error('Tool-call continuation failed')
                         await emit_message_error(error_content)
                         break
 
@@ -6697,6 +6720,9 @@ async def streaming_chat_response_handler(response, ctx):
                     'title': title,
                     **({'usage': usage} if usage else {}),
                 }
+                care_incomplete = getattr(request.state, 'care_incomplete_reason', None)
+                if care_incomplete:
+                    data['error'] = {'content': '本次回复未完整生成，已保留部分正文，请重新发起；不能作为完整方案采用。'}
 
                 if save_to_chat:
                     # Save final output once. The delta path keeps in-progress
@@ -6709,6 +6735,7 @@ async def streaming_chat_response_handler(response, ctx):
                             'meta': {'response_ended_at': time.time()},
                             'output': current_output,
                             **({'usage': usage} if usage else {}),
+                            **({'error': data['error']} if care_incomplete else {}),
                         },
                     )
 

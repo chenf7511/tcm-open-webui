@@ -101,7 +101,10 @@ async def read_care_archive_history(section: str = 'manifest', archive_id: str =
             return JSONCodec.dumps({'error': 'Archive changed; refresh manifest before reading', 'source_changed': True})
         from open_webui.utils.care_context import read_source_page
         try:
-            page = read_source_page(row.sections, section, offset=offset, limit=limit, expected_sha256=expected_sha256)
+            from open_webui.utils.care_privacy import Projection
+            view = Projection({'client': {'name': resident.name, 'number': resident.number}}, row.sections)
+            page = read_source_page(row.sections, section, offset=offset, limit=limit,
+                                    expected_sha256=expected_sha256, projection=view)
         except KeyError:
             return JSONCodec.dumps({'error': 'Section not found'})
         return JSONCodec.dumps({**page, 'source_digest': row.source_digest,

@@ -93,7 +93,7 @@ def verify(origin, accounts, evidence=None, sessions=None):
         assert all(event['capture_complete'] for event in all_providers), [(e['state'], e.get('capture_reason')) for e in all_providers]
         assert any(event.get('upstream_done_seen') is True for event in providers), 'Missing real streamed response evidence'
         latest = next(event for event in providers if event['context_inventory'].get('conversation_policy', {}).get('user_turns') == 3)
-        assert latest['context_inventory']['conversation_policy']['mode'] == 'plan_first'
+        assert latest['context_inventory']['conversation_policy']['mode'] in ('plan_first', 'semantic_consultation')
         request_body = client.get(diag + '/' + latest['id'] + '/request', headers=headers['admin']).raise_for_status()
         payload = request_body.json()
         assert marker in json.dumps(payload, ensure_ascii=False), 'First-turn context lost'

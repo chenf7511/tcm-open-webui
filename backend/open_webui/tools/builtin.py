@@ -2680,6 +2680,9 @@ def _grep_file_models(
         if not content:
             continue
 
+        from open_webui.utils.care_privacy import protected, Projection
+        if protected():
+            content = Projection({'filename': file.filename}).text(content)
         lines = content.split('\n')
         file_matches = 0
 
@@ -3117,6 +3120,9 @@ async def view_file(
         if file.data:
             content = file.data.get('content', '')
 
+        from open_webui.utils.care_privacy import protected, Projection
+        if protected():
+            content = Projection({'filename': file.filename}).text(content)
         total_chars = len(content)
 
         # Line-based addressing (overrides char-based offset/max_chars)

@@ -283,18 +283,38 @@ def verify_provider_attachments(messages, expected, *, allow_user_json=False):
              'scope': 'extracted_text_transport_not_image_reading'} for item in expected if item.get('payload_sha256')]
 
 
-def read_source_page(sections, ref, *, offset=0, limit=12000, expected_sha256=''):
+def read_source_page(sections, ref, *, offset=0, limit=12000, expected_sha256='', projection=None):
     """Exact, version-checkable pages. End-of-page is not proof earlier pages read."""
     value = resolve_source(sections, ref)
-    content = canonical(value)
+    # Validate the authoritative source; page through its complete text-only view.
+    content = canonical(projection.clean(value) if projection else value)
     checksum = digest(value)
     if expected_sha256 and expected_sha256 != checksum:
         return {'error': 'Source changed; refresh catalog before reading', 'source_changed': True}
     if not isinstance(offset, int) or not 0 <= offset <= len(content):
         return {'error': 'Invalid source offset'}
     end = min(len(content), offset + max(1000, min(20000, limit)))
-    return {'text': content[offset:end], 'offset': offset,
+    return {**({'privacy': 'text_only', 'view_sha256': hashlib.sha256(content.encode()).hexdigest()} if projection else {}),
+            'text': content[offset:end], 'offset': offset,
             'next_offset': end if end < len(content) else None,
             'complete': end == len(content), 'returned_full_source': offset == 0 and end == len(content),
             'total_characters': len(content), 'section_sha256': checksum,
             'coverage_note': 'complete indicates end of source, not proof that preceding pages entered inference'}
+
+
+def has_legacy_archives(legacy_sources) -> bool:
+    """Return True only when at least one migrated legacy archive or source record exists."""
+    if not legacy_sources:
+        return False
+    if isinstance(legacy_sources, dict):
+        if 'archives' in legacy_sources:
+            return bool(
+                legacy_sources.get('archives')
+                or legacy_sources.get('sources')
+                or legacy_sources.get('catalog')
+            )
+        return True
+    if isinstance(legacy_sources, (list, tuple)):
+        return any(has_legacy_archives(item) for item in legacy_sources)
+    return bool(legacy_sources)
+

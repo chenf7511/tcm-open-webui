@@ -7,17 +7,18 @@
 	let activeHospital = 'test-a';
 	const params = new URLSearchParams(location.search);
 	const hospitals = [
-		{ id: 'test-a', name: '岐元测试机构' },
-		{ id: 'test-b', name: '合成界面测试 · 长机构名称的社区健康服务中心' }
+		{ id: 'test-a', name: '岐元测试机构', knowledge_revision: 1 },
+		{ id: 'test-b', name: '合成界面测试 · 长机构名称的社区健康服务中心', knowledge_revision: 1 }
 	];
-	const residents = Array.from({ length: params.has('many') ? 60 : 5 }, (_, index) => ({
+	$: residentTotal = activeHospital === 'test-b' ? 1001 : params.has('empty') ? 0 : 5;
+	$: residents = Array.from({ length: Math.min(residentTotal, 60) }, (_, index) => ({
 		id: 'test-' + index,
 		name:
 			index === 2
 				? '合成客户 · 用于验证长姓名完整提示与省略显示'
 				: ['张女士', '王先生', '李先生', '刘先生', '郭先生'][index % 5],
 		number: index === 2 ? 'QA-VERY-LONG-CUSTOMER-NUMBER-00000012' : 'QA-' + (index + 12),
-		hospital_id: 'test-a',
+		hospital_id: activeHospital,
 		chat_id: '',
 		revision: 1,
 		deleted_at: null
@@ -34,6 +35,9 @@
 		<Sidebar
 			{hospitals}
 			{activeHospital}
+			residentTotal={params.has('pending') ? null : residentTotal}
+			loading={params.has('pending')}
+			error={params.has('error') ? '目录加载失败' : ''}
 			residents={residents.filter((row) => row.name.includes(query) || row.number.includes(query))}
 			selectedId="test-1"
 			{query}
@@ -41,6 +45,7 @@
 			userName={params.has('long') ? '合成账号 · 较长的测试名称' : '合成医生'}
 			{mobileOpen}
 			on:hospital={(event) => {
+				query = '';
 				activeHospital = event.detail;
 				status = 'hospital:' + event.detail;
 			}}

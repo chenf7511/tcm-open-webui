@@ -170,6 +170,11 @@ async def process_uploaded_file(
                 'rag.content_extraction.supported_media_mime_types'
             )
 
+            from open_webui.utils.care_privacy import protected
+            if protected() and content_type and content_type.startswith(('image/', 'audio/', 'video/')):
+                await Files.update_file_data_by_id(file_item.id, {'status': 'completed', 'error': None,
+                    'privacy': 'local_only'}, db=db_session)
+                return
             if content_type and strict_match_mime_type(stt_supported, content_type):
                 # Audio / STT-supported files → transcribe then index
                 file_path_processed = await asyncio.to_thread(Storage.get_file, file_path)

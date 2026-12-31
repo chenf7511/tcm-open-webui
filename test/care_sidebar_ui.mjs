@@ -27,6 +27,8 @@ async function visit(params = '') {
 try {
 	await visit();
 	assert.equal(await page.getByRole('link', { name: '平台管理 · 全部机构与账号' }).count(), 0);
+	const total = page.locator('.directory-total');
+	assert.equal(await total.textContent(), '共 5 份');
 	await screenshot('desktop-member');
 	await account().click();
 	await page.getByRole('menuitem', { name: '账号设置' }).waitFor();
@@ -62,11 +64,21 @@ try {
 	assert.equal(await page.getByLabel('操作结果').textContent(), 'trash');
 	await page.getByRole('textbox', { name: '搜索客户' }).fill('王');
 	assert.equal(await page.locator('.resident-row').count(), 1);
+	assert.equal(await total.textContent(), '共 5 份');
 	await page.getByRole('textbox', { name: '搜索客户' }).fill('不存在');
 	await page.getByText('没有找到匹配的档案').waitFor();
-	await visit('?admin&many&long');
+	assert.equal(await total.textContent(), '共 5 份');
+	await visit('?empty');
+	assert.equal(await total.textContent(), '共 0 份');
+	for (const state of ['pending', 'error']) {
+		await visit('?' + state);
+		assert.equal(await total.count(), 0);
+	}
+	await visit('?admin&long');
 	await page.getByRole('combobox', { name: '当前所属机构' }).selectOption('test-b');
 	assert.equal(await page.getByLabel('操作结果').textContent(), 'hospital:test-b');
+	assert.equal(await total.textContent(), '共 1001 份');
+	assert.equal(await page.locator('.resident-row').count(), 60);
 	assert(await page.getByRole('link', { name: '平台管理 · 全部机构与账号' }).isVisible());
 	const before = await account().boundingBox();
 	await page.locator('.directory-list').evaluate((el) => (el.scrollTop = el.scrollHeight));
@@ -87,6 +99,18 @@ try {
 	await account().waitFor({ state: 'hidden' });
 	await page.getByRole('button', { name: '打开客户目录' }).click();
 	await account().waitFor({ state: 'visible' });
+	assert(await total.isVisible());
+	assert.equal(await total.textContent(), '共 1001 份');
+	await page.locator('.directory-list').evaluate((el) => (el.scrollTop = 0));
+	await page.locator('aside').screenshot({
+		path: output + '/mobile-directory-total.png',
+		animations: 'disabled'
+	});
+	const label = await total.boundingBox();
+	const create = await page.getByRole('button', { name: '新建档案', exact: true }).boundingBox();
+	assert(label.x > 0 && label.x + label.width < create.x, 'Total has space next to create');
+	await page.getByRole('combobox', { name: '当前所属机构' }).selectOption('test-a');
+	assert.equal(await total.textContent(), '共 5 份');
 	await account().click();
 	await screenshot('mobile-account-menu');
 	await noOverflow();

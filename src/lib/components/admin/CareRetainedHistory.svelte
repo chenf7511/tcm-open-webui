@@ -30,14 +30,14 @@
   {/if}
  {:else if status}<p>历史存档正在准备，迁移完成后可在这里查看。</p>{/if}
 </section>
-{#if selected}<div class="shade"><section class="reader" role="dialog" aria-modal="true" aria-label="历史档案详情">
+{#if selected}<div class="shade"><div class="reader" role="dialog" aria-modal="true" aria-label="历史档案详情">
  <header><div><h2>{selected.name}</h2><small>原更新时间：{selected.source_updated_at}</small></div><button on:click={()=>selected=null}>关闭</button></header>
  <p>{selected.boundary}</p>
  <label>查看内容<select bind:value={documentId}><option value="">原始采集资料</option>{#each selected.documents as item}<option value={item.id}>{item.title} · {item.encounter_number ? '第'+item.encounter_number+'次' : '原记录'} · {item.created_at ?? ''}</option>{/each}</select></label>
  {#if document}<CareLegacyDocument value={document.content} kind={document.kind} navigation={true}/>{:else}<CareLegacyDocument value={selected.intake} label="原始采集资料" navigation={true}/>{/if}
  {#if selected.files.length}<h3>原始文件</h3>{#each selected.files as file}<div class="row"><span>{file.filename}</span><button disabled={!file.available} on:click={()=>download('/cases/'+encodeURIComponent(selected.id)+'/files/'+encodeURIComponent(file.id),file.filename)}>{file.available?'下载原件':'来源不可用'}</button></div>{/each}{/if}
  <button on:click={()=>download('/cases/'+encodeURIComponent(selected.id)+'/original','retained-'+selected.id+'.json')}>导出该档案原始记录</button>
-</section></div>{/if}
+</div></div>{/if}
 
 <style>
  .retained{max-width:1200px;margin:20px auto;background:white;border:1px solid #e0e9e3;border-radius:18px;padding:24px}h1,h2{font-size:22px;font-weight:650;margin:0 0 16px}h3{margin-top:24px;font-weight:650}p{line-height:1.8;margin:12px 0}small{display:block;color:#60766b;font-size:13px;overflow-wrap:anywhere}button{background:white;border:1px solid #cbdcd2;border-radius:9px;padding:10px 14px;color:#245746;cursor:pointer;flex-shrink:0}button:disabled{opacity:.4;cursor:default}.row,header,.pager,form{display:flex;align-items:center;justify-content:space-between;gap:12px}.row{padding:16px 0;border-bottom:1px solid #edf1ee}.row div{min-width:0}.pager{margin-top:18px}form{margin-top:20px}input,select{border:1px solid #cbdcd2;border-radius:9px;padding:12px;flex:1;min-width:0;background:white}select{display:block;width:100%;margin:10px 0 20px}.shade{position:fixed;inset:0;background:#11271d66;display:flex;align-items:center;justify-content:center;padding:20px;z-index:110}.reader{width:min(1000px,100%);max-height:90dvh;overflow:auto;background:white;border-radius:18px;padding:26px;color:#17332b}header{align-items:flex-start;margin-bottom:16px}[role=alert]{color:#9b3026}@media(max-width:640px){.retained,.reader{padding:16px}.shade{padding:8px}.row{align-items:flex-start}}

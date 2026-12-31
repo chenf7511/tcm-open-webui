@@ -1435,8 +1435,6 @@ def _chunk_docs(
 
         return ', '.join(docs_info)
 
-    log.debug('save_docs_to_vector_db: document %s %s', _get_docs_info(docs), collection_name)
-
     # Check if entries with the same hash (metadata.hash) already exist
     if metadata and 'hash' in metadata:
         if has_duplicate_content(collection_name, metadata['hash'], metadata.get('file_id')):
@@ -1536,6 +1534,25 @@ async def save_docs_to_vector_db(
     add: bool = False,
     user: UserModel | None = None,
 ) -> bool:
+    from open_webui.utils.care_privacy import protected, Projection
+    if protected():
+        # New uploads can precede the file -> resident link. Only resolve identities
+        # in the active hospital. No name table is cached, logged or sent.
+        from open_webui.utils.care_workspace import explicit_workspace, authorized_workspace
+        from open_webui.models.hospital import Resident
+        from open_webui.internal.db import get_async_db
+        from sqlalchemy import select as care_select
+        if not user:
+            raise ValueError('缺少机构上下文，未发送附件索引')
+        selected = (explicit_workspace() or {}).get('id') or request.headers.get('X-Care-Hospital-ID')
+        workspace = await authorized_workspace(user.id, selected)
+        async with get_async_db() as session:
+            identities = (await session.execute(care_select(Resident.name, Resident.number).where(
+                Resident.group_id == workspace['id']))).all()
+        view = Projection([{'client': {'name': name, 'number': number}} for name, number in identities],
+                          {'author': user.name}, *(doc.metadata for doc in docs))
+        # Files.data retains its original text. Filter BEFORE splitting into embedding batches.
+        docs = [Document(page_content=view.text(doc.page_content), metadata=doc.metadata) for doc in docs]
     texts, metadatas = await run_in_threadpool(
         _chunk_docs, request, docs, collection_name, config, metadata=metadata, split=split
     )

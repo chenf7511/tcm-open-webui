@@ -127,7 +127,7 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
         run('docker', 'update', '--restart', 'no', old_name)
         env = cloud.environment(env_path)
         env.update(APP_BUILD_HASH=backend, WEBUI_BUILD_HASH=backend, CARE_BRAND_NAME='岐元中医智能体',
-                   CARE_TRACE_ENABLED='true', CARE_TRACE_DIR='/app/backend/data/care_diagnostics',
+                   CARE_TRACE_ENABLED='false', CARE_TEXT_ONLY='1', ENABLE_FORWARD_USER_INFO_HEADERS='false', CARE_TRACE_DIR='/app/backend/data/care_diagnostics',
                    CARE_TRACE_RETENTION_DAYS='30', CARE_TRACE_MAX_BYTES=str(512 * 1024 * 1024),
                    CARE_MAX_FOLLOWUP_ROUNDS='2', AUDIT_LOG_LEVEL='METADATA', AUDIT_EXCLUDED_PATHS='/folders')
         env.update(pilot)
@@ -206,7 +206,8 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
                    'verified_nullable_additions': {table:[key for key in keys if key not in before[table]['columns']]
                        for table,keys in NULL_ADDITIONS.items() if any(key not in before[table]['columns'] for key in keys)},
                    'master_prompt_version': prompt_version,
-                   'diagnostics_enabled': True}
+                   'diagnostics_enabled': env['CARE_TRACE_ENABLED'].lower() in ('true', '1'),
+                   'care_text_only': env['CARE_TEXT_ONLY'] == '1'}
         if pilot:
             current['context_pilot'] = {'configuration': pilot, 'sha256': hashlib.sha256(pilot_path.read_bytes()).hexdigest()}
         staged = ROOT / 'release.next.json'

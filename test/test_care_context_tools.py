@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import AsyncMock
 
 from test_care_context import context
+from open_webui.utils.care_privacy import Projection
 from context_synthetic_cases import source_rows
 
 
@@ -25,7 +26,7 @@ class Query:
 class ToolContracts(unittest.IsolatedAsyncioTestCase):
     def handler(self, *, hospital='synthetic-hospital', deleted=False):
         row = SimpleNamespace(**source_rows()[0])
-        resident = SimpleNamespace(id='synthetic-client', chat_id='chat', group_id=hospital,
+        resident = SimpleNamespace(name='虚构甲某', number='QY-ABCDEF0123', id='synthetic-client', chat_id='chat', group_id=hospital,
                                    deleted_at=1 if deleted else None)
         database = SimpleNamespace(scalar=AsyncMock(return_value=resident),
             scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: [row])))
@@ -34,7 +35,7 @@ class ToolContracts(unittest.IsolatedAsyncioTestCase):
             yield database
         model = SimpleNamespace(chat_id=Query(), resident_id=Query(), hospital_id=Query())
         authorized = AsyncMock()
-        namespace = {'Request': object, 'select': lambda *args: Query(), 'get_async_db': get_db,
+        namespace = {'Projection': Projection, 'Request': object, 'select': lambda *args: Query(), 'get_async_db': get_db,
             'JSONCodec': json, 'Resident': model, 'CareLegacyArchive': model,
             'authorized_workspace': authorized, 'explicit_workspace': lambda: {'id': 'synthetic-hospital'},
             'canonical': context.canonical, 'sha': lambda text: __import__('hashlib').sha256(text.encode()).hexdigest(),

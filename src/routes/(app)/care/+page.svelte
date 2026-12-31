@@ -27,6 +27,7 @@
 	}
 	import {
 		searchResidents,
+		readResidentDirectory,
 		listHospitalWorkspaces,
 		type HospitalWorkspace,
 		readResident,
@@ -42,6 +43,7 @@
 	} from '$lib/apis/hospital';
 
 	let residents: Resident[] = [];
+	let residentTotal: number | null = null;
 	let hospitals: HospitalWorkspace[] = [];
 	let activeHospital = '';
 	let showHospitalKnowledge = false;
@@ -111,14 +113,20 @@
 		void loadResident(selectedId);
 	}
 
+	function clearInitialNotice() {
+		if (notice === '已建档，可以开始记录。') notice = '';
+	}
+
 	onMount(() => {
 		void platformRequest('/me').then(result => platformAdmin = result.is_platform_admin).catch(() => {});
 		void initializeHospitals();
+		window.addEventListener('care:intake-completed', clearInitialNotice);
 		directoryPoll = setInterval(() => {
 			if (hospitalReady && document.visibilityState === 'visible' && !loadingDirectory) void refreshDirectory(query);
 		}, 15000);
 	});
 	onDestroy(() => {
+		if (browser) window.removeEventListener('care:intake-completed', clearInitialNotice);
 		clearInterval(directoryPoll);
 		clearTimeout(searchTimer);
 		directoryEpoch++;
@@ -147,20 +155,33 @@
 		} catch (e) { listError = errorText(e); loadingDirectory = false; }
 	}
 
+	function resetDirectory() {
+		clearTimeout(searchTimer);
+		directoryEpoch++;
+		residents = [];
+		residentTotal = null;
+		query = '';
+		listError = '';
+		loadingDirectory = true;
+	}
+
 	async function switchHospital(id: string) {
 		if (id === activeHospital) return;
 		hospitalReady = false;
-		activeHospital = id; selected = null; residents = []; query = ''; showTrash = false; showHospitalKnowledge = false;
+		resetDirectory();
+		activeHospital = id; selected = null; showTrash = false; showHospitalKnowledge = false;
 		await goto(carePath(), { noScroll: true });
-		hospitalReady = true; loadingDirectory = true;
+		hospitalReady = true;
 		await refreshDirectory('');
 	}
 
 	async function followHospitalHistory(id: string) {
 		hospitalReady = false;
-		directoryEpoch++; detailEpoch++; selectionLoaded = '';
-		selected = null; residents = []; query = ''; showTrash = false; showHospitalKnowledge = false;
+		resetDirectory();
+		detailEpoch++; selectionLoaded = '';
+		selected = null; showTrash = false; showHospitalKnowledge = false;
 		if (!hospitals.some(item => item.id === id)) {
+			loadingDirectory = false;
 			listError = '当前账号无法访问所选医院';
 			return;
 		}
@@ -175,9 +196,10 @@
 
 	async function refreshDirectory(value: string, epoch = ++directoryEpoch) {
 		try {
-			const results = await searchResidents(value);
+			const { records, total } = await readResidentDirectory(value);
 			if (epoch !== directoryEpoch) return;
-			residents = results;
+			residents = records;
+			residentTotal = total;
 			listError = '';
 		} catch (error) {
 			if (epoch === directoryEpoch) listError = errorText(error);
@@ -454,7 +476,7 @@
 		></button>
 	{/if}
 	<CareSidebar
-		{hospitals} {activeHospital} {residents} {selectedId} {query}
+		{hospitals} {activeHospital} {residents} {residentTotal} {selectedId} {query}
 		loading={loadingDirectory} error={listError} {platformAdmin}
 		userName={$user?.name || ''} mobileOpen={mobileDirectory} bind:searchInput
 		on:hospital={(event) => switchHospital(event.detail)}
@@ -467,7 +489,9 @@
 		on:signout={switchAccount}
 		on:close={() => mobileDirectory = false}
 	>
-		<CareTeamTasks slot="tasks" />
+		<svelte:fragment slot="tasks">
+			{#if hospitalReady && activeHospital}{#key activeHospital}<CareTeamTasks />{/key}{/if}
+		</svelte:fragment>
 	</CareSidebar>
 
 	<section class="conversation" aria-label="客户工作台">
@@ -597,7 +621,7 @@
 </div>
 
 <Modal bind:show={showHospitalKnowledge} size="lg" ariaLabel="医院说明与经验">
-	{#if showHospitalKnowledge && activeHospital}{#key activeHospital}<CareHospitalKnowledge hospitalId={activeHospital} />{/key}{/if}
+	{#if showHospitalKnowledge && activeHospital}{#key activeHospital}<CareHospitalKnowledge hospitalId={activeHospital} on:close={() => (showHospitalKnowledge = false)} />{/key}{/if}
 </Modal>
 
 <Modal bind:show={showCreate} size="sm" ariaLabel="新建档案">
@@ -1031,6 +1055,9 @@
 		margin-top: 0.16rem;
 		color: var(--care-muted);
 		font-size: 0.76rem;
+		text-overflow: ellipsis;
+		overflow: hidden;
+		white-space: nowrap;
 	}
 	.conversation-title p span {
 		margin: 0 0.28rem;
@@ -1066,10 +1093,11 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 0.6rem;
-		padding: 0.5rem 1rem;
+		padding: 0.5rem 1.35rem;
 		font-size: 0.82rem;
 		background: var(--care-soft);
 		color: var(--care-accent);
+		border-bottom: 1px solid var(--care-line);
 	}
 	.notice button {
 		font-size: 1.2rem;
@@ -1244,5 +1272,32 @@
 			flex-wrap: wrap;
 		}
 		.workspace-actions {width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 2rem;gap:.4rem;}
+	}
+	@media (max-height: 560px) {
+		.workspace-header {
+			min-height: 2.4rem;
+			padding: 0.25rem 0.6rem;
+			gap: 0.4rem;
+			flex-wrap: nowrap;
+		}
+		.conversation-title h1 {
+			font-size: 0.92rem;
+		}
+		.conversation-title p {
+			display: none;
+		}
+		.workspace-actions {
+			width: auto;
+			display: flex;
+			align-items: center;
+			gap: 0.3rem;
+			overflow-x: auto;
+			scrollbar-width: none;
+			flex: 0 1 auto;
+		}
+		.workspace-actions :global(button) {
+			padding: 0.28rem 0.5rem;
+			font-size: 0.74rem;
+		}
 	}
 </style>

@@ -51,8 +51,8 @@
 </details>
 
 <style>
-	.workflow { margin: 0.75rem 0; border: 1px solid #dce6e1; border-radius: 0.75rem; font-size: 0.875rem; }
-	summary { padding: 0.8rem 1rem; cursor: pointer; font-weight: 600; }
+	.workflow { margin: 0.35rem 0; border: 1px solid #dce7df; border-radius: 0.85rem; background: #fafcfa; color: #213c2f; font-size: 0.86rem; }
+	summary { padding: 0.72rem 1rem; cursor: pointer; font-weight: 600; }
 	summary span { float: right; font-size: 0.75rem; font-weight: 400; opacity: 0.65; }
 	.records { padding: 0 1rem 1rem; display: grid; gap: 1rem; }
 	h4 { font-weight: 600; margin-bottom: 0.5rem; }
@@ -61,4 +61,6 @@
 	blockquote { border-left: 2px solid #a9c3b7; padding-left: 0.75rem; margin: 0.5rem 0; }
 	.metadata { opacity: 0.7; font-size: 0.8rem; line-height: 1.5; }
 	button { justify-self: start; text-decoration: underline; text-underline-offset: 3px; }
+	:global(.dark) .workflow { background: #18231d; color: #d6eade; border-color: #3b5445; }
+	:global(.dark) article + article { border-top-color: #3b5445; }
 </style>

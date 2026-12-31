@@ -93,16 +93,51 @@ class MasterPromptTest(unittest.TestCase):
                 self.assertIn(item['guidance'], prompt)
             self.assertEqual(care.master_evidence(kind)['methodology_version'], care.BASELINE['methodology_version'])
 
-    def test_question_budget_converges_but_keeps_safety_priority(self):
-        branch = [{'role': 'user', 'content': '合成补充', 'timestamp': i + 1} for i in range(3)]
-        self.assertEqual(care.consultation_policy(branch[:2], {})['mode'], 'focused_followup')
-        self.assertEqual(care.consultation_policy(branch, {})['mode'], 'plan_first')
-        self.assertEqual(care.consultation_policy(branch, {'reported_intake': {
+    def test_semantic_convergence_by_default_and_explicit_round_cap_override_keeps_safety_priority(self):
+        kickoff = {'role': 'user', 'content': '已完成首次资料收集，请开始问诊引导。', 'timestamp': 1}
+        turns = [kickoff] + [{'role': 'user', 'content': f'合成补充{i}', 'timestamp': i + 2} for i in range(4)]
+        opening = care.consultation_policy([kickoff], {})
+        self.assertEqual(opening['mode'], 'focused_followup')
+        self.assertEqual(opening['reply_intent'], 'focused_question')
+        self.assertEqual(opening['clinical_user_turns'], 0)
+        self.assertIsNone(opening['max_followup_rounds'])
+        self.assertEqual(opening['convergence_mode'], 'semantic_clinical_sufficiency')
+        # Default semantic mode does not prematurely force plan_first after 2-3 short user replies
+        mid_dialogue = care.consultation_policy(turns, {})
+        self.assertEqual(mid_dialogue['mode'], 'semantic_consultation')
+        self.assertEqual(mid_dialogue['reply_intent'], 'semantic_consultation')
+        self.assertEqual(mid_dialogue['clinical_user_turns'], 4)
+        # Natural Chinese question without '?' is detected as answer_question
+        q_policy = care.consultation_policy(turns + [{'role': 'user', 'content': '不需要舌面像图片吗', 'timestamp': 10}], {})
+        self.assertEqual(q_policy['reply_intent'], 'answer_question')
+        # Explicit CARE_MAX_FOLLOWUP_ROUNDS override is still honored when set
+        with patch.dict('os.environ', {'CARE_MAX_FOLLOWUP_ROUNDS': '2'}):
+            self.assertEqual(care.consultation_policy(turns[:3], {})['mode'], 'focused_followup')
+            self.assertEqual(care.consultation_policy(turns[:4], {})['mode'], 'plan_first')
+        self.assertEqual(care.consultation_policy(turns, {'reported_intake': {
             'risk_screening': {'selected_options': ['acute_chest_pain']}}})['mode'], 'safety_review')
 
-    def test_explicit_request_or_unavailable_answer_converges_early(self):
-        for text in ('先给我一个方案', '不要再问了', '不知道'):
-            self.assertEqual(care.consultation_policy([{'role': 'user', 'content': text}], {})['mode'], 'plan_first')
+    def test_explicit_request_or_unavailable_answer_converges_appropriately(self):
+        for text in ('先给我一个方案', '不要再问了', '就这些', '没别的了', '不知道'):
+            self.assertEqual(care.consultation_policy([{'role': 'user', 'content': text}], {})['mode'], 'plan_first', text)
+        # When intake facts exist, a single '记不清' on one detail does NOT prematurely abort questioning,
+        # whereas two consecutive unavailable answers ('没有印象' -> '没印象') DOES converge to plan_first.
+        with_intake = {'reported_intake': {'chief_complaint.1': {'value': '月经推后伴潮热', 'state': 'reported'}}}
+        single_unknown = care.consultation_policy([
+            {'role': 'user', 'content': '已完成首次资料收集，请开始问诊引导。', 'timestamp': 1},
+            {'role': 'user', 'content': '记不清', 'timestamp': 2},
+        ], with_intake)
+        self.assertEqual(single_unknown['mode'], 'semantic_consultation')
+        double_unknown = care.consultation_policy([
+            {'role': 'user', 'content': '已完成首次资料收集，请开始问诊引导。', 'timestamp': 1},
+            {'role': 'user', 'content': '没有印象', 'timestamp': 2},
+            {'role': 'user', 'content': '没印象', 'timestamp': 3},
+        ], with_intake)
+        self.assertEqual(double_unknown['mode'], 'plan_first')
+        # Chinese renal lab expressions ('血肌酐', '估算肾小球滤过率') trigger safety_reference_context
+        cn_renal = care.safety_reference_context({}, [{'role': 'user', 'content': '上个月查血肌酐152，估算肾小球滤过率39，吃利伐沙班15mg'}])
+        self.assertIsNotNone(cn_renal)
+        self.assertEqual(cn_renal['selection'], 'lexical_recall_not_diagnosis')
 
     def test_approved_plan_starts_new_followup_window(self):
         branch = [{'role': 'user', 'content': '旧问题', 'timestamp': 1}] * 4
@@ -191,7 +226,8 @@ class MasterPromptTest(unittest.TestCase):
 
     def test_short_future_plan_mention_does_not_count_as_a_delivered_plan(self):
         branch = [{'role': 'assistant', 'content': '后续可以给康养方案。'}, {'role': 'user', 'content': '两周左右'}]
-        self.assertEqual(care.consultation_policy(branch, {})['reply_intent'], 'focused_question')
+        self.assertEqual(care.consultation_policy(branch, {})['reply_intent'], 'semantic_consultation')
+        self.assertNotEqual(care.consultation_policy(branch, {})['reply_intent'], 'brief_update')
 
     def test_clinical_tasks_are_separate_from_expert_experience_and_share_original_provenance(self):
         self.assertEqual(care.SYSTEM['clinical_task_source']['commit'], care.BASELINE['source_commit'])
