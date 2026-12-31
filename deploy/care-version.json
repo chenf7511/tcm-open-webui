@@ -1,6 +1,6 @@
 {
   "product": "岐元中医智能体",
-  "version": "2026.12.17.2",
+  "version": "2026.12.31.1",
   "upstream_version": "0.13.5",
-  "scope": "knowledge denoising and modern-clinical ranking priority, per-herb medication self-check, automatic preservation and smooth refresh of multi-turn clinical plan drafts, and off-host encrypted backup exporter"
+  "scope": "Current institution archive total in the care directory, independent of search and list limits, excluding recycled records"
 }

@@ -27,6 +27,7 @@
 	}
 	import {
 		searchResidents,
+		readResidentDirectory,
 		listHospitalWorkspaces,
 		type HospitalWorkspace,
 		readResident,
@@ -42,6 +43,7 @@
 	} from '$lib/apis/hospital';
 
 	let residents: Resident[] = [];
+	let residentTotal: number | null = null;
 	let hospitals: HospitalWorkspace[] = [];
 	let activeHospital = '';
 	let showHospitalKnowledge = false;
@@ -153,20 +155,33 @@
 		} catch (e) { listError = errorText(e); loadingDirectory = false; }
 	}
 
+	function resetDirectory() {
+		clearTimeout(searchTimer);
+		directoryEpoch++;
+		residents = [];
+		residentTotal = null;
+		query = '';
+		listError = '';
+		loadingDirectory = true;
+	}
+
 	async function switchHospital(id: string) {
 		if (id === activeHospital) return;
 		hospitalReady = false;
-		activeHospital = id; selected = null; residents = []; query = ''; showTrash = false; showHospitalKnowledge = false;
+		resetDirectory();
+		activeHospital = id; selected = null; showTrash = false; showHospitalKnowledge = false;
 		await goto(carePath(), { noScroll: true });
-		hospitalReady = true; loadingDirectory = true;
+		hospitalReady = true;
 		await refreshDirectory('');
 	}
 
 	async function followHospitalHistory(id: string) {
 		hospitalReady = false;
-		directoryEpoch++; detailEpoch++; selectionLoaded = '';
-		selected = null; residents = []; query = ''; showTrash = false; showHospitalKnowledge = false;
+		resetDirectory();
+		detailEpoch++; selectionLoaded = '';
+		selected = null; showTrash = false; showHospitalKnowledge = false;
 		if (!hospitals.some(item => item.id === id)) {
+			loadingDirectory = false;
 			listError = '当前账号无法访问所选医院';
 			return;
 		}
@@ -181,9 +196,10 @@
 
 	async function refreshDirectory(value: string, epoch = ++directoryEpoch) {
 		try {
-			const results = await searchResidents(value);
+			const { records, total } = await readResidentDirectory(value);
 			if (epoch !== directoryEpoch) return;
-			residents = results;
+			residents = records;
+			residentTotal = total;
 			listError = '';
 		} catch (error) {
 			if (epoch === directoryEpoch) listError = errorText(error);
@@ -460,7 +476,7 @@
 		></button>
 	{/if}
 	<CareSidebar
-		{hospitals} {activeHospital} {residents} {selectedId} {query}
+		{hospitals} {activeHospital} {residents} {residentTotal} {selectedId} {query}
 		loading={loadingDirectory} error={listError} {platformAdmin}
 		userName={$user?.name || ''} mobileOpen={mobileDirectory} bind:searchInput
 		on:hospital={(event) => switchHospital(event.detail)}

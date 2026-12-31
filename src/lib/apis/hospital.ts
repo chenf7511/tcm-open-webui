@@ -58,6 +58,15 @@ export async function hospitalRequest<T>(path: string, method = 'GET', body?: un
 export const searchResidents = (q = '', deleted = false) =>
 	hospitalRequest<Resident[]>(`/residents?${new URLSearchParams({ q, deleted: String(deleted) })}`);
 
+export async function readResidentDirectory(q: string) {
+	const params = new URLSearchParams({ q, include_total: 'true' });
+	const result = await hospitalRequest<{ records: Resident[]; total: number } | Resident[]>(
+		`/residents?${params}`
+	);
+	// Older servers return only the capped rows. Never present that length as the total.
+	return Array.isArray(result) ? { records: result, total: null } : result;
+}
+
 export type HospitalWorkspace = { id: string; name: string; knowledge_revision: number };
 export const listHospitalWorkspaces = () => hospitalRequest<HospitalWorkspace[]>('/workspaces');
 export type HospitalKnowledge = {

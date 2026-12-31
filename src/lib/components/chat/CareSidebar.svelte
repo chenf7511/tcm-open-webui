@@ -7,6 +7,7 @@
 	export let hospitals: HospitalWorkspace[] = [];
 	export let activeHospital = '';
 	export let residents: Resident[] = [];
+	export let residentTotal: number | null = null;
 	export let selectedId = '';
 	export let query = '';
 	export let loading = false;
@@ -121,6 +122,11 @@
 		</nav>
 		<div class="directory-heading">
 			<h2>客户目录</h2>
+			{#if residentTotal !== null && !error}
+				<span class="directory-total" title="当前机构的档案总数，不含回收站"
+					>共 {residentTotal} 份</span
+				>
+			{/if}
 			<button
 				type="button"
 				class="icon-button create-button"
@@ -369,6 +375,12 @@
 		font-size: 0.8rem;
 		font-weight: 650;
 		margin: 0;
+	}
+	.directory-total {
+		margin: 0 auto 0 0.5rem;
+		color: var(--care-muted);
+		font-size: 0.75rem;
+		font-variant-numeric: tabular-nums;
 	}
 	.icon-button {
 		display: grid;

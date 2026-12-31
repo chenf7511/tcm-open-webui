@@ -8,7 +8,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import or_, select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -152,16 +152,30 @@ async def get_resident(db: AsyncSession, resident_id: str, *, include_deleted: b
 
 
 @router.get('/residents')
-async def list_residents(q: str = Query('', max_length=80), deleted: bool = False, user=Depends(member), db=Depends(get_async_session)):
-    stmt = select(Resident).where(Resident.group_id == workspace_group())
-    stmt = stmt.where(Resident.deleted_at.is_not(None) if deleted else Resident.deleted_at.is_(None))
+async def list_residents(
+    q: str = Query('', max_length=80), deleted: bool = False, include_total: bool = False,
+    user=Depends(member), db=Depends(get_async_session),
+):
+    scope = (
+        Resident.group_id == workspace_group(),
+        Resident.deleted_at.is_not(None) if deleted else Resident.deleted_at.is_(None),
+    )
+    stmt = select(Resident).where(*scope)
     if q.strip():
         stmt = stmt.where(
             or_(Resident.name.contains(q.strip(), autoescape=True), Resident.number.contains(normalize_number(q), autoescape=True))
         )
-    # The directory resizes as the list grows. Search remains available above the recent list.
-    rows = (await db.scalars(stmt.order_by(Resident.updated_at.desc(), Resident.name, Resident.id).limit(1000))).all()
-    return [card(row) for row in rows]
+    limit = 1000
+    rows = (await db.scalars(stmt.order_by(Resident.updated_at.desc(), Resident.name, Resident.id).limit(limit))).all()
+    records = [card(row) for row in rows]
+    if not include_total:
+        return records
+
+    # Search narrows the rows, never the directory total. Reuse a complete unfiltered result.
+    total = len(records)
+    if q.strip() or total == limit:
+        total = await db.scalar(select(func.count()).select_from(Resident).where(*scope))
+    return {'records': records, 'total': total}
 
 
 @router.post('/residents')
