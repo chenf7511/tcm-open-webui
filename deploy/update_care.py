@@ -206,7 +206,8 @@ with open('/run/lock/customer-care-preview-release.lock', 'a') as lock:
                    'verified_nullable_additions': {table:[key for key in keys if key not in before[table]['columns']]
                        for table,keys in NULL_ADDITIONS.items() if any(key not in before[table]['columns'] for key in keys)},
                    'master_prompt_version': prompt_version,
-                   'diagnostics_enabled': True}
+                   'diagnostics_enabled': env['CARE_TRACE_ENABLED'].lower() in ('true', '1'),
+                   'care_text_only': env['CARE_TEXT_ONLY'] == '1'}
         if pilot:
             current['context_pilot'] = {'configuration': pilot, 'sha256': hashlib.sha256(pilot_path.read_bytes()).hexdigest()}
         staged = ROOT / 'release.next.json'

@@ -158,6 +158,13 @@ class PrivacyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             privacy.provider_payload({'input': value}, {}, self.src)
 
+    def test_production_manifest_reflects_capture_flags(self):
+        source = (Path(__file__).resolve().parents[1] / 'deploy/update_care.py').read_text(encoding='utf-8')
+        self.assertIn("CARE_TRACE_ENABLED='false'", source)
+        self.assertIn("CARE_TEXT_ONLY='1'", source)
+        self.assertIn("'diagnostics_enabled': env['CARE_TRACE_ENABLED']", source)
+        self.assertIn("'care_text_only': env['CARE_TEXT_ONLY']", source)
+
     def test_local_parser_only(self):
         for kind, url, allowed in [('tika', 'http://tika:9998', 'tika'),
                                    ('tika', 'http://tika:9998@outsider.invalid', ''),
