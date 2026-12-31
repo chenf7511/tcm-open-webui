@@ -276,12 +276,21 @@ async def save_opinion(identifier, body, expected_revision, user):
         if db.bind.dialect.name == 'sqlite':
             await db.execute(text('BEGIN IMMEDIATE'))
         row, _ = await load_review(db, identifier, user, expert=True, lock=True)
+        def receipt(version):
+            result = {**version_card(version), 'request_revision': row.revision}
+            view = Projection(row.snapshot['sections'], card(row))
+            safe = view.clean(result)
+            # Only echo an exact match. The digest always identifies the original.
+            if safe['body'] != version.body:
+                safe.pop('body')
+            return safe
+
         if row.revision != expected_revision:
             # Exact resends after a lost response are harmless.
             previous = await db.scalar(select(CareExpertVersion).where(CareExpertVersion.request_id == identifier)
                 .order_by(CareExpertVersion.version.desc()).limit(1))
             if previous and previous.body == body and previous.author_id == user.id:
-                return {**version_card(previous), 'request_revision': row.revision}
+                return receipt(previous)
             raise HTTPException(409, '复核内容已更新，请读取最新版本')
         previous = await db.scalar(select(CareExpertVersion.version).where(CareExpertVersion.request_id == identifier)
             .order_by(CareExpertVersion.version.desc()).limit(1)) or 0
@@ -293,7 +302,7 @@ async def save_opinion(identifier, body, expected_revision, user):
         row.status = 'in_review'
         row.updated_at = int(time.time())
         await db.commit()
-        return {**version_card(version), 'request_revision': row.revision}
+        return receipt(version)
 
 
 async def push_opinion(identifier, version_number, expected_body_digest, user):

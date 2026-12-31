@@ -54,7 +54,7 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(self.view.clean(value), value)
 
     def test_retains_exact_clinical_facts_dates_and_speaker_statements(self):
-        for fact in ('2026-11-03起头痛，现住院第3天；否认胸痛。', '患者：胃脘痛，未用药。',
+        for fact in ('症状发生于2026-09-12，今日缓解。', '2026-11-03起头痛，现住院第3天；否认胸痛。', '患者：胃脘痛，未用药。',
                      '女儿：夜间多尿，患者：已服阿司匹林。', '家属代述，父亲有高血压史，母亲否认糖尿病。',
                      '剂量0.25 mg，每日2次，体温37.8℃，血压135/78 mmHg，HbA1c 7.1%。',
                      '舌淡苔白，脉细；怕冷、汗少。肌酐89 μmol/L，白细胞4.5×10^9/L。',
@@ -157,6 +157,15 @@ class PrivacyTests(unittest.TestCase):
             value = [value]
         with self.assertRaises(ValueError):
             privacy.provider_payload({'input': value}, {}, self.src)
+
+    def test_local_parser_only(self):
+        for kind, url, allowed in [('tika', 'http://tika:9998', 'tika'),
+                                   ('tika', 'http://tika:9998@outsider.invalid', ''),
+                                   ('mistral_ocr', 'http://tika:9998', ''), ('external', '', '')]:
+            settings = privacy.local_extraction_config({'rag.content_extraction_engine': kind,
+                'rag.tika_server_url': url, 'rag.pdf_extract_images': True})
+            self.assertEqual(settings['rag.content_extraction_engine'], allowed)
+            self.assertFalse(settings['rag.pdf_extract_images'])
 
     def test_receipt_committed_without_request_body(self):
         with tempfile.TemporaryDirectory() as temp:

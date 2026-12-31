@@ -1542,10 +1542,10 @@ async def save_docs_to_vector_db(
         from open_webui.models.hospital import Resident
         from open_webui.internal.db import get_async_db
         from sqlalchemy import select as care_select
-        workspace = explicit_workspace()
-        if not workspace or not user:
+        if not user:
             raise ValueError('缺少机构上下文，未发送附件索引')
-        await authorized_workspace(user.id, workspace['id'])
+        selected = (explicit_workspace() or {}).get('id') or request.headers.get('X-Care-Hospital-ID')
+        workspace = await authorized_workspace(user.id, selected)
         async with get_async_db() as session:
             identities = (await session.execute(care_select(Resident.name, Resident.number).where(
                 Resident.group_id == workspace['id']))).all()

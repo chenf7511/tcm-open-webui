@@ -214,7 +214,6 @@ async def mcp(request: Request):
                 return JSONResponse({'jsonrpc': '2.0', 'id': value.get('id'), 'result': {'content': [block]}}, headers=HEADERS)
             elif name == 'save_care_expert_opinion':
                 data = await service.save_opinion(args['review_id'], args['opinion_text'], args['expected_revision'], user)
-                data = {k: data[k] for k in ('version', 'body_digest', 'request_revision') if k in data}
             else:
                 data = await service.push_opinion(args['review_id'], args['version'], args['expected_body_digest'], user)
             result = {'content': [{'type': 'text', 'text': json.dumps(data, ensure_ascii=False)}], 'isError': False}

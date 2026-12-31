@@ -22,10 +22,15 @@ export const uploadFile = async (
 
 	let error = null;
 
+	const hospital =
+		typeof window !== 'undefined' && window.location.pathname.startsWith('/care')
+			? new URLSearchParams(window.location.search).get('hospital')
+			: null;
 	const res = await fetch(`${WEBUI_API_BASE_URL}/files/?${searchParams.toString()}`, {
 		method: 'POST',
 		headers: {
 			Accept: 'application/json',
+			...(hospital ? { 'X-Care-Hospital-ID': hospital } : {}),
 			authorization: `Bearer ${token}`
 		},
 		body: data
